@@ -1,0 +1,19 @@
+{
+  "name": "@sift/api-types",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Request and response types shared by the web app and the local server. Types only.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@sift/diff": "workspace:*",
+    "@sift/schema": "workspace:*"
+  }
+}

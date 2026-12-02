@@ -1,0 +1,286 @@
+diff --git a/docs/pricing.md b/docs/pricing.md
+index e889e5c..a14a05c 100644
+--- a/docs/pricing.md
++++ b/docs/pricing.md
+@@ -4,7 +4,7 @@ How an order total is built, in the order the steps are applied.
+ 
+ 1. **Subtotal**: the sum of unit price times quantity for every line.
+ 2. **Discount**: one coupon at most, percent or fixed amount, never more than the subtotal.
+-3. **Shipping**: a flat fee of $4.99 on every order that has at least one line.
++3. **Shipping**: a flat fee of $4.99 on every order that has at least one line. With the `free_shipping` flag on, an order whose subtotal is $50.00 or more ships free. The subtotal is compared before the discount is applied.
+ 4. **Tax**: the regional rate applied to subtotal minus discount plus shipping.
+ 
+ Totals are computed by `computeTotals` in `src/orders/totals.ts`. Checkout, invoices and refunds all call it.
+diff --git a/locales/de.json b/locales/de.json
+index 5005474..e999c63 100644
+--- a/locales/de.json
++++ b/locales/de.json
+@@ -3,6 +3,9 @@
+   "checkout.subtotal": "Zwischensumme",
+   "checkout.discount": "Rabatt",
+   "checkout.shipping": "Versand",
++  "checkout.shippingFree": "Kostenlos",
++  "checkout.freeShipping.gap": "Noch {amount} bis zum kostenlosen Versand ab 50 $.",
++  "checkout.freeShipping.qualified": "Ihre Bestellung wird kostenlos versendet.",
+   "checkout.tax": "Steuer",
+   "checkout.total": "Gesamt",
+   "checkout.pay": "Jetzt bezahlen",
+diff --git a/locales/en.json b/locales/en.json
+index 77a08d8..687c1a3 100644
+--- a/locales/en.json
++++ b/locales/en.json
+@@ -3,6 +3,9 @@
+   "checkout.subtotal": "Subtotal",
+   "checkout.discount": "Discount",
+   "checkout.shipping": "Shipping",
++  "checkout.shippingFree": "Free",
++  "checkout.freeShipping.gap": "Add {amount} more to get free shipping on orders of $50 or more.",
++  "checkout.freeShipping.qualified": "Your order ships free.",
+   "checkout.tax": "Tax",
+   "checkout.total": "Total",
+   "checkout.pay": "Pay now",
+diff --git a/locales/fr.json b/locales/fr.json
+index cdf9996..ddffacc 100644
+--- a/locales/fr.json
++++ b/locales/fr.json
+@@ -3,6 +3,9 @@
+   "checkout.subtotal": "Sous-total",
+   "checkout.discount": "Remise",
+   "checkout.shipping": "Livraison",
++  "checkout.shippingFree": "Gratuit",
++  "checkout.freeShipping.gap": "Ajoutez {amount} pour profiter de la livraison gratuite dès 50 € d'achat.",
++  "checkout.freeShipping.qualified": "Votre commande est livrée gratuitement.",
+   "checkout.tax": "Taxes",
+   "checkout.total": "Total",
+   "checkout.pay": "Payer",
+diff --git a/src/checkout/CheckoutPage.tsx b/src/checkout/CheckoutPage.tsx
+index ac0465e..20f1b53 100644
+--- a/src/checkout/CheckoutPage.tsx
++++ b/src/checkout/CheckoutPage.tsx
+@@ -1,5 +1,6 @@
+ import { useBasket } from "../basket/useBasket";
+ import { computeTotals } from "../orders/totals";
++import { FreeShippingBanner } from "./FreeShippingBanner";
+ import { OrderSummary } from "./OrderSummary";
+ import { PaymentForm } from "./PaymentForm";
+ import { ShippingRow } from "./ShippingRow";
+@@ -11,6 +12,10 @@ export function CheckoutPage() {
+   return (
+     <main className="checkout">
+       <h1 className="checkout__title">Checkout</h1>
++      <FreeShippingBanner
++        gapCents={totals.freeShippingGapCents}
++        currency={basket.currency}
++      />
+       <section className="checkout__summary">
+         <OrderSummary basket={basket} totals={totals} />
+         <ShippingRow
+diff --git a/src/checkout/FreeShippingBanner.tsx b/src/checkout/FreeShippingBanner.tsx
+new file mode 100644
+index 0000000..06a92c8
+--- /dev/null
++++ b/src/checkout/FreeShippingBanner.tsx
+@@ -0,0 +1,28 @@
++import { formatMoney } from "../i18n/money";
++import { useTranslation } from "../i18n/useTranslation";
++
++interface FreeShippingBannerProps {
++  /** Cents still needed to qualify; 0 once qualified; null while the rule is off. */
++  gapCents: number | null;
++  currency: string;
++}
++
++export function FreeShippingBanner({ gapCents, currency }: FreeShippingBannerProps) {
++  const { t } = useTranslation();
++
++  if (gapCents === null) return null;
++
++  if (gapCents === 0) {
++    return (
++      <p className="banner banner--success" role="status">
++        {t("checkout.freeShipping.qualified")}
++      </p>
++    );
++  }
++
++  return (
++    <p className="banner" role="status">
++      {t("checkout.freeShipping.gap", { amount: formatMoney(gapCents, currency) })}
++    </p>
++  );
++}
+diff --git a/src/checkout/ShippingRow.tsx b/src/checkout/ShippingRow.tsx
+index dc682db..0a0b5d7 100644
+--- a/src/checkout/ShippingRow.tsx
++++ b/src/checkout/ShippingRow.tsx
+@@ -8,12 +8,13 @@ interface ShippingRowProps {
+ 
+ export function ShippingRow({ shippingFeeCents, currency }: ShippingRowProps) {
+   const { t } = useTranslation();
++  const isFree = shippingFeeCents === 0;
+ 
+   return (
+     <div className="summary-row">
+       <span className="summary-row__label">{t("checkout.shipping")}</span>
+-      <span className="summary-row__value">
+-        {formatMoney(shippingFeeCents, currency)}
++      <span className={isFree ? "summary-row__value is-free" : "summary-row__value"}>
++        {isFree ? t("checkout.shippingFree") : formatMoney(shippingFeeCents, currency)}
+       </span>
+     </div>
+   );
+diff --git a/src/config/flags.ts b/src/config/flags.ts
+index aadc9fd..9893a29 100644
+--- a/src/config/flags.ts
++++ b/src/config/flags.ts
+@@ -1,12 +1,17 @@
+ // Feature flags. The defaults here apply to every environment unless the
+ // FLAGS environment variable overrides them (see config/env.ts).
+ 
+-export type FlagName = "gift_wrap" | "express_checkout" | "saved_baskets";
++export type FlagName =
++  | "gift_wrap"
++  | "express_checkout"
++  | "saved_baskets"
++  | "free_shipping";
+ 
+ export const FLAG_DEFAULTS: Record<FlagName, boolean> = {
+   gift_wrap: true,
+   express_checkout: false,
+   saved_baskets: true,
++  free_shipping: false,
+ };
+ 
+ const overrides = new Map<FlagName, boolean>();
+diff --git a/src/invoices/renderInvoice.ts b/src/invoices/renderInvoice.ts
+index d86af18..ccda91e 100644
+--- a/src/invoices/renderInvoice.ts
++++ b/src/invoices/renderInvoice.ts
+@@ -6,6 +6,7 @@ import type { Order } from "../orders/types";
+ export function renderInvoice(order: Order): string {
+   const totals = computeTotals(order.basket, order.coupon);
+   const money = (cents: number) => formatMoney(cents, order.basket.currency);
++  const shipping = totals.shippingFeeCents === 0 ? "Free" : money(totals.shippingFeeCents);
+ 
+   const lines = order.basket.lines.map(
+     (line) => `${line.quantity} x ${line.name}  ${money(line.unitPriceCents * line.quantity)}`,
+@@ -16,7 +17,7 @@ export function renderInvoice(order: Order): string {
+     ...lines,
+     `Subtotal: ${money(totals.subtotalCents)}`,
+     `Discount: -${money(totals.discountCents)}`,
+-    `Shipping: ${money(totals.shippingFeeCents)}`,
++    `Shipping: ${shipping}`,
+     `Tax: ${money(totals.taxCents)}`,
+     `Total: ${money(totals.totalCents)}`,
+   ].join("\n");
+diff --git a/src/orders/totals.test.ts b/src/orders/totals.test.ts
+index 7c848c3..a822bba 100644
+--- a/src/orders/totals.test.ts
++++ b/src/orders/totals.test.ts
+@@ -1,5 +1,6 @@
+ // Unit tests for the order total calculation.
+-import { describe, expect, it } from "vitest";
++import { afterEach, describe, expect, it } from "vitest";
++import { setFlagOverride } from "../config/flags";
+ import { STANDARD_SHIPPING_CENTS, computeTotals } from "./totals";
+ import type { Basket } from "./types";
+ 
+@@ -34,3 +35,33 @@ describe("computeTotals", () => {
+     expect(totals.discountCents).toBe(100);
+   });
+ });
++
++describe("free shipping", () => {
++  afterEach(() => setFlagOverride("free_shipping", false));
++
++  it("keeps the fee while the flag is off", () => {
++    const totals = computeTotals(basketOf(6000));
++    expect(totals.shippingFeeCents).toBe(STANDARD_SHIPPING_CENTS);
++    expect(totals.freeShippingGapCents).toBeNull();
++  });
++
++  it("keeps the fee below the threshold and reports the gap", () => {
++    setFlagOverride("free_shipping", true);
++    const totals = computeTotals(basketOf(3000, 1500));
++    expect(totals.shippingFeeCents).toBe(STANDARD_SHIPPING_CENTS);
++    expect(totals.freeShippingGapCents).toBe(500);
++  });
++
++  it("waives the fee at exactly the threshold", () => {
++    setFlagOverride("free_shipping", true);
++    const totals = computeTotals(basketOf(5000));
++    expect(totals.shippingFeeCents).toBe(0);
++    expect(totals.freeShippingGapCents).toBe(0);
++  });
++
++  it("waives the fee above the threshold", () => {
++    setFlagOverride("free_shipping", true);
++    const totals = computeTotals(basketOf(4000, 2500));
++    expect(totals.shippingFeeCents).toBe(0);
++  });
++});
+diff --git a/src/orders/totals.ts b/src/orders/totals.ts
+index 51690de..9795d60 100644
+--- a/src/orders/totals.ts
++++ b/src/orders/totals.ts
+@@ -1,3 +1,4 @@
++import { isEnabled } from "../config/flags";
+ import { taxRateFor } from "../tax/rates";
+ import type { Basket, Coupon } from "./types";
+ 
+@@ -5,6 +6,8 @@ export interface Totals {
+   subtotalCents: number;
+   discountCents: number;
+   shippingFeeCents: number;
++  /** Cents still needed for free shipping; 0 once qualified; null while the rule is off. */
++  freeShippingGapCents: number | null;
+   taxCents: number;
+   totalCents: number;
+ }
+@@ -12,6 +15,9 @@ export interface Totals {
+ /** Flat fee charged on every order, in cents. */
+ export const STANDARD_SHIPPING_CENTS = 499;
+ 
++/** Orders with at least this subtotal ship free. */
++export const FREE_SHIPPING_THRESHOLD_CENTS = 5000;
++
+ function sumLines(basket: Basket): number {
+   return basket.lines.reduce(
+     (sum, line) => sum + line.unitPriceCents * line.quantity,
+@@ -27,6 +33,18 @@ function discountFor(subtotalCents: number, coupon?: Coupon): number {
+   return Math.min(coupon.value, subtotalCents);
+ }
+ 
++function freeShippingGap(basket: Basket, subtotalCents: number): number | null {
++  if (!isEnabled("free_shipping")) return null;
++  if (basket.lines.length === 0) return null;
++  if (subtotalCents >= FREE_SHIPPING_THRESHOLD_CENTS) return 0;
++  return FREE_SHIPPING_THRESHOLD_CENTS - subtotalCents;
++}
++
++function shippingFeeFor(basket: Basket, freeShippingGapCents: number | null): number {
++  if (basket.lines.length === 0) return 0;
++  return freeShippingGapCents === 0 ? 0 : STANDARD_SHIPPING_CENTS;
++}
++
+ /**
+  * Computes what a customer pays for a basket.
+  * Checkout, invoices and refunds all call this function.
+@@ -34,7 +52,8 @@ function discountFor(subtotalCents: number, coupon?: Coupon): number {
+ export function computeTotals(basket: Basket, coupon?: Coupon): Totals {
+   const subtotalCents = sumLines(basket);
+   const discountCents = discountFor(subtotalCents, coupon);
+-  const shippingFeeCents = basket.lines.length === 0 ? 0 : STANDARD_SHIPPING_CENTS;
++  const freeShippingGapCents = freeShippingGap(basket, subtotalCents);
++  const shippingFeeCents = shippingFeeFor(basket, freeShippingGapCents);
+   const taxableCents = subtotalCents - discountCents + shippingFeeCents;
+   const taxCents = Math.round(taxableCents * taxRateFor(basket.region));
+ 
+@@ -42,6 +61,7 @@ export function computeTotals(basket: Basket, coupon?: Coupon): Totals {
+     subtotalCents,
+     discountCents,
+     shippingFeeCents,
++    freeShippingGapCents,
+     taxCents,
+     totalCents: taxableCents + taxCents,
+   };

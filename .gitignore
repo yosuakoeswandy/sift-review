@@ -1,0 +1,30 @@
+node_modules/
+dist/
+build/
+.turbo/
+coverage/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+*.tsbuildinfo
+
+# git worktrees of parallel sessions
+.claude/worktrees/
+
+# secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+
+# Python helper scripts
+__pycache__/
+*.pyc
+
+# output of runs against real pull requests; never commit
+local/
+
+# private notes, kept in a separate repository
+internal/
+CLAUDE.local.md

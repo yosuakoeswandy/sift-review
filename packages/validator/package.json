@@ -1,0 +1,23 @@
+{
+  "name": "@sift/validator",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Checks a sift-triage.json against the diff it describes. Library and the sift-validate and sift-annotate commands.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "bin": {
+    "sift-validate": "./bin/sift-validate.js",
+    "sift-annotate": "./bin/sift-annotate.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@sift/diff": "workspace:*",
+    "@sift/schema": "workspace:*"
+  }
+}

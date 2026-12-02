@@ -1,0 +1,182 @@
+// One file of the diff, with what Sift and GitHub add to it.
+
+import type { DiffLine } from "@sift/api-types";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { memo } from "react";
+import { ThreadCard, ThreadOnLine } from "@/components/pull-request/comment";
+import { CopyButton } from "@/components/pull-request/copy-button";
+import { DecisionOnLines } from "@/components/pull-request/decision-card";
+import {
+  DiffBox,
+  DiffRows,
+  HunkHeader,
+  type DiffLayout,
+} from "@/components/pull-request/diff-lines";
+import {
+  AttentionName,
+  LineCounts,
+  StatusTag,
+  ViewedCheckbox,
+} from "@/components/pull-request/file-parts";
+import type { PrParams } from "@/components/pull-request/files-link";
+import { Button } from "@/components/ui/button";
+import type { FileView } from "@/lib/files-view";
+import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
+
+export const fileId = (index: number) => `file-${index}`;
+export const decisionId = (index: number, id: string) => `file-${index}-decision-${id}`;
+/** Identifies a card among all cards of the diff. */
+export const cardKey = (path: string, id: string) => `${id}:${path}`;
+
+export interface FileCardProps {
+  view: FileView;
+  /** Its place in the diff; makes its ids. */
+  index: number;
+  open: boolean;
+  onOpen: (path: string, open: boolean) => void;
+  layout: DiffLayout;
+  /** The place that the address names, when it is in this file. */
+  target: FilesTarget | null;
+  viewed: boolean;
+  /** Where each decision card is in the order of all of them, counted from 0. */
+  cards: ReadonlyMap<string, number>;
+  onCard: (position: number) => void;
+  params: PrParams;
+  diff: DiffChoice;
+  /** Whether comments can be made on this diff at all. */
+  commentable: boolean;
+  /** The pull request on GitHub. */
+  base: string;
+}
+
+/** Drawn again only when something about this file changes: there can be hundreds. */
+export const FileCard = memo(function FileCard({
+  view,
+  index,
+  open,
+  onOpen,
+  layout,
+  target,
+  viewed,
+  cards,
+  onCard,
+  params,
+  diff,
+  commentable,
+  base,
+}: FileCardProps) {
+  const { file, folder, name, attention, reason, notes, looseThreads, noLines } = view;
+  const { path } = file;
+  const id = fileId(index);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const toggleLabel = `${open ? "Collapse" : "Expand"} ${path}`;
+
+  const below = (line: DiffLine) => (
+    <>
+      {notes.cards.get(line)?.map((decision) => {
+        const position = cards.get(cardKey(path, decision.decision.id)) ?? 0;
+        return (
+          <DecisionOnLines
+            key={decision.decision.id}
+            view={decision}
+            id={decisionId(index, decision.decision.id)}
+            elsewhere={decision.anchors.filter((anchor) => anchor.path !== path)}
+            within="files"
+            params={params}
+            diff={diff}
+            onPrevious={position > 0 ? () => onCard(position - 1) : undefined}
+            onNext={position < cards.size - 1 ? () => onCard(position + 1) : undefined}
+          />
+        );
+      })}
+      {notes.threads.get(line)?.map((thread) => (
+        <ThreadOnLine key={thread.id} thread={thread} base={base} />
+      ))}
+    </>
+  );
+
+  return (
+    <section
+      id={id}
+      tabIndex={-1}
+      aria-labelledby={`${id}-name`}
+      data-file={path}
+      className="min-w-0 scroll-mt-3 overflow-hidden rounded-lg border bg-card outline-none"
+    >
+      <div className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1.5 bg-muted/45 py-1.5 pr-3 pl-2">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7"
+          aria-expanded={open}
+          aria-label={toggleLabel}
+          title={open ? "Collapse" : "Expand"}
+          onClick={() => onOpen(path, !open)}
+        >
+          <Chevron aria-hidden="true" />
+        </Button>
+        <div className="min-w-0 flex-[999_1_min(260px,60%)]">
+          <h2
+            id={`${id}-name`}
+            className="m-0 font-mono text-[12.5px] font-normal [overflow-wrap:anywhere]"
+          >
+            {file.oldPath !== null && file.oldPath !== path && (
+              <span className="text-muted-foreground">
+                {file.oldPath} <span aria-hidden="true">→</span>
+                <span className="sr-only">to</span>{" "}
+              </span>
+            )}
+            <span className="text-muted-foreground">{folder}</span>
+            <AttentionName name={name} attention={attention} />
+          </h2>
+          {reason !== null && (
+            <p className="m-0 mt-0.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
+              {reason}
+            </p>
+          )}
+        </div>
+        <StatusTag status={file.status} />
+        <CopyButton text={path} label="Copy file path" />
+        <LineCounts additions={file.additions} deletions={file.deletions} />
+        <ViewedCheckbox viewed={viewed} label={`Viewed ${path}`} />
+      </div>
+      {open && (
+        <div className="border-t">
+          {looseThreads.length > 0 && (
+            <div
+              role="group"
+              aria-label={`Threads on lines of ${name} that are not in this diff`}
+              className="flex flex-col gap-2 border-b p-3"
+            >
+              <p className="m-0 text-xs text-muted-foreground">
+                On lines that are not in this diff
+              </p>
+              {looseThreads.map((thread) => (
+                <ThreadCard key={thread.id} thread={thread} base={base} params={params} />
+              ))}
+            </div>
+          )}
+          {noLines !== null ? (
+            <p className="m-0 px-3 py-2 text-[13px] text-muted-foreground">{noLines}</p>
+          ) : (
+            <DiffBox label={`Diff of ${path}`} layout={layout}>
+              {file.hunks.map((hunk, hunkIndex) => (
+                <div key={hunkIndex}>
+                  <HunkHeader hunk={hunk} />
+                  <DiffRows
+                    lines={hunk.lines}
+                    layout={layout}
+                    notes={notes}
+                    target={target}
+                    below={below}
+                    comments={commentable ? {} : undefined}
+                  />
+                </div>
+              ))}
+            </DiffBox>
+          )}
+        </div>
+      )}
+    </section>
+  );
+});

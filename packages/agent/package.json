@@ -1,0 +1,15 @@
+{
+  "name": "@sift/agent",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Runs a coding-agent command-line tool for one triage: the AgentProvider interface, the Claude Code and Copilot CLI providers, and a fake for tests.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

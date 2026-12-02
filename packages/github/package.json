@@ -1,0 +1,24 @@
+{
+  "name": "@sift/github",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "GitHub client: token lookup and queries.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@octokit/core": "^7.0.8",
+    "@octokit/graphql": "^9.0.6",
+    "@octokit/request-error": "^7.1.2",
+    "@sift/api-types": "workspace:*"
+  },
+  "devDependencies": {
+    "@sift/diff": "workspace:*"
+  }
+}

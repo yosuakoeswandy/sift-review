@@ -1,0 +1,522 @@
+// Files changed: what is above the diff, and the view by file. The other view is walkthrough.tsx.
+
+import { ATTENTION_LABELS, ATTENTION_LEVELS } from "@sift/schema";
+import type { Attention, PrDetail, PrDiff, ReviewThread, Triage } from "@sift/api-types";
+import { getRouteApi } from "@tanstack/react-router";
+import { ChevronsDownUp, FileText, PanelLeft, Route, Search } from "lucide-react";
+import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
+import { Notice } from "@/components/problem";
+import { ThreadList } from "@/components/pull-request/comment";
+import { TARGET_LINE_ID, type DiffLayout } from "@/components/pull-request/diff-lines";
+import { cardKey, decisionId, FileCard, fileId } from "@/components/pull-request/file-card";
+import { AttentionLabel } from "@/components/pull-request/file-parts";
+import { FileTree } from "@/components/pull-request/file-tree";
+import type { PrParams } from "@/components/pull-request/files-link";
+import { useArrival, useJump } from "@/components/pull-request/jump";
+import { actionProps } from "@/components/pull-request/not-yet";
+import { Walkthrough } from "@/components/pull-request/walkthrough";
+import { Button } from "@/components/ui/button";
+import { cardOrder, fileViews, startsOpen, threadsElsewhere } from "@/lib/files-view";
+import { plural, shortSha } from "@/lib/format";
+import { filesView, type FilesViewName } from "@/lib/pr-search";
+import {
+  answeredCount,
+  attentionCounts,
+  decisionViews,
+  parseFilesHash,
+  shownDiff,
+  type DecisionView,
+  type DiffNotice,
+  type ShownDiff,
+} from "@/lib/pr-view";
+import { cn } from "@/lib/utils";
+
+const route = getRouteApi("/$owner/$repo/pull/$number");
+
+const NO_DECISIONS: readonly DecisionView[] = [];
+const NO_THREADS: readonly ReviewThread[] = [];
+
+export function FilesTab({
+  pr,
+  params,
+  viewer,
+}: {
+  pr: PrDetail;
+  params: PrParams;
+  /** The login of the person running Sift; null while it is not known. */
+  viewer: string | null;
+}) {
+  const search = route.useSearch();
+  const navigate = route.useNavigate();
+  const shown = shownDiff(pr, search.diff);
+  const view = filesView(search, shown);
+  const layout: DiffLayout = search.layout ?? "unified";
+  const [treeOpen, setTreeOpen] = useState(true);
+  const [filter, setFilter] = useState("");
+  const treeLabel = `${treeOpen ? "Hide" : "Show"} the ${view === "files" ? "file tree" : "outline"}`;
+
+  // Reading the pull request again keeps the parts that did not change, so
+  // these stay the same objects and the files are not drawn again.
+  const { triage: prTriage, author } = pr;
+  const decisions = useMemo(
+    () => decisionViews({ triage: prTriage, author }, viewer),
+    [prTriage, author, viewer],
+  );
+
+  const setView = (next: FilesViewName) =>
+    void navigate({ search: (current) => ({ ...current, view: next }), resetScroll: false });
+  const setLayout = (next: DiffLayout) =>
+    void navigate({
+      search: ({ layout: _old, ...current }) => ({
+        ...current,
+        ...(next === "split" && { layout: next }),
+      }),
+      replace: true,
+      resetScroll: false,
+    });
+
+  return (
+    <div className="flex flex-col gap-4">
+      <DiffNotices pr={pr} shown={shown} />
+      {shown.diff && (
+        <>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Button
+              variant="outline"
+              size="icon"
+              aria-pressed={treeOpen}
+              aria-label={treeLabel}
+              title={treeLabel}
+              onClick={() => setTreeOpen(!treeOpen)}
+            >
+              <PanelLeft aria-hidden="true" />
+            </Button>
+            <ViewSwitch view={view} unavailable={shown.walkthroughUnavailable} onChange={setView} />
+            {view === "files" && <FilterInput value={filter} onChange={setFilter} />}
+            <span className="flex-[999_1_0]" />
+            <Switch label="Diff layout">
+              {(["unified", "split"] as const).map((value) => (
+                <SwitchButton key={value} on={layout === value} onClick={() => setLayout(value)}>
+                  {value === "unified" ? "Unified" : "Split"}
+                </SwitchButton>
+              ))}
+            </Switch>
+            <Counts
+              viewed={
+                view === "walkthrough"
+                  ? viewedStepsText(shown.triage, pr.triage?.viewedSteps)
+                  : viewedFilesText(shown.diff, pr.viewedFiles)
+              }
+              // Decisions are of the triaged diff.
+              decisions={shown.triage ? decisions : NO_DECISIONS}
+            />
+            <ReviewButton />
+          </div>
+          {view === "walkthrough" && shown.triage ? (
+            <Walkthrough
+              pr={pr}
+              params={params}
+              diff={shown.diff}
+              triage={shown.triage}
+              isCurrent={shown.threads}
+              decisions={decisions}
+              layout={layout}
+              outline={treeOpen}
+            />
+          ) : (
+            <ByFile
+              pr={pr}
+              params={params}
+              diff={shown.diff}
+              shown={shown}
+              decisions={shown.triage ? decisions : NO_DECISIONS}
+              layout={layout}
+              tree={treeOpen}
+              filter={filter}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Above the list
+
+function DiffNotices({ pr, shown }: { pr: PrDetail; shown: ShownDiff }) {
+  const { notice, diff } = shown;
+  const partial = diff?.partial;
+  return (
+    <>
+      {notice && <ShownDiffNotice notice={notice} />}
+      {!diff && notice?.kind !== "unavailable" && (
+        <Notice>{pr.liveDiffError ?? "The diff is not available."}</Notice>
+      )}
+      {partial && (
+        <Notice>
+          GitHub does not send all of a pull request this large.
+          {partial.omittedPaths.length > 0 &&
+            ` ${plural(partial.omittedPaths.length, "file")} without lines.`}
+          {partial.missingFiles > 0 && ` ${plural(partial.missingFiles, "file")} not listed.`}
+        </Notice>
+      )}
+    </>
+  );
+}
+
+function ShownDiffNotice({ notice }: { notice: DiffNotice }) {
+  const sha = (value: string) => <code className="font-mono">{shortSha(value)}</code>;
+  switch (notice.kind) {
+    case "unavailable":
+      return <Notice>{notice.message}</Notice>;
+    case "stale":
+      return (
+        <Notice>
+          This is the current diff, at {sha(notice.headSha)}. Sift triaged an older commit,{" "}
+          {sha(notice.triagedSha)}, so its notes are not shown here.{" "}
+          <DiffLink diff="triaged">Show the diff at the triaged commit</DiffLink>
+        </Notice>
+      );
+    case "not-current":
+      return (
+        <Notice>
+          This is not the current code. It is the diff at {sha(notice.triagedSha)}, the commit that
+          Sift triaged; the pull request is now at {sha(notice.headSha)}. Review threads are not
+          shown here. <DiffLink diff="current">Show the current diff</DiffLink>
+        </Notice>
+      );
+  }
+}
+
+function DiffLink({ diff, children }: { diff: "current" | "triaged"; children: ReactNode }) {
+  return (
+    <route.Link
+      search={({ diff: _old, ...current }) => ({
+        ...current,
+        ...(diff === "triaged" && { diff }),
+      })}
+      className="font-medium underline underline-offset-[3px]"
+    >
+      {children}
+    </route.Link>
+  );
+}
+
+function Switch({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex rounded-lg bg-muted p-0.5">
+      {children}
+    </div>
+  );
+}
+
+function SwitchButton({
+  on,
+  children,
+  ...props
+}: { on: boolean; children: ReactNode } & Omit<React.ComponentProps<"button">, "className">) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      className="inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:ring-1 aria-pressed:ring-border [&_svg]:size-3.5"
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ViewSwitch({
+  view,
+  unavailable,
+  onChange,
+}: {
+  view: FilesViewName;
+  /** Why there is no walkthrough; null when there is one. */
+  unavailable: string | null;
+  onChange: (view: FilesViewName) => void;
+}) {
+  const id = useId();
+  return (
+    <Switch label="Organize changes">
+      <SwitchButton
+        on={view === "files"}
+        title="Changes grouped by file, in path order"
+        onClick={() => onChange("files")}
+      >
+        <FileText aria-hidden="true" />
+        Files
+      </SwitchButton>
+      <SwitchButton
+        on={view === "walkthrough"}
+        disabled={unavailable !== null}
+        title={unavailable ?? "Changes grouped by what they do, in reading order"}
+        aria-describedby={unavailable === null ? undefined : id}
+        onClick={() => onChange("walkthrough")}
+      >
+        <Route aria-hidden="true" />
+        Walkthrough
+      </SwitchButton>
+      {unavailable !== null && (
+        <span id={id} className="sr-only">
+          {unavailable}
+        </span>
+      )}
+    </Switch>
+  );
+}
+
+function FilterInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <div className="relative max-w-[300px] min-w-0 flex-[1_1_220px]">
+      <Search aria-hidden="true" className="absolute top-2 left-2.5 size-4 text-muted-foreground" />
+      <input
+        type="search"
+        aria-label="Filter changed files"
+        placeholder="Filter changed files"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-8 w-full rounded-md border border-input bg-background pr-3 pl-8 text-[13px]"
+      />
+    </div>
+  );
+}
+
+function viewedFilesText(diff: PrDiff, viewedFiles: readonly string[]): string {
+  const viewed = new Set(viewedFiles);
+  const count = diff.files.filter((file) => viewed.has(file.path)).length;
+  return `${count} of ${plural(diff.files.length, "file")} viewed`;
+}
+
+function viewedStepsText(triage: Triage | null, viewedSteps: readonly string[] = []): string {
+  const steps = triage?.walkthrough?.flows.flatMap((flow) => flow.steps) ?? [];
+  const viewed = new Set(viewedSteps);
+  const count = steps.filter((step) => viewed.has(step.id)).length;
+  return `${count} of ${plural(steps.length, "step")} viewed`;
+}
+
+function Counts({ viewed, decisions }: { viewed: string; decisions: readonly DecisionView[] }) {
+  return (
+    <span className="inline-flex flex-wrap gap-x-3 text-[13px] text-muted-foreground tabular-nums">
+      <span>{viewed}</span>
+      {decisions.length > 0 && (
+        <span>
+          {answeredCount(decisions)} of {plural(decisions.length, "decision")} answered
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ReviewButton({ onClick }: { onClick?: () => void }) {
+  const { className, ...props } = { className: "", ...actionProps(onClick) };
+  return (
+    <Button size="sm" className={className} {...props}>
+      Review changes
+    </Button>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The files
+
+function ByFile({
+  pr,
+  params,
+  diff,
+  shown,
+  decisions,
+  layout,
+  tree,
+  filter,
+}: {
+  pr: PrDetail;
+  params: PrParams;
+  diff: PrDiff;
+  shown: ShownDiff;
+  decisions: readonly DecisionView[];
+  layout: DiffLayout;
+  tree: boolean;
+  filter: string;
+}) {
+  const { triage } = shown;
+  const choice = shown.notice?.kind === "not-current" ? "triaged" : "current";
+  const threads = shown.threads ? pr.threads : NO_THREADS;
+  const views = useMemo(
+    () => fileViews(diff, triage, decisions, threads),
+    [diff, triage, decisions, threads],
+  );
+  const cards = useMemo(() => cardOrder(views), [views]);
+  const cardPositions = useMemo(
+    () => new Map(cards.map(({ path, decisionId: id }, index) => [cardKey(path, id), index])),
+    [cards],
+  );
+  const indexes = useMemo(
+    () => new Map(views.map(({ file }, index) => [file.path, index])),
+    [views],
+  );
+  const elsewhere = useMemo(() => threadsElsewhere(diff, threads), [diff, threads]);
+  const { viewedFiles } = pr;
+  const viewed = useMemo(() => new Set(viewedFiles), [viewedFiles]);
+  const { owner, repo, number } = params;
+  const stableParams = useMemo(() => ({ owner, repo, number }), [owner, repo, number]);
+
+  const defaultOpen = useMemo(() => startsOpen(diff), [diff]);
+  const [openByHand, setOpenByHand] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const setOpen = useCallback(
+    (path: string, open: boolean) => setOpenByHand((current) => new Map(current).set(path, open)),
+    [],
+  );
+  const [skimCollapsed, setSkimCollapsed] = useState(false);
+  const collapseSkim = (collapse: boolean) => {
+    const next = new Map(openByHand);
+    for (const { file, attention } of views) {
+      if (attention !== "skim-or-skip") continue;
+      if (collapse) next.set(file.path, false);
+      // As they were at the start: closed, when there is too much to open it all.
+      else next.delete(file.path);
+    }
+    setOpenByHand(next);
+    setSkimCollapsed(collapse);
+  };
+
+  const jumpTo = useJump();
+  const hash = useArrival((arrivedAt) => {
+    const place = parseFilesHash(arrivedAt);
+    const index = place && indexes.get(place.path);
+    if (!place || index === null || index === undefined) return;
+    setOpen(place.path, true);
+    const file = fileId(index);
+    jumpTo({
+      ids: place.line ? [TARGET_LINE_ID, file] : [file],
+      block: place.line ? "center" : "start",
+      focus: file,
+    });
+  });
+  const target = useMemo(() => parseFilesHash(hash), [hash]);
+
+  const goToCard = useCallback(
+    (position: number) => {
+      const card = cards[position];
+      const index = card && indexes.get(card.path);
+      if (card === undefined || index === undefined) return;
+      setOpen(card.path, true);
+      const id = decisionId(index, card.decisionId);
+      jumpTo({ ids: [id], block: "center", focus: id });
+    },
+    [cards, indexes, setOpen, jumpTo],
+  );
+  const goToFirst = (attention: Attention) => {
+    const index = views.findIndex((view) => view.attention === attention);
+    const path = views[index]?.file.path;
+    if (path === undefined) return;
+    if (!(skimCollapsed && attention === "skim-or-skip")) setOpen(path, true);
+    jumpTo({ ids: [fileId(index)], block: "start", focus: fileId(index) });
+  };
+
+  return (
+    <>
+      {triage && (
+        <AttentionBar
+          counts={attentionCounts(triage)}
+          onPick={goToFirst}
+          skimCollapsed={skimCollapsed}
+          onCollapseSkim={collapseSkim}
+        />
+      )}
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
+        {tree && (
+          <FileTree
+            views={views}
+            filter={filter}
+            viewed={viewed}
+            params={stableParams}
+            diff={choice}
+          />
+        )}
+        <div className="flex min-w-0 flex-[999_1_min(560px,100%)] flex-col gap-4">
+          {views.map((view, index) => (
+            <FileCard
+              key={view.file.path}
+              view={view}
+              index={index}
+              open={openByHand.get(view.file.path) ?? defaultOpen}
+              onOpen={setOpen}
+              layout={layout}
+              target={target?.path === view.file.path ? target : null}
+              viewed={viewed.has(view.file.path)}
+              cards={cardPositions}
+              onCard={goToCard}
+              params={stableParams}
+              diff={choice}
+              commentable={shown.threads}
+              base={pr.url}
+            />
+          ))}
+          <ThreadList
+            title="Threads on files that are not in this diff"
+            threads={elsewhere}
+            base={pr.url}
+            params={stableParams}
+          />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function AttentionBar({
+  counts,
+  onPick,
+  skimCollapsed,
+  onCollapseSkim,
+}: {
+  counts: Record<Attention, number>;
+  onPick: (attention: Attention) => void;
+  skimCollapsed: boolean;
+  onCollapseSkim: (collapse: boolean) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Files by attention"
+      className="flex flex-wrap items-center gap-2 text-[13px]"
+    >
+      <span className="text-muted-foreground">Attention</span>
+      {ATTENTION_LEVELS.map((attention) => {
+        const label = ATTENTION_LABELS[attention];
+        const count = counts[attention];
+        return (
+          <button
+            key={attention}
+            type="button"
+            disabled={count === 0}
+            aria-label={`${label}: ${plural(count, "file")}${count > 0 ? ". Jump to the first one" : ""}`}
+            title={count > 0 ? `Jump to the first ${label} file` : `No ${label} files`}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border bg-background pr-2 pl-1 hover:bg-muted disabled:cursor-default disabled:opacity-60"
+            onClick={() => onPick(attention)}
+          >
+            <AttentionLabel attention={attention} />
+            <span className="font-semibold tabular-nums">{count}</span>
+          </button>
+        );
+      })}
+      <span className="flex-[999_1_0]" />
+      <button
+        type="button"
+        aria-pressed={skimCollapsed}
+        disabled={counts["skim-or-skip"] === 0}
+        className={cn(
+          "inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-[12.5px] font-medium hover:bg-muted disabled:cursor-default disabled:opacity-60",
+          skimCollapsed && "border-ring bg-muted",
+        )}
+        onClick={() => onCollapseSkim(!skimCollapsed)}
+      >
+        <ChevronsDownUp aria-hidden="true" className="size-3.5" />
+        Collapse skim/skip
+      </button>
+    </div>
+  );
+}

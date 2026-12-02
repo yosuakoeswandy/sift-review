@@ -1,0 +1,224 @@
+// One pull request, read live from GitHub with a short cache, together with
+// what Sift itself knows about it.
+
+import type { DraftComment, PrDetail, PrDiff } from "@sift/api-types";
+import { parseDiff } from "@sift/diff";
+import { GitHubError, type GitHubClient, type PullRequestFull } from "@sift/github";
+import { and, eq } from "drizzle-orm";
+import type { Db, Store } from "./db/open.ts";
+import { draftComments, reviewMarks } from "./db/schema.ts";
+import type { GitHubAccess } from "./github-access.ts";
+import { saveSnapshot } from "./pull-request-store.ts";
+import { readTriage, triageState } from "./triage-read.ts";
+import type { TriageQueue } from "./triage/queue.ts";
+
+/** How long an answer from GitHub is reused. Tabs of one page load within it. */
+const CACHE_MS = 10_000;
+const MAX_CACHED = 50;
+/** Diffs are only kept for the pull requests looked at last; one can be megabytes. */
+const MAX_DIFFS = 10;
+
+interface Live {
+  pr: PullRequestFull;
+  at: number;
+}
+
+export class PullRequestDetails {
+  readonly #store: Store;
+  readonly #access: GitHubAccess;
+  readonly #now: () => number;
+  /** Per client, so that another account never sees what this one could read. */
+  #owner: GitHubClient | null = null;
+  #live = new Map<string, Promise<Live>>();
+  #diffs = new Map<string, Promise<PrDiff>>();
+  readonly #triage: TriageQueue | null;
+
+  constructor(
+    store: Store,
+    access: GitHubAccess,
+    now: () => number = Date.now,
+    triage: TriageQueue | null = null,
+  ) {
+    this.#store = store;
+    this.#access = access;
+    this.#now = now;
+    this.#triage = triage;
+  }
+
+  #state(pullRequestId: number, headSha: string) {
+    return this.#triage
+      ? this.#triage.state(pullRequestId, headSha)
+      : triageState(this.#store.db, pullRequestId, headSha);
+  }
+
+  /**
+   * The pull request page's data. Stores the pull request, so one that Sift
+   * has not seen before becomes known by opening it, and starts a triage run
+   * when its head has none (see the triggers in docs/architecture.md, section 7).
+   * @param fresh read from GitHub even if a recent answer is at hand
+   */
+  async read(owner: string, name: string, number: number, fresh = false): Promise<PrDetail> {
+    return this.#access.use(async ({ client, viewer }) => {
+      if (this.#owner !== client) {
+        this.#owner = client;
+        this.#live.clear();
+        this.#diffs.clear();
+      }
+      let live = await this.#fetch(client, owner, name, number, fresh);
+      let row = saveSnapshot(this.#store.db, live.pr.snapshot, new Date(live.at));
+      const { db } = this.#store;
+      await this.#triage?.opened(row, viewer.login);
+
+      let state = this.#state(row.id, row.headSha);
+      let liveDiff: PrDiff | null = null;
+      let liveDiffError: string | null = null;
+      if (state.summary === null || state.stale) {
+        try {
+          liveDiff = await this.#diff(client, live.pr);
+          if (liveDiff.headSha !== live.pr.snapshot.headSha) {
+            // Pushed to between the two reads; the rest has to be of the same commit.
+            live = await this.#fetch(client, owner, name, number, true);
+            row = saveSnapshot(db, live.pr.snapshot, new Date(live.at));
+            await this.#triage?.opened(row, viewer.login);
+            state = this.#state(row.id, row.headSha);
+            liveDiff = await this.#diff(client, live.pr);
+          }
+          if (liveDiff.headSha !== live.pr.snapshot.headSha) {
+            liveDiff = null;
+            liveDiffError =
+              "The pull request changed while its diff was read. Reload to try again.";
+          }
+        } catch (error) {
+          // The page is useful without a diff, but not when GitHub refuses the token.
+          if (!(error instanceof GitHubError) || error.kind === "auth") throw error;
+          // It may hold a diff of another commit than the one that is shown.
+          liveDiff = null;
+          liveDiffError = error.message;
+        }
+      }
+
+      const { pr } = live;
+      const { snapshot } = pr;
+      return {
+        repo: { owner: snapshot.repo.owner, name: snapshot.repo.name },
+        number: snapshot.number,
+        title: snapshot.title,
+        url: snapshot.url,
+        state: snapshot.state,
+        isDraft: snapshot.isDraft,
+        author: snapshot.author,
+        createdAt: pr.createdAt,
+        updatedAt: snapshot.updatedAt,
+        body: pr.body,
+        head: { ref: snapshot.headRef, sha: snapshot.headSha },
+        base: { ref: snapshot.baseRef, sha: pr.baseSha },
+        labels: snapshot.labels,
+        assignees: snapshot.assignees,
+        additions: pr.additions,
+        deletions: pr.deletions,
+        changedFiles: pr.changedFiles,
+        commits: pr.commits,
+        checks: snapshot.checks,
+        reviews: snapshot.reviews,
+        mergeable: snapshot.mergeable,
+        comments: pr.comments,
+        threads: pr.threads,
+        drafts: drafts(db, row.id, viewer.login),
+        viewedFiles: pr.viewedFiles,
+        lastReviewedSha: lastReviewed(db, row.id, viewer.login),
+        triageState: state,
+        triage: readTriage(db, row.id, row.headSha, viewer.login),
+        liveDiff,
+        liveDiffError,
+        fetchedAt: new Date(live.at).toISOString(),
+      };
+    });
+  }
+
+  async #fetch(
+    client: GitHubClient,
+    owner: string,
+    name: string,
+    number: number,
+    fresh: boolean,
+  ): Promise<Live> {
+    const key = `${owner}/${name}#${number}`.toLowerCase();
+    const cached = this.#live.get(key);
+    if (cached && !fresh) {
+      const live = await cached.catch(() => null);
+      if (live && this.#now() - live.at < CACHE_MS) return live;
+      // Somebody else may have asked again while this waited.
+      const other = this.#live.get(key);
+      if (other && other !== cached) return other;
+    }
+    const at = this.#now();
+    const request = client.pullRequest(owner, name, number).then((pr) => ({ pr, at }));
+    remember(this.#live, key, request, MAX_CACHED);
+    return request;
+  }
+
+  async #diff(client: GitHubClient, pr: PullRequestFull): Promise<PrDiff> {
+    const { repo, number, headSha } = pr.snapshot;
+    const key = `${repo.nodeId}#${number}@${pr.baseSha}...${headSha}`;
+    const cached = this.#diffs.get(key);
+    if (cached) return cached;
+    const request = client.diff(repo.owner, repo.name, number).then((diff): PrDiff => {
+      const { files } = parseDiff(diff.text);
+      const missingFiles = diff.fromFiles ? Math.max(0, pr.changedFiles - files.length) : 0;
+      const partial =
+        diff.omittedPaths.length > 0 || missingFiles > 0
+          ? { omittedPaths: diff.omittedPaths, missingFiles }
+          : null;
+      return { headSha: diff.headSha, files, partial };
+    });
+    remember(this.#diffs, key, request, MAX_DIFFS);
+    const diff = await request;
+    if (diff.headSha !== headSha && this.#diffs.get(key) === request) this.#diffs.delete(key);
+    return diff;
+  }
+}
+
+/** Keep a promise unless it fails, dropping the oldest entry over `max`. */
+function remember<T>(map: Map<string, Promise<T>>, key: string, value: Promise<T>, max: number) {
+  map.delete(key);
+  map.set(key, value);
+  value.catch(() => {
+    if (map.get(key) === value) map.delete(key);
+  });
+  for (const oldest of map.keys()) {
+    if (map.size <= max) break;
+    map.delete(oldest);
+  }
+}
+
+function drafts(db: Db, pullRequestId: number, userLogin: string): DraftComment[] {
+  return db
+    .select()
+    .from(draftComments)
+    .where(
+      and(eq(draftComments.pullRequestId, pullRequestId), eq(draftComments.userLogin, userLogin)),
+    )
+    .orderBy(draftComments.id)
+    .all()
+    .map((row) => ({
+      id: row.id,
+      path: row.path,
+      side: row.side,
+      line: row.line,
+      startLine: row.startLine,
+      body: row.body,
+      headSha: row.headSha,
+      inReplyToThreadId: row.inReplyToThreadId,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }));
+}
+
+function lastReviewed(db: Db, pullRequestId: number, userLogin: string): string | null {
+  const row = db
+    .select()
+    .from(reviewMarks)
+    .where(and(eq(reviewMarks.pullRequestId, pullRequestId), eq(reviewMarks.userLogin, userLogin)))
+    .get();
+  return row?.lastReviewedSha ?? null;
+}

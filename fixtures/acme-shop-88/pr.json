@@ -1,0 +1,37 @@
+{
+  "number": 88,
+  "title": "Free shipping over $50",
+  "url": "https://github.com/acme/shop/pull/88",
+  "state": "OPEN",
+  "isDraft": false,
+  "author": { "login": "mira-k" },
+  "baseRefName": "main",
+  "headRefName": "feature/free-shipping",
+  "headRefOid": "20565a6b885a30e5b91e657bc94c42c4116a91f1",
+  "createdAt": "2026-11-24T15:52:00Z",
+  "updatedAt": "2026-11-24T15:52:00Z",
+  "additions": 107,
+  "deletions": 7,
+  "changedFiles": 11,
+  "labels": [{ "name": "feature", "color": "1d76db" }, { "name": "checkout", "color": "0e8a16" }],
+  "reviewRequests": [{ "login": "dnovak" }],
+  "body": "## Why\n\nCustomers abandon baskets when a $4.99 shipping fee appears at the last step. Marketing wants to offer free shipping on orders of $50 or more, starting with a trial.\n\n## What changed\n\n- Orders with a subtotal of $50.00 or more ship free. The subtotal is compared **before** any coupon is applied.\n- `computeTotals` also returns `freeShippingGapCents`: how much more the customer needs to spend to qualify.\n- Checkout shows a banner with that amount, or \"Your order ships free\" once the basket qualifies.\n- A zero fee is shown as the word \"Free\" in the shipping row and on invoices, not as $0.00.\n- Everything sits behind the `free_shipping` flag, which is off by default.\n\nDeliberately left out: the threshold is a constant in code for the trial, not a setting.\n\n## Where to look\n\n- `freeShippingGap` in `src/orders/totals.ts`: the rule itself.\n- `computeTotals`: the gap is measured on `subtotalCents`, before the discount.\n- `FreeShippingBanner.tsx`: three states (rule off, amount to go, qualified).\n\n## Testing\n\n### Done\n\n- Type check, lint and unit tests pass.\n- New unit tests: flag off, below the threshold with the gap reported, exactly at the threshold, above it.\n- Checkout checked in a browser with the flag on, in English.\n\n### Still to test\n\n- [ ] The banner in German and French\n- [ ] An invoice email for a qualifying order\n\n## Risks\n\nLow while the flag is off: no customer sees a change. Turning it on changes order totals.\n",
+  "commits": [
+    {
+      "oid": "0faad874aab225a821588e02c58f1d6dbeb745dd",
+      "messageHeadline": "Waive the shipping fee above the free shipping threshold",
+      "authoredDate": "2026-11-24T10:12:00Z",
+      "authors": [{ "login": "mira-k" }]
+    },
+    {
+      "oid": "20565a6b885a30e5b91e657bc94c42c4116a91f1",
+      "messageHeadline": "Show free shipping at checkout and on invoices",
+      "authoredDate": "2026-11-24T15:40:00Z",
+      "authors": [{ "login": "mira-k" }]
+    }
+  ],
+  "statusCheckRollup": [
+    { "name": "CI / build", "description": "Type check, lint and unit tests", "status": "COMPLETED", "conclusion": "SUCCESS" },
+    { "name": "CI / e2e", "description": "Browser tests", "status": "COMPLETED", "conclusion": "SKIPPED" }
+  ]
+}

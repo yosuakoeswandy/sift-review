@@ -1,0 +1,33 @@
+{
+  "name": "@sift/cli",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "The sift command: local server, SQLite store, inbox sync and triage runs.",
+  "type": "module",
+  "bin": {
+    "sift": "./bin/sift.js"
+  },
+  "scripts": {
+    "dev": "node --watch bin/sift.js --no-open --data-dir ../../local/dev-data",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@sift/agent": "workspace:*",
+    "@sift/api-types": "workspace:*",
+    "@sift/diff": "workspace:*",
+    "@sift/github": "workspace:*",
+    "@sift/schema": "workspace:*",
+    "@sift/validator": "workspace:*",
+    "better-sqlite3": "^13.2.0",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "drizzle-kit": "^0.31.11"
+  }
+}

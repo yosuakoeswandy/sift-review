@@ -1,0 +1,332 @@
+{
+  "schemaVersion": 1,
+  "pr": {
+    "repo": "acme/shop",
+    "number": 88,
+    "title": "Free shipping over $50",
+    "headSha": "20565a6b885a30e5b91e657bc94c42c4116a91f1",
+    "baseRef": "main"
+  },
+  "risk": {
+    "tier": "high",
+    "headline": "Changes the shared function that sets what customers pay, so a wrong rule charges wrong totals.",
+    "reasons": [
+      {
+        "text": "The shipping fee is now decided inside computeTotals, which checkout, invoices and, per its doc comment, refunds all call.",
+        "direction": "raises",
+        "paths": ["src/orders/totals.ts"]
+      },
+      {
+        "text": "The flag is read each time totals are computed, and invoices recompute from the basket, so flipping it can change the figures shown for orders already paid.",
+        "direction": "raises",
+        "paths": ["src/orders/totals.ts", "src/invoices/renderInvoice.ts"]
+      },
+      {
+        "text": "Browser tests were skipped in CI, and the author lists the German and French banners and a qualifying invoice email as still untested.",
+        "direction": "raises",
+        "paths": ["src/checkout/FreeShippingBanner.tsx", "src/invoices/renderInvoice.ts"]
+      },
+      {
+        "text": "The fee waiver only applies while free_shipping is on, and the flag ships off.",
+        "direction": "lowers",
+        "paths": ["src/config/flags.ts"]
+      }
+    ],
+    "sensitiveAreas": ["order totals", "invoices"]
+  },
+  "files": [
+    {
+      "path": "src/orders/totals.ts",
+      "attention": "must-read",
+      "category": "logic",
+      "reason": "Decides when shipping is free; check the pre-discount comparison, the currency-blind threshold and that the flag is read on every call. No test combines a coupon with the threshold.",
+      "focus": [
+        { "side": "RIGHT", "startLine": 36, "endLine": 46, "note": "The free shipping rule and the fee that follows from it" },
+        { "side": "RIGHT", "startLine": 53, "endLine": 57, "note": "Which subtotal feeds the rule, and how the fee enters the taxable amount" }
+      ]
+    },
+    {
+      "path": "src/invoices/renderInvoice.ts",
+      "attention": "must-read",
+      "category": "logic",
+      "reason": "Invoices recompute the fee from the current flag and print Free for any zero; check what a re-rendered older order shows. No test in the PR covers invoices.",
+      "focus": [
+        { "side": "RIGHT", "startLine": 7, "endLine": 9, "note": "Totals recomputed at render time, zero shown as Free" }
+      ]
+    },
+    {
+      "path": "src/config/flags.ts",
+      "attention": "worth-a-look",
+      "category": "config",
+      "reason": "Adds free_shipping, off by default; check that one global switch is enough for the planned trial, since flags take no customer argument.",
+      "focus": [
+        { "side": "RIGHT", "startLine": 14, "endLine": 14, "note": "Default value of the new flag" }
+      ]
+    },
+    {
+      "path": "src/checkout/ShippingRow.tsx",
+      "attention": "worth-a-look",
+      "category": "ui",
+      "reason": "Shows Free for any zero fee without checking the flag, so an empty basket's row changes even while the flag is off."
+    },
+    {
+      "path": "src/checkout/FreeShippingBanner.tsx",
+      "attention": "worth-a-look",
+      "category": "ui",
+      "reason": "New banner with three states: nothing when the gap is null, success at zero, otherwise the amount to go; easiest to judge on screen."
+    },
+    {
+      "path": "src/checkout/CheckoutPage.tsx",
+      "attention": "worth-a-look",
+      "category": "ui",
+      "reason": "Places the banner above the order summary and passes it the gap and the basket currency."
+    },
+    {
+      "path": "locales/fr.json",
+      "attention": "worth-a-look",
+      "category": "i18n",
+      "reason": "The French banner promises free delivery from 50 €, while English and German say $50.",
+      "focus": [
+        { "side": "RIGHT", "startLine": 7, "endLine": 7, "note": "Threshold written in euros" }
+      ]
+    },
+    {
+      "path": "locales/de.json",
+      "attention": "skim-or-skip",
+      "category": "i18n",
+      "reason": "Three new strings under the same keys as English, with the same $50 threshold."
+    },
+    {
+      "path": "locales/en.json",
+      "attention": "skim-or-skip",
+      "category": "i18n",
+      "reason": "Three new strings; the banner text matches the rule, including orders of exactly $50."
+    },
+    {
+      "path": "src/orders/totals.test.ts",
+      "attention": "skim-or-skip",
+      "category": "test",
+      "reason": "Adds four cases (flag off, below, at and above the threshold); no existing assertion was changed."
+    },
+    {
+      "path": "docs/pricing.md",
+      "attention": "skim-or-skip",
+      "category": "docs",
+      "reason": "Describes the new rule, the flag and the pre-discount comparison, matching the code."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "d1",
+      "title": "Orders already placed are priced by the flag's current value, so turning it on or off changes their recomputed totals.",
+      "detail": "An order that paid $4.99 shipping would show Free on an invoice rendered after the flag goes on, with a lower total. Refunds are documented to use the same function. The alternative is to store the fee charged with the order.",
+      "kind": "data",
+      "impact": "high",
+      "source": "code",
+      "askOf": "author",
+      "status": "open",
+      "anchors": [
+        { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 37, "endLine": 37 },
+        { "path": "src/invoices/renderInvoice.ts", "side": "RIGHT", "startLine": 7, "endLine": 7 }
+      ]
+    },
+    {
+      "id": "d2",
+      "title": "The $50 threshold is compared with the subtotal before any coupon is applied.",
+      "detail": "A $50 basket with a $45 coupon pays $5 for goods and still ships free. Comparing after the discount would cost less in waived fees; no test covers a coupon together with the threshold.",
+      "kind": "product",
+      "impact": "high",
+      "source": "description",
+      "askOf": "reviewer",
+      "status": "open",
+      "anchors": [
+        { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 55, "endLine": 55 }
+      ]
+    },
+    {
+      "id": "d3",
+      "title": "The threshold is 5000 in whatever currency the basket uses, and the French banner states it as 50 €.",
+      "detail": "The comparison never looks at the basket currency, so if baskets can be in euros, 50 € and $50 both qualify. The amount to go uses the basket currency, but the threshold in each locale's text is fixed, so the two can disagree.",
+      "kind": "product",
+      "impact": "medium",
+      "source": "code",
+      "askOf": "author",
+      "status": "open",
+      "anchors": [
+        { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 39, "endLine": 39 },
+        { "path": "locales/fr.json", "side": "RIGHT", "startLine": 7, "endLine": 7 }
+      ]
+    },
+    {
+      "id": "d4",
+      "title": "The trial switches free shipping on for every customer at once, with no customer group or end date.",
+      "detail": "The flag is global per environment and takes no customer argument. The description calls this a trial but does not say who it covers; a limited group would need targeting this code does not have.",
+      "kind": "product",
+      "impact": "medium",
+      "source": "code",
+      "askOf": "author",
+      "status": "open",
+      "anchors": [
+        { "path": "src/config/flags.ts", "side": "RIGHT", "startLine": 14, "endLine": 14 }
+      ]
+    },
+    {
+      "id": "d5",
+      "title": "The threshold is a constant in code for the trial, not a setting.",
+      "detail": "Trying another amount takes a release that also edits three locale strings and the pricing doc, because each spells out 50. Confirm marketing does not expect to adjust it during the trial.",
+      "kind": "scope",
+      "impact": "low",
+      "source": "description",
+      "askOf": "reviewer",
+      "status": "open",
+      "anchors": [
+        { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 18, "endLine": 19 }
+      ]
+    },
+    {
+      "id": "d6",
+      "title": "An empty basket's shipping row now says Free instead of $0.00, even while the flag is off.",
+      "detail": "The row checks only for a zero fee, and an empty basket already has one. The description says no customer sees a change while the flag is off.",
+      "kind": "behavior",
+      "impact": "low",
+      "source": "code",
+      "askOf": "author",
+      "status": "open",
+      "anchors": [
+        { "path": "src/checkout/ShippingRow.tsx", "side": "RIGHT", "startLine": 11, "endLine": 11 }
+      ]
+    }
+  ],
+  "walkthrough": {
+    "ordering": "entry-point-first",
+    "orderingNote": "Starts at the checkout banner, goes down to the rule and its flag, then shows where a zero fee appears.",
+    "flows": [
+      {
+        "id": "f1",
+        "title": "Offering free shipping at checkout",
+        "summary": "From the banner a customer sees, through the totals function, to the rule that waives the fee and the flag that enables it.",
+        "steps": [
+          {
+            "id": "s1",
+            "title": "Checkout shows a banner fed by the remaining gap",
+            "note": "The page passes the gap through untouched; check the banner's position above the summary.",
+            "layer": "Screen",
+            "slices": [
+              { "path": "src/checkout/CheckoutPage.tsx", "side": "RIGHT", "startLine": 15, "endLine": 18, "attention": "worth-a-look" }
+            ]
+          },
+          {
+            "id": "s2",
+            "title": "The banner hides, reports the amount to go, or says the order ships free",
+            "note": "Check that null and 0 are kept apart, and that the threshold currency in the French text is intended.",
+            "layer": "Screen",
+            "from": { "step": "s1", "text": "The page renders", "symbol": "FreeShippingBanner" },
+            "untested": "None of the three banner states has a test, and the author has not checked German or French.",
+            "slices": [
+              { "path": "src/checkout/FreeShippingBanner.tsx", "side": "RIGHT", "startLine": 4, "endLine": 28, "attention": "worth-a-look" },
+              { "path": "locales/fr.json", "side": "RIGHT", "startLine": 7, "endLine": 7, "attention": "worth-a-look", "note": "States the threshold as 50 € where English and German say $50." }
+            ]
+          },
+          {
+            "id": "s3",
+            "title": "The totals function works out the gap first and derives the shipping fee from it",
+            "note": "The gap takes the subtotal before the discount, and a waived fee also lowers the taxed amount.",
+            "layer": "Totals",
+            "from": { "step": "s1", "text": "The page passes on", "symbol": "freeShippingGapCents" },
+            "untested": "No test combines a coupon with a basket at or above the threshold.",
+            "slices": [
+              { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 9, "endLine": 10, "attention": "worth-a-look" },
+              { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 52, "endLine": 58, "attention": "must-read" },
+              { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 61, "endLine": 66, "attention": "worth-a-look" }
+            ]
+          },
+          {
+            "id": "s4",
+            "title": "A subtotal of 5000 cents or more waives the fee while the flag is on",
+            "note": "Check the boundary, the empty basket exit and that the basket currency plays no part in the comparison.",
+            "layer": "Totals",
+            "from": { "step": "s3", "text": "The totals function calls", "symbol": "freeShippingGap" },
+            "untested": "No test covers an empty basket with the flag on.",
+            "slices": [
+              { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 18, "endLine": 20, "attention": "worth-a-look" },
+              { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 36, "endLine": 47, "attention": "must-read" },
+              { "path": "src/orders/totals.test.ts", "side": "RIGHT", "startLine": 38, "endLine": 67, "attention": "skim-or-skip", "note": "Flag off, below, at and above the threshold." }
+            ]
+          },
+          {
+            "id": "s5",
+            "title": "The free_shipping flag ships off and applies to everyone when on",
+            "note": "Check the default, and whether a single global switch is enough for the trial.",
+            "layer": "Config",
+            "from": { "step": "s4", "text": "The rule is gated by", "symbol": "free_shipping" },
+            "slices": [
+              { "path": "src/config/flags.ts", "side": "RIGHT", "startLine": 4, "endLine": 14, "attention": "worth-a-look" }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "f2",
+        "title": "Showing a zero fee as Free",
+        "summary": "The two places that print the fee, the checkout row and the invoice, use a word instead of $0.00.",
+        "steps": [
+          {
+            "id": "s6",
+            "title": "The shipping row says Free whenever the fee is zero",
+            "note": "The check is on the fee alone, so an empty basket is affected with the flag off too.",
+            "layer": "Screen",
+            "from": { "step": "s3", "text": "The row is given", "symbol": "shippingFeeCents" },
+            "untested": "No test renders the row with a zero fee.",
+            "slices": [
+              { "path": "src/checkout/ShippingRow.tsx", "side": "RIGHT", "startLine": 11, "endLine": 17, "attention": "worth-a-look" }
+            ]
+          },
+          {
+            "id": "s7",
+            "title": "Invoices recompute the totals and print Free for a zero fee",
+            "note": "Check what an older order's invoice shows once the flag changes. The word is fixed in English, like the rest of the invoice.",
+            "layer": "Invoice",
+            "from": { "step": "s3", "text": "The invoice calls", "symbol": "computeTotals" },
+            "untested": "No invoice test in the PR, and the author has not yet tried an invoice email for a qualifying order.",
+            "slices": [
+              { "path": "src/invoices/renderInvoice.ts", "side": "RIGHT", "startLine": 7, "endLine": 9, "attention": "must-read" },
+              { "path": "src/invoices/renderInvoice.ts", "side": "RIGHT", "startLine": 20, "endLine": 20, "attention": "worth-a-look" }
+            ]
+          }
+        ]
+      }
+    ],
+    "supporting": [
+      {
+        "id": "g1",
+        "title": "Imports",
+        "note": "Import lines only, including the flag helpers the totals function and its tests now use.",
+        "slices": [
+          { "path": "src/checkout/CheckoutPage.tsx", "side": "RIGHT", "startLine": 3, "endLine": 3 },
+          { "path": "src/checkout/FreeShippingBanner.tsx", "side": "RIGHT", "startLine": 1, "endLine": 3 },
+          { "path": "src/orders/totals.ts", "side": "RIGHT", "startLine": 1, "endLine": 1 },
+          { "path": "src/orders/totals.test.ts", "side": "RIGHT", "startLine": 2, "endLine": 3 }
+        ]
+      },
+      {
+        "id": "g2",
+        "title": "Remaining translations",
+        "note": "The same three keys in each language; the French threshold text is shown with the banner step instead.",
+        "slices": [
+          { "path": "locales/en.json", "side": "RIGHT", "startLine": 6, "endLine": 8 },
+          { "path": "locales/de.json", "side": "RIGHT", "startLine": 6, "endLine": 8 },
+          { "path": "locales/fr.json", "side": "RIGHT", "startLine": 6, "endLine": 6 },
+          { "path": "locales/fr.json", "side": "RIGHT", "startLine": 8, "endLine": 8 }
+        ]
+      },
+      {
+        "id": "g3",
+        "title": "Pricing documentation",
+        "note": "One sentence extended to describe the new rule; it matches the code.",
+        "slices": [
+          { "path": "docs/pricing.md", "side": "RIGHT", "startLine": 7, "endLine": 7 }
+        ]
+      }
+    ]
+  }
+}

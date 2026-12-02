@@ -1,0 +1,99 @@
+import type {
+  ApiError,
+  ApiErrorCode,
+  HealthResponse,
+  InboxFilters,
+  InboxPreferences,
+  InboxResponse,
+  PrDetail,
+  RepoRef,
+  SavedView,
+  SavedViewInput,
+  SessionResponse,
+  SettingsResponse,
+  TriageQueueResponse,
+  TriageState,
+} from "@sift/api-types";
+
+/** A response from the local server that was not a success. */
+export class ApiRequestError extends Error {
+  override name = "ApiRequestError";
+  readonly status: number;
+  /** Set when the cause is GitHub. */
+  readonly code: ApiErrorCode | null;
+
+  constructor(status: number, message: string, code: ApiErrorCode | null = null) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: {
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new ApiRequestError(0, "Sift is not running. Start it again with the sift command.");
+  }
+  if (!response.ok) {
+    let message = `The Sift server answered ${response.status}.`;
+    let code: ApiErrorCode | null = null;
+    try {
+      const error = (await response.json()) as Partial<ApiError>;
+      if (typeof error.error === "string") message = error.error;
+      code = error.code ?? null;
+    } catch {
+      // Not JSON; keep the generic message.
+    }
+    throw new ApiRequestError(response.status, message, code);
+  }
+  return response;
+}
+
+async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return (await (await send(method, path, body)).json()) as T;
+}
+
+const repoPath = ({ owner, name }: RepoRef) =>
+  `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+
+export const api = {
+  health: () => json<HealthResponse>("GET", "/api/health"),
+  session: () => json<SessionResponse>("GET", "/api/session"),
+  inbox: () => json<InboxResponse>("GET", "/api/inbox"),
+  /** Refresh the inbox from GitHub. The server skips it when it has just done so. */
+  syncInbox: (reason: "asked" | "automatic") =>
+    json<InboxResponse>("POST", `/api/inbox/sync${reason === "automatic" ? "?auto=1" : ""}`),
+  inboxPreferences: () => json<InboxPreferences>("GET", "/api/inbox/preferences"),
+  saveInboxFilters: async (filters: InboxFilters) => {
+    await send("PUT", "/api/inbox/filters", filters);
+  },
+  saveView: (view: SavedViewInput) => json<SavedView>("POST", "/api/views", view),
+  deleteView: async (id: number) => {
+    await send("DELETE", `/api/views/${id}`);
+  },
+  trackRepo: (repo: RepoRef) => json<InboxResponse>("PUT", `${repoPath(repo)}/tracked`),
+  untrackRepo: (repo: RepoRef) => json<InboxResponse>("DELETE", `${repoPath(repo)}/tracked`),
+  pullRequest: (repo: RepoRef, number: number, fresh = false) =>
+    json<PrDetail>("GET", `${repoPath(repo)}/pulls/${number}${fresh ? "?fresh=1" : ""}`),
+  /** Where triage of a pull request stands, from what Sift stored; GitHub is not asked. */
+  triageState: (repo: RepoRef, number: number) =>
+    json<TriageState>("GET", `${repoPath(repo)}/pulls/${number}/triage`),
+  /** Ask for a triage run of the pull request's head. */
+  askTriage: (repo: RepoRef, number: number) =>
+    json<TriageState>("POST", `${repoPath(repo)}/pulls/${number}/triage`),
+  cancelTriage: (repo: RepoRef, number: number) =>
+    json<TriageState>("DELETE", `${repoPath(repo)}/pulls/${number}/triage`),
+  triageQueue: () => json<TriageQueueResponse>("GET", "/api/triage/queue"),
+  /** @param fresh check the agent tool again instead of using the last check */
+  settings: (fresh = false) =>
+    json<SettingsResponse>("GET", `/api/settings${fresh ? "?fresh=1" : ""}`),
+};

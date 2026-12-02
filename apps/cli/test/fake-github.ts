@@ -1,0 +1,190 @@
+// A stand-in for GitHub, so that tests need no token and no network.
+
+import type { UserRef } from "@sift/api-types";
+import {
+  GitHubError,
+  type GitHubClient,
+  type InvolvedPullRequests,
+  type PullRequestDiff,
+  type PullRequestFull,
+  type PullRequestSnapshot,
+} from "@sift/github";
+import { GitHubAccess } from "../src/github-access.ts";
+
+export const user = (login: string): UserRef => ({ login, avatarUrl: null });
+
+export function snapshot(
+  number: number,
+  over: Partial<PullRequestSnapshot> = {},
+): PullRequestSnapshot {
+  return {
+    nodeId: `PR_${number}`,
+    repo: { nodeId: "R_shop", owner: "acme", name: "shop" },
+    number,
+    title: `Pull request ${number}`,
+    url: `https://github.com/acme/shop/pull/${number}`,
+    state: "open",
+    isDraft: false,
+    author: user("mira-k"),
+    headRef: "feature",
+    headSha: "head1",
+    baseRef: "main",
+    labels: [],
+    assignees: [],
+    checks: { total: 0, passed: 0, failed: 0, pending: 0, items: [] },
+    reviews: { approvedBy: [], changesRequestedBy: [], requestedReviewers: [] },
+    unresolvedThreads: 0,
+    mergeable: "mergeable",
+    updatedAt: "2026-11-24T15:52:00.000Z",
+    ...over,
+  };
+}
+
+/** What GitHub holds. Tests change it directly. */
+export class FakeGitHub implements GitHubClient {
+  login = "dnovak";
+  pulls: PullRequestSnapshot[] = [];
+  involved: InvolvedPullRequests = {
+    authored: [],
+    reviewRequested: [],
+    assigned: [],
+    reviewed: [],
+  };
+  /** Repositories that exist, by "owner/name", lower case. */
+  repos = new Map([["acme/shop", { nodeId: "R_shop", owner: "acme", name: "shop" }]]);
+  /** Node ids GitHub finds but does not describe. */
+  unreadable = new Set<string>();
+  /** Thrown by every call, when set. */
+  down: GitHubError | null = null;
+  /** Thrown when a repository's pull requests are listed, when set. */
+  listError: GitHubError | null = null;
+  diffText = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+  diffOver: Partial<PullRequestDiff> = {};
+  diffError: GitHubError | null = null;
+  baseSha = "base1";
+  /** Replaces fields of what `pullRequest` returns. */
+  fullOver: Partial<PullRequestFull> = {};
+  calls: string[] = [];
+  /** When set, `snapshots` waits for it. */
+  hold: Promise<void> | null = null;
+
+  #call(name: string): void {
+    this.calls.push(name);
+    if (this.down) throw this.down;
+  }
+
+  async viewer() {
+    this.#call("viewer");
+    return user(this.login);
+  }
+
+  async involvedPullRequests() {
+    this.#call("involvedPullRequests");
+    return this.involved;
+  }
+
+  async repository(owner: string, name: string) {
+    this.#call("repository");
+    const repo = this.repos.get(`${owner}/${name}`.toLowerCase());
+    if (!repo) throw new GitHubError("not-found", `No repository ${owner}/${name}.`);
+    return repo;
+  }
+
+  async openPullRequests(owner: string, name: string) {
+    this.#call("openPullRequests");
+    if (this.listError) throw this.listError;
+    return this.pulls
+      .filter((pr) => pr.state === "open" && pr.repo.owner === owner && pr.repo.name === name)
+      .map((pr) => pr.nodeId);
+  }
+
+  async snapshots(ids: string[]) {
+    this.#call("snapshots");
+    if (this.hold) await this.hold;
+    return this.pulls.filter((pr) => ids.includes(pr.nodeId) && !this.unreadable.has(pr.nodeId));
+  }
+
+  async pullRequest(owner: string, name: string, number: number): Promise<PullRequestFull> {
+    this.#call("pullRequest");
+    const found = this.pulls.find(
+      (pr) =>
+        pr.number === number &&
+        `${pr.repo.owner}/${pr.repo.name}`.toLowerCase() === `${owner}/${name}`.toLowerCase(),
+    );
+    if (!found) throw new GitHubError("not-found", `No pull request ${owner}/${name}#${number}.`);
+    return {
+      snapshot: found,
+      createdAt: "2026-11-24T15:00:00Z",
+      body: "Why",
+      baseSha: this.baseSha,
+      additions: 1,
+      deletions: 1,
+      changedFiles: 1,
+      commits: [],
+      comments: [],
+      threads: [],
+      viewedFiles: ["x"],
+      ...this.fullOver,
+    };
+  }
+
+  async diff(_owner: string, _name: string, number: number): Promise<PullRequestDiff> {
+    this.#call("diff");
+    if (this.diffError) throw this.diffError;
+    const head = this.pulls.find((pr) => pr.number === number)?.headSha ?? "";
+    return {
+      text: this.diffText,
+      omittedPaths: [],
+      fromFiles: false,
+      listedFiles: null,
+      headSha: head,
+      baseSha: this.baseSha,
+      ...this.diffOver,
+    };
+  }
+}
+
+export interface FakeSetup {
+  github: FakeGitHub;
+  access: GitHubAccess;
+  /** The token that is found; null for none. */
+  setToken(token: string | null): void;
+  /** Move the clock. */
+  advance(ms: number): void;
+  now: () => number;
+}
+
+export function fakeAccess(): FakeSetup {
+  const github = new FakeGitHub();
+  let token: string | null = "token";
+  let time = Date.parse("2026-12-01T12:00:00Z");
+  const now = () => time;
+  const access = new GitHubAccess({
+    findToken: () =>
+      token === null
+        ? Promise.reject(new GitHubError("auth", "No token."))
+        : Promise.resolve({ token, source: "gh" }),
+    // A new object per token, as the real client is.
+    createClient: () => proxy(github),
+    now,
+  });
+  return {
+    github,
+    access,
+    setToken: (next) => (token = next),
+    advance: (ms) => (time += ms),
+    now,
+  };
+}
+
+function proxy(github: FakeGitHub): GitHubClient {
+  return {
+    viewer: () => github.viewer(),
+    involvedPullRequests: () => github.involvedPullRequests(),
+    repository: (owner, name) => github.repository(owner, name),
+    openPullRequests: (owner, name) => github.openPullRequests(owner, name),
+    snapshots: (ids) => github.snapshots(ids),
+    pullRequest: (owner, name, number) => github.pullRequest(owner, name, number),
+    diff: (owner, name, number) => github.diff(owner, name, number),
+  };
+}
