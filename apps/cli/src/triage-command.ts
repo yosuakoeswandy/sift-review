@@ -19,7 +19,8 @@ GitHub address (https://github.com/owner/name/pull/123) or owner/name#123.
 Options:
   --provider <name>  claude or copilot. Default: agent.provider in config.json
   --model <name>     The model for the agent tool. Default: agent.model in
-                     config.json, else the model Sift was tested with
+                     config.json, else the provider's default (claude-haiku-5-5
+                     for Claude Code)
   --data-dir <path>  Where settings and data live. Default: $SIFT_DATA_DIR, else ~/.sift
   -h, --help         Print this help
 `;

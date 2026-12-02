@@ -14,7 +14,7 @@ import type {
 } from "./types.ts";
 
 /** A guess: the documentation names models with dots. Untested like the rest. */
-export const COPILOT_DEFAULT_MODEL = "claude-opus-5.5";
+export const COPILOT_DEFAULT_MODEL = "claude-haiku-5.5";
 
 export interface CopilotOptions {
   command?: string;

@@ -25,8 +25,8 @@ import type {
 
 /** The newest version any flag below needs. Only 2.1.332 was tested. */
 export const CLAUDE_MIN_VERSION = "2.1.314";
-/** The model Sift was measured with. */
-export const CLAUDE_DEFAULT_MODEL = "claude-opus-5-5";
+/** The model used when the setting names none: fast and cheap enough to triage every pull request. */
+export const CLAUDE_DEFAULT_MODEL = "claude-haiku-5-5";
 
 export interface ClaudeOptions {
   /** The program to start; a stand-in in tests. */

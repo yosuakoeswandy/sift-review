@@ -57,7 +57,7 @@ function Settings({ settings }: { settings: SettingsResponse }) {
             <code className="font-mono text-[13px]">{settings.model}</code>
             {settings.modelIsDefault && (
               <span className="block text-[13px] text-muted-foreground">
-                The model Sift was tested with; the setting names none.
+                Sift's default for this provider; the setting names none.
               </span>
             )}
           </Item>

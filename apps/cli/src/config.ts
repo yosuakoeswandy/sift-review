@@ -24,7 +24,7 @@ const configSchema = z.looseObject({
     .looseObject({
       /** Which coding-agent command-line tool runs triage. */
       provider: z.enum(["claude", "copilot"]).default("claude"),
-      /** Model name passed to the tool; null uses the tool's own default. */
+      /** Model name passed to the tool; null uses the provider's default model. */
       model: z.string().min(1).nullable().default(null),
     })
     .prefault({}),

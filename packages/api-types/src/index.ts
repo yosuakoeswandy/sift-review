@@ -493,7 +493,7 @@ export interface SettingsResponse {
   providerTested: boolean;
   /** The model each run uses. */
   model: string;
-  /** True when config.json names no model, so Sift uses the one it was tested with. */
+  /** True when config.json names no model, so Sift uses the provider's default. */
   modelIsDefault: boolean;
   /** Triage every pull request that requests the person's review. */
   autoTriage: boolean;
