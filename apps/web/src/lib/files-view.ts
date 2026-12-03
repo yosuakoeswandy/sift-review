@@ -318,13 +318,15 @@ export function splitRows(lines: readonly DiffLine[]): SplitRow[] {
 }
 
 // ---------------------------------------------------------------------------
-// Which files start open
+// Which files and walkthrough slices start open
 
-/** With more changed lines than this in total, files start closed. */
+/** With more lines than this in the slices that would start open, they start closed. */
 export const OPEN_LIMIT = 1500;
 
-export function startsOpen(diff: PrDiff): boolean {
-  let changed = 0;
-  for (const file of diff.files) changed += file.additions + file.deletions;
-  return changed <= OPEN_LIMIT;
+/** A file with more changed lines than this starts closed in file order. */
+export const FILE_OPEN_LIMIT = 400;
+
+/** Whether a file starts open in file order: not deleted, and not a large change. */
+export function fileStartsOpen(file: DiffFile): boolean {
+  return file.status !== "deleted" && file.additions + file.deletions <= FILE_OPEN_LIMIT;
 }

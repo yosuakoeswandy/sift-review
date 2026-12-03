@@ -3,12 +3,12 @@ import { parseDiff } from "@sift/diff";
 import { describe, expect, it } from "vitest";
 import {
   cardOrder,
+  FILE_OPEN_LIMIT,
+  fileStartsOpen,
   fileTree,
   fileViews,
   noLinesReason,
-  OPEN_LIMIT,
   splitRows,
-  startsOpen,
   threadsElsewhere,
   type FileView,
   type TreeNode,
@@ -361,16 +361,18 @@ describe("a file without lines", () => {
   });
 });
 
-it("files start closed above a number of changed lines", () => {
+it("files start closed when deleted or above a number of changed lines", () => {
   const [first] = sampleFiles();
   if (!first) throw new Error("no file");
-  const diff = (additions: number): PrDiff => ({
-    headSha: HEAD,
-    files: [{ ...first, additions, deletions: 0 }],
-    partial: null,
+  const sized = (additions: number, deletions = 0): DiffFile => ({
+    ...first,
+    status: "modified",
+    additions,
+    deletions,
   });
-  expect(startsOpen(diff(OPEN_LIMIT))).toBe(true);
-  expect(startsOpen(diff(OPEN_LIMIT + 1))).toBe(false);
+  expect(fileStartsOpen(sized(FILE_OPEN_LIMIT))).toBe(true);
+  expect(fileStartsOpen(sized(FILE_OPEN_LIMIT, 1))).toBe(false);
+  expect(fileStartsOpen({ ...sized(1), status: "deleted" })).toBe(false);
 });
 
 describe("the address", () => {

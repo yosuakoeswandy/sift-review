@@ -16,7 +16,7 @@ import { useArrival, useJump } from "@/components/pull-request/jump";
 import { actionProps } from "@/components/pull-request/not-yet";
 import { Walkthrough } from "@/components/pull-request/walkthrough";
 import { Button } from "@/components/ui/button";
-import { cardOrder, fileViews, startsOpen, threadsElsewhere } from "@/lib/files-view";
+import { cardOrder, fileStartsOpen, fileViews, threadsElsewhere } from "@/lib/files-view";
 import { plural, shortSha } from "@/lib/format";
 import { filesView, type FilesViewName } from "@/lib/pr-search";
 import {
@@ -363,7 +363,6 @@ function ByFile({
   const { owner, repo, number } = params;
   const stableParams = useMemo(() => ({ owner, repo, number }), [owner, repo, number]);
 
-  const defaultOpen = useMemo(() => startsOpen(diff), [diff]);
   const [openByHand, setOpenByHand] = useState<ReadonlyMap<string, boolean>>(new Map());
   const setOpen = useCallback(
     (path: string, open: boolean) => setOpenByHand((current) => new Map(current).set(path, open)),
@@ -375,7 +374,7 @@ function ByFile({
     for (const { file, attention } of views) {
       if (attention !== "skim-or-skip") continue;
       if (collapse) next.set(file.path, false);
-      // As they were at the start: closed, when there is too much to open it all.
+      // As they were at the start: open, unless deleted or large.
       else next.delete(file.path);
     }
     setOpenByHand(next);
@@ -442,7 +441,7 @@ function ByFile({
               key={view.file.path}
               view={view}
               index={index}
-              open={openByHand.get(view.file.path) ?? defaultOpen}
+              open={openByHand.get(view.file.path) ?? fileStartsOpen(view.file)}
               onOpen={setOpen}
               layout={layout}
               target={target?.path === view.file.path ? target : null}
