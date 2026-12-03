@@ -42,25 +42,39 @@ export interface AllowedCommand {
   args: string[];
 }
 
+/**
+ * Sift's own tools for the agent, served by Sift over MCP for one run: the
+ * agent tool connects to `url` with `headers` and may call `tools` by name.
+ */
+export interface ToolServer {
+  /** The server's name in the tool's configuration; Claude Code calls a tool `mcp__<name>__<tool>`. */
+  name: string;
+  url: string;
+  headers: Record<string, string>;
+  /** The tools the agent may call. */
+  tools: string[];
+  /**
+   * Where the agent tool asks, before each call of a file tool, whether the
+   * call may run (a PreToolUse hook). Absent when the tool takes no hook.
+   */
+  fileToolCheck?: { url: string; headers: Record<string, string> };
+}
+
+/** How a provider gives the agent Sift's validate and annotate: as MCP tools or as shell commands. */
+export type ToolMode = "mcp" | "commands";
+
 export interface SessionOptions {
   /** The agent's working directory: the checkout. */
   cwd: string;
-  /** Folders the agent's file tools and commands may read, besides `cwd`. */
+  /** Folders the agent's file tools may read, besides `cwd`. */
   readDirs: string[];
-  /** Folders only commands need to read: git's own folder, the programs of `commands`. */
-  commandReadDirs: string[];
-  /**
-   * Folders that nothing the agent runs may read, besides the home folder,
-   * which is always closed. None may contain a folder of `readDirs` or
-   * `commandReadDirs`: the sandbox then denies that folder too.
-   */
-  denyReadDirs: string[];
   /** The one file the agent may write. Absolute. */
   writeFile: string;
+  /** Sift's tools, for a provider whose `toolMode` is `mcp`. */
+  toolServer?: ToolServer;
   /**
-   * Commands it may run besides the tool's built-in read-only ones. Claude
-   * Code allows a command only when the paths it names are in `cwd` or
-   * `readDirs`, so a script must be in one of those folders.
+   * Commands it may run besides the tool's built-in read-only ones, for a
+   * provider whose `toolMode` is `commands`. Each names a script in `readDirs`.
    */
   commands: AllowedCommand[];
   /** Model name passed to the tool. Always set: the restrictions also make the tool ignore the person's own model setting. */
@@ -123,6 +137,8 @@ export interface AgentProvider {
   readonly tested: boolean;
   /** The model to use when the setting is empty. */
   readonly defaultModel: string;
+  /** How the agent gets Sift's tools. */
+  readonly toolMode: ToolMode;
   /** Installed, new enough, signed in. */
   check(): Promise<CheckResult>;
   session(options: SessionOptions): AgentSession;

@@ -38,15 +38,26 @@ export interface ClaudeOptions {
 /** Names besides the minimal ones: where Claude Code keeps its login, if the person moved it. */
 const CLAUDE_ENV = ["CLAUDE_CONFIG_DIR"];
 
+/**
+ * Customisations of the person's that a run leaves out. --restricted already
+ * ignores the checkout's CLAUDE.md, skills, agents and settings files; these
+ * also leave out the person's own instruction files and memory.
+ */
+const CLAUDE_QUIET = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+};
+
 export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
   const command = options.command ?? "claude";
-  const env = minimalEnv(CLAUDE_ENV, options.env ?? process.env);
+  const env = { ...minimalEnv(CLAUDE_ENV, options.env ?? process.env), ...CLAUDE_QUIET };
 
   return {
     name: "claude",
     label: "Claude Code",
     tested: true,
     defaultModel: CLAUDE_DEFAULT_MODEL,
+    toolMode: "mcp",
 
     async check(): Promise<CheckResult> {
       const version = await capture(command, ["--version"], env);
@@ -147,47 +158,65 @@ function failed(
   return { ok: false, failure: { kind, message, ...(toolMessage ? { toolMessage } : {}) } };
 }
 
-/** The restricting flags, with the run's folders filled in. */
+/** The built-in tools the agent gets: reading, searching, and writing its one file. No shell. */
+export const CLAUDE_FILE_TOOLS = ["Read", "Grep", "Glob", "Write", "Edit"];
+
+/** The restricting flags, with the run's folders and Sift's tool server filled in. */
 export function claudeArgs(options: SessionOptions, sessionId: string, resume: boolean): string[] {
-  const readable = [options.cwd, ...options.readDirs, ...options.commandReadDirs];
-  const settings = {
+  const server = options.toolServer;
+  const settings: Record<string, unknown> = {
     permissions: {
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
     },
-    sandbox: {
-      enabled: true,
-      failIfUnavailable: true,
-      allowUnsandboxedCommands: false,
-      // Its default lets any sandboxed command run without an allow rule.
-      autoAllowBashIfSandboxed: false,
-      filesystem: {
-        denyRead: ["~/", ...options.denyReadDirs],
-        allowRead: readable,
-        denyWrite: readable,
-      },
-      network: { allowedDomains: [], strictAllowlist: true },
-    },
   };
+  if (server?.fileToolCheck) {
+    // Sift checks the real path of every file tool call before it runs.
+    settings.hooks = {
+      PreToolUse: [
+        {
+          matcher: CLAUDE_FILE_TOOLS.join("|"),
+          hooks: [
+            {
+              type: "http",
+              url: server.fileToolCheck.url,
+              headers: server.fileToolCheck.headers,
+              timeout: 30,
+            },
+          ],
+        },
+      ],
+    };
+  }
   const allow = [
     // "//" starts an absolute path in a permission rule.
     `Edit(/${options.writeFile})`,
-    ...options.commands.map((c) => `Bash(${[c.program, ...c.args].join(" ")} *)`),
+    ...(server ? server.tools.map((tool) => `mcp__${server.name}__${tool}`) : []),
   ];
+  const mcp = server
+    ? {
+        mcpServers: {
+          [server.name]: { type: "http", url: server.url, headers: server.headers },
+        },
+      }
+    : { mcpServers: {} };
   return [
     "-p",
     resume ? "--resume" : "--session-id",
     sessionId,
+    // Not --safe-mode: it also turns off servers given with --mcp-config, and hooks.
     "--restricted",
-    "--safe-mode",
     "--strict-mcp-config",
+    "--mcp-config",
+    JSON.stringify(mcp),
+    "--disable-slash-commands",
     "--no-chrome",
     "--permission-mode",
     "dontAsk",
     "--permission-prompts",
     "none",
     "--tools",
-    options.commands.length > 0 ? "Bash,Read,Grep,Glob,Write,Edit" : "Read,Grep,Glob,Write,Edit",
+    CLAUDE_FILE_TOOLS.join(","),
     "--allowedTools",
     ...allow,
     ...options.readDirs.flatMap((dir) => ["--add-dir", dir]),

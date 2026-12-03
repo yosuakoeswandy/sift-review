@@ -27,6 +27,8 @@ export type {
   RoundResult,
   SessionOptions,
   StopReason,
+  ToolMode,
+  ToolServer,
   Usage,
 } from "./types.ts";
 
