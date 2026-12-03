@@ -106,19 +106,18 @@ function options(over: Partial<SessionOptions> = {}): SessionOptions {
   return {
     cwd: join(run, "checkout"),
     readDirs: [join(run, "input"), join(run, "out"), join(run, "skill")],
-    commandReadDirs: ["/data/repos/acme/shop.git", "/opt/sift/packages/validator"],
-    denyReadDirs: ["/data"],
     writeFile: join(run, "out", "sift-triage.json"),
-    commands: [
-      {
-        program: "/usr/local/bin/node",
-        args: ["/opt/sift/packages/validator/bin/sift-validate.js"],
+    toolServer: {
+      name: "sift",
+      url: "http://127.0.0.1:4100/mcp",
+      headers: { Authorization: "Bearer run-secret" },
+      tools: ["validate", "annotate", "git"],
+      fileToolCheck: {
+        url: "http://127.0.0.1:4100/hook",
+        headers: { Authorization: "Bearer run-secret" },
       },
-      {
-        program: "/usr/local/bin/node",
-        args: ["/opt/sift/packages/validator/bin/sift-annotate.js"],
-      },
-    ],
+    },
+    commands: [],
     model: "claude-opus-5-5",
     logDir: join(run, "log"),
     ...over,
@@ -140,7 +139,7 @@ afterEach(() => {
 const provider = () => claudeProvider({ command: bin, env: PERSON_ENV });
 
 describe("starting a round", () => {
-  it("passes the flags and restrictions of agent-cli.md", async () => {
+  it("passes the restricting flags, the file tools and Sift's tool server", async () => {
     setScenario({ recording: "success-round-0.jsonl" });
     const opts = options();
     const session = provider().session(opts);
@@ -153,51 +152,81 @@ describe("starting a round", () => {
     expect(args.slice(0, 3)).toEqual(["-p", "--session-id", session.id]);
     for (const flag of [
       "--restricted",
-      "--safe-mode",
       "--strict-mcp-config",
+      "--disable-slash-commands",
       "--no-chrome",
       "--verbose",
     ]) {
       expect(args).toContain(flag);
     }
+    // --safe-mode turns off the servers of --mcp-config and every hook.
+    expect(args).not.toContain("--safe-mode");
     const after = (flag: string) => args[args.indexOf(flag) + 1];
     expect(after("--permission-mode")).toBe("dontAsk");
     expect(after("--permission-prompts")).toBe("none");
-    expect(after("--tools")).toBe("Bash,Read,Grep,Glob,Write,Edit");
+    // No shell: file tools only.
+    expect(after("--tools")).toBe("Read,Grep,Glob,Write,Edit");
     expect(after("--output-format")).toBe("stream-json");
     expect(after("--model")).toBe("claude-opus-5-5");
 
-    // The allow rules: the output file and the two commands, nothing else.
+    // The allow rules: the output file and Sift's tools by name, nothing else.
     const start = args.indexOf("--allowedTools") + 1;
     const rules = args.slice(start, args.indexOf("--add-dir"));
     expect(rules).toEqual([
       `Edit(/${opts.writeFile})`,
-      "Bash(/usr/local/bin/node /opt/sift/packages/validator/bin/sift-validate.js *)",
-      "Bash(/usr/local/bin/node /opt/sift/packages/validator/bin/sift-annotate.js *)",
+      "mcp__sift__validate",
+      "mcp__sift__annotate",
+      "mcp__sift__git",
     ]);
     expect(rules[0]).toMatch(/^Edit\(\/\/[^/]/);
+    expect(args.some((arg) => arg.startsWith("Bash"))).toBe(false);
 
     const added = args.flatMap((arg, i) => (arg === "--add-dir" ? [args[i + 1]] : []));
     expect(added).toEqual(opts.readDirs);
+
+    expect(JSON.parse(after("--mcp-config") ?? "{}")).toEqual({
+      mcpServers: {
+        sift: {
+          type: "http",
+          url: "http://127.0.0.1:4100/mcp",
+          headers: { Authorization: "Bearer run-secret" },
+        },
+      },
+    });
 
     const settings = JSON.parse(after("--settings") ?? "{}");
     expect(settings.permissions).toEqual({
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
     });
-    expect(settings.sandbox).toMatchObject({
-      enabled: true,
-      failIfUnavailable: true,
-      allowUnsandboxedCommands: false,
-      autoAllowBashIfSandboxed: false,
-      network: { allowedDomains: [], strictAllowlist: true },
+    expect(settings.sandbox).toBeUndefined();
+    expect(settings.hooks).toEqual({
+      PreToolUse: [
+        {
+          matcher: "Read|Grep|Glob|Write|Edit",
+          hooks: [
+            {
+              type: "http",
+              url: "http://127.0.0.1:4100/hook",
+              headers: { Authorization: "Bearer run-secret" },
+              timeout: 30,
+            },
+          ],
+        },
+      ],
     });
-    const readable = [opts.cwd, ...opts.readDirs, ...opts.commandReadDirs];
-    expect(settings.sandbox.filesystem).toEqual({
-      denyRead: ["~/", "/data"],
-      allowRead: readable,
-      denyWrite: readable,
-    });
+  });
+
+  it("starts without a tool server or hook when given none", async () => {
+    setScenario({ recording: "success-round-0.jsonl" });
+    const { toolServer: _, ...rest } = options();
+    await provider().session(rest).send("x");
+    const args = calls()[0]?.args ?? [];
+    const after = (flag: string) => args[args.indexOf(flag) + 1];
+    expect(JSON.parse(after("--mcp-config") ?? "")).toEqual({ mcpServers: {} });
+    expect(JSON.parse(after("--settings") ?? "").hooks).toBeUndefined();
+    const start = args.indexOf("--allowedTools") + 1;
+    expect(args.slice(start, args.indexOf("--add-dir"))).toEqual([`Edit(/${rest.writeFile})`]);
   });
 
   it("gives the tool no token and none of the person's configuration", async () => {
@@ -210,6 +239,8 @@ describe("starting a round", () => {
     }
     expect(env).toMatchObject({
       HOME: "/home/someone",
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_NO_LAZY_FETCH: "1",
@@ -219,6 +250,7 @@ describe("starting a round", () => {
     const allowed = new Set([
       ...["HOME", "PATH", "USER", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
       ...["GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT", "PYTHONDONTWRITEBYTECODE"],
+      ...["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"],
       ...["__CF_USER_TEXT_ENCODING", "PWD", "SHLVL", "_", "OLDPWD"],
     ]);
     expect(Object.keys(env).filter((name) => !allowed.has(name))).toEqual([]);

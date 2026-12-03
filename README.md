@@ -22,7 +22,7 @@ A triage run gives the pull request's diff and the files it reads to the coding 
 
 ## Known limitations
 
-- Tested on macOS only. Triage does not run on Windows; Linux is untested.
+- Tested on macOS only; Linux and Windows are untested. Triage works the same way on all three: the agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. That is not an operating-system sandbox. The Copilot provider does not run on Windows.
 - The Copilot provider has never run against the real tool.
 
 ### Help test the Copilot provider

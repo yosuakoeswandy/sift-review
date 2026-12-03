@@ -10,8 +10,10 @@ import type {
   AgentFailure,
   AgentProvider,
   CheckResult,
+  ProviderName,
   RoundResult,
   SessionOptions,
+  ToolMode,
   Usage,
 } from "./types.ts";
 
@@ -34,6 +36,10 @@ export interface FakeScript {
   rounds: FakeRound[];
   model?: string;
   tested?: boolean;
+  /** The provider to act as; `claude` by default. */
+  name?: ProviderName;
+  /** How it takes Sift's tools; `mcp` by default. */
+  toolMode?: ToolMode;
 }
 
 export interface FakeProvider extends AgentProvider {
@@ -56,10 +62,11 @@ export function fakeProvider(script: FakeScript): FakeProvider {
   const sessions: FakeProvider["sessions"] = [];
   const model = script.model ?? "fake-model-1";
   return {
-    name: "claude",
+    name: script.name ?? "claude",
     label: "Fake agent",
     tested: script.tested ?? true,
     defaultModel: "fake-default",
+    toolMode: script.toolMode ?? "mcp",
     sessions,
     async check() {
       return script.check ?? { ok: true, version: "1.0.0", account: null };

@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fakeProvider, type FakeRound, type FakeScript } from "@sift/agent";
+import { claudeArgs, fakeProvider, type FakeRound, type FakeScript } from "@sift/agent";
 import type { Triage } from "@sift/api-types";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -187,51 +187,40 @@ describe("a run with the sample repository", () => {
     expect(state.lastRun?.status).toBe("succeeded");
     expect(state.activeRun).toBeNull();
 
-    // The agent got the run's folders, one output file and the two commands.
+    // The agent got the run's folders, one output file and Sift's tool server, and no commands.
     const runDir = join(paths.dataDir, "runs", String(outcome.runId));
     const [session] = provider.sessions;
     const options = session?.options;
-    const open = ["checkout", "input", "out", "skill", "tools"].map((d) => join(runDir, d));
+    const open = ["checkout", "input", "out", "skill"].map((d) => join(runDir, d));
     expect(options).toMatchObject({
       cwd: open[0],
       readDirs: open.slice(1),
       writeFile: join(runDir, "out", "sift-triage.json"),
+      commands: [],
+      toolServer: {
+        name: "sift",
+        url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/),
+        headers: { Authorization: expect.stringMatching(/^Bearer .{40,}$/) },
+        tools: ["validate", "annotate", "git"],
+        fileToolCheck: { url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/hook$/) },
+      },
     });
     const clone = join(paths.dataDir, "repos", "acme", "shop", ".git");
-    expect(options?.commandReadDirs[0]).toBe(clone);
-    // Closed: the rest of the data folder, the run's log among it, and no folder that holds an open one.
-    expect(options?.denyReadDirs).toEqual(
-      expect.arrayContaining([paths.databaseFile, join(runDir, "log")]),
-    );
-    for (const closed of options?.denyReadDirs ?? []) {
-      for (const path of [...open, clone]) expect(`${path}/`.startsWith(`${closed}/`)).toBe(false);
-    }
-    // The two commands are launchers in the run's folder, which load Sift's own.
-    expect(options?.commands.map((c) => c.args[0])).toEqual([
-      join(runDir, "tools", "sift-validate.mjs"),
-      join(runDir, "tools", "sift-annotate.mjs"),
-    ]);
-    const launcher = (name: string, ...args: string[]) =>
-      execFileSync(process.execPath, [join(runDir, "tools", name), ...args], { encoding: "utf8" });
-    const inRun = (...parts: string[]) => join(runDir, ...parts);
-    expect(
-      launcher("sift-validate.mjs", inRun("out", "sift-triage.json"), inRun("input", "pr.diff")),
-    ).toMatch(/^OK: tier high/);
-    expect(launcher("sift-annotate.mjs", inRun("input", "pr.diff"), "flags")).toMatch(
-      /^\n=== src\/config\/flags\.ts\n/,
-    );
-    expect(readFileSync(join(runDir, "tools", "sift-validate.mjs"), "utf8")).toMatch(
-      /^import ".*\/packages\/validator\/bin\/sift-validate\.js";\n$/,
-    );
     const prompt = session?.prompts[0] ?? "";
     expect(prompt).toContain(`${runDir}/skill/SKILL.md`);
-    expect(prompt).toContain(
-      `${runDir}/tools/sift-validate.mjs ${runDir}/out/sift-triage.json ${runDir}/input/pr.diff`,
-    );
+    for (const tool of ["mcp__sift__annotate", "mcp__sift__validate", "mcp__sift__git"]) {
+      expect(prompt).toContain(tool);
+    }
+    expect(prompt).toContain("There is no shell.");
     expect(prompt).not.toContain("python3");
+    expect(prompt).not.toContain(process.execPath);
+    // The server is closed with the run.
+    await expect(
+      fetch(options?.toolServer?.url ?? "", { method: "POST", body: "{}" }),
+    ).rejects.toThrow();
 
     // Decision 1: the folders, and the checkout gone.
-    expect(readdirSync(runDir).sort()).toEqual(["input", "log", "out", "skill", "tools"]);
+    expect(readdirSync(runDir).sort()).toEqual(["input", "log", "out", "skill"]);
     expect(readFileSync(join(runDir, "input", "pr.diff"), "utf8")).toBe(prDiff);
     const prJson = JSON.parse(readFileSync(join(runDir, "input", "pr.json"), "utf8"));
     expect(prJson).toMatchObject({
@@ -252,6 +241,61 @@ describe("a run with the sample repository", () => {
     expect(gitIn(clone, "config", "remote.origin.partialclonefilter")).toBe("blob:none");
     const repo = store.db.select().from(schema.repos).get();
     expect(repo?.clonePath).toBe(clone);
+  });
+
+  it("serves Sift's tools to the agent while it runs, over MCP", async () => {
+    const said: Record<string, string> = {};
+    let hook: unknown[] = [];
+    const { deps: d } = deps({
+      rounds: [
+        {
+          onStart: async (options) => {
+            const server = options.toolServer;
+            if (!server?.fileToolCheck) throw new Error("No tool server.");
+            const post = async (url: string, body: object) => {
+              const res = await fetch(url, {
+                method: "POST",
+                headers: { ...server.headers, "content-type": "application/json" },
+                body: JSON.stringify(body),
+              });
+              return (await res.json()) as Record<string, unknown>;
+            };
+            const callTool = async (name: string, args: object = {}) => {
+              const answer = (await post(server.url, {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name, arguments: args },
+              })) as { result: { content: { text: string }[] } };
+              return answer.result.content[0]?.text ?? "";
+            };
+            said.before = await callTool("validate");
+            said.annotate = await callTool("annotate", { path: "src/config/flags.ts" });
+            said.log = await callTool("git", { query: "log", maxCount: 1 });
+            said.escape = await callTool("annotate", { path: "../../log/pr.diff" });
+            writeFileSync(options.writeFile, triageText);
+            said.after = await callTool("validate");
+            const check = (tool: string, input: object) =>
+              post(server.fileToolCheck?.url ?? "", { tool_name: tool, tool_input: input });
+            hook = await Promise.all([
+              check("Read", { file_path: join(options.cwd, "src/orders/totals.ts") }),
+              check("Read", { file_path: join(options.cwd, "..", "log", "pr.diff") }),
+              check("Write", { file_path: join(options.cwd, "src/orders/totals.ts") }),
+            ]);
+          },
+        },
+      ],
+    });
+    const outcome = await runTriage(d, request);
+    expect(outcome.status).toBe("succeeded");
+    expect(said.before).toMatch(/^1 problem\(s\):\n - .*was not written/);
+    expect(said.annotate).toMatch(/^\n=== src\/config\/flags\.ts\n/);
+    expect(said.log).toContain(`commit ${HEAD}`);
+    expect(said.escape).toMatch(/outside the checkout/);
+    expect(said.after).toMatch(/^OK: tier high/);
+    expect(hook[0]).toEqual({});
+    expect(hook[1]).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(hook[2]).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
   });
 
   it("checks out the head while the agent runs", async () => {
@@ -496,12 +540,77 @@ describe("failures before the agent runs", () => {
     expect(store.db.select().from(schema.triageRuns).all()).toEqual([]);
   });
 
-  it("Windows is not supported", async () => {
-    const { deps: d, provider } = deps({ rounds: [good] }, { platform: "win32" });
+  it("runs on Windows as on macOS, with the same arguments", async () => {
+    const mac = deps({ rounds: [good] }, { platform: "darwin" });
+    const macOutcome = await runTriage(mac.deps, request);
+    const win = deps({ rounds: [good] }, { platform: "win32" });
+    const winOutcome = await runTriage(win.deps, request);
+    expect(macOutcome.status).toBe("succeeded");
+    expect(winOutcome).toMatchObject({ status: "succeeded", notes: [] });
+
+    // The same flags for Claude Code, once the run's own folder, address and secret are set aside.
+    const argsOf = (outcome: typeof macOutcome, provider: typeof mac.provider) => {
+      const options = provider.sessions[0]?.options;
+      if (!options?.toolServer) throw new Error("No tool server.");
+      const server = options.toolServer;
+      const text = JSON.stringify(claudeArgs(options, "session", false));
+      return text
+        .replaceAll(join(paths.dataDir, "runs", String(outcome.runId)), "<run>")
+        .replaceAll(new URL(server.url).host, "<host>")
+        .replaceAll(server.headers.Authorization ?? "", "<secret>");
+    };
+    expect(argsOf(winOutcome, win.provider)).toBe(argsOf(macOutcome, mac.provider));
+    expect(argsOf(winOutcome, win.provider)).not.toContain("Bash");
+    const prompt = (provider: typeof mac.provider, outcome: typeof macOutcome) =>
+      (provider.sessions[0]?.prompts[0] ?? "").replaceAll(
+        join(paths.dataDir, "runs", String(outcome.runId)),
+        "<run>",
+      );
+    expect(prompt(win.provider, winOutcome)).toBe(prompt(mac.provider, macOutcome));
+  });
+
+  it("refuses the Copilot provider on Windows", async () => {
+    const { deps: d, provider } = deps(
+      { rounds: [good], name: "copilot", toolMode: "commands" },
+      { platform: "win32" },
+    );
     const outcome = await runTriage(d, request);
     expect(outcome).toMatchObject({ status: "failed", failure: { kind: "unsupported-platform" } });
     expect(provider.sessions).toEqual([]);
-    expect(runRow(outcome.runId)?.error).toMatch(/Windows/);
+    expect(runRow(outcome.runId)?.error).toMatch(/Copilot.*Windows/);
+  });
+
+  it("gives a provider without MCP Sift's two commands, as launchers in the run's folder", async () => {
+    const { deps: d, provider } = deps({ rounds: [good], name: "copilot", toolMode: "commands" });
+    const outcome = await runTriage(d, request);
+    expect(outcome.status).toBe("succeeded");
+    const runDir = join(paths.dataDir, "runs", String(outcome.runId));
+    const options = provider.sessions[0]?.options;
+    expect(options?.toolServer).toBeUndefined();
+    expect(options?.readDirs).toEqual(
+      ["input", "out", "skill", "tools"].map((name) => join(runDir, name)),
+    );
+    expect(options?.commands.map((c) => c.args[0])).toEqual([
+      join(runDir, "tools", "sift-validate.mjs"),
+      join(runDir, "tools", "sift-annotate.mjs"),
+    ]);
+    const launcher = (name: string, ...args: string[]) =>
+      execFileSync(process.execPath, [join(runDir, "tools", name), ...args], { encoding: "utf8" });
+    const inRun = (...parts: string[]) => join(runDir, ...parts);
+    expect(
+      launcher("sift-validate.mjs", inRun("out", "sift-triage.json"), inRun("input", "pr.diff")),
+    ).toMatch(/^OK: tier high/);
+    expect(launcher("sift-annotate.mjs", inRun("input", "pr.diff"), "flags")).toMatch(
+      /^\n=== src\/config\/flags\.ts\n/,
+    );
+    expect(readFileSync(join(runDir, "tools", "sift-validate.mjs"), "utf8")).toMatch(
+      /^import ".*\/packages\/validator\/bin\/sift-validate\.js";\n$/,
+    );
+    const prompt = provider.sessions[0]?.prompts[0] ?? "";
+    expect(prompt).toContain(
+      `${runDir}/tools/sift-validate.mjs ${runDir}/out/sift-triage.json ${runDir}/input/pr.diff`,
+    );
+    expect(prompt).not.toContain("mcp__");
   });
 
   it("an untested provider says so", async () => {

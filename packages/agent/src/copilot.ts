@@ -36,6 +36,7 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
     label: "GitHub Copilot CLI",
     tested: false,
     defaultModel: COPILOT_DEFAULT_MODEL,
+    toolMode: "commands",
 
     async check(): Promise<CheckResult> {
       const version = await capture(command, ["--version"], env);

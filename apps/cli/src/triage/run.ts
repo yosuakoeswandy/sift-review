@@ -15,25 +15,22 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import {
   provider as realProvider,
   type AgentEvent,
   type AgentFailure,
   type AgentProvider,
+  type AllowedCommand,
   type ProviderName,
   type RoundResult,
+  type ToolServer,
   type Usage,
 } from "@sift/agent";
-import type { Triage, TriageFailureKind } from "@sift/api-types";
+import type { TriageFailureKind } from "@sift/api-types";
 import { parseDiff } from "@sift/diff";
 import { GitHubError, type PullRequestFull } from "@sift/github";
-import {
-  agentTools,
-  validateTriage,
-  type AgentTools,
-  type ValidationSummary,
-} from "@sift/validator";
+import { agentTools, type AgentTools, type ValidationSummary } from "@sift/validator";
 import { eq, inArray } from "drizzle-orm";
 import type { Config } from "../config.ts";
 import type { Store } from "../db/open.ts";
@@ -41,6 +38,8 @@ import { repos, triageRuns } from "../db/schema.ts";
 import type { GitHubAccess } from "../github-access.ts";
 import { SKILL_DIR, type DataPaths } from "../paths.ts";
 import { saveSnapshot } from "../pull-request-store.ts";
+import { checkFileTool, runTools, TOOL_NAMES } from "./agent-tools.ts";
+import { checkOutput, type TriageTarget } from "./check.ts";
 import {
   addWorktree,
   fetchPullRequest,
@@ -52,22 +51,22 @@ import {
 import { GitError } from "./git.ts";
 import { ingest } from "./ingest.ts";
 import { copyGuidance, diffOfRecord, prJson } from "./inputs.ts";
+import { startMcpServer, type RunningMcpServer } from "./mcp-server.ts";
 import { repairPrompt, triagePrompt } from "./prompt.ts";
 
 function ignore(): void {
   // Nothing to do.
 }
 
+/** The name of Sift's tool server in the agent tool's configuration. */
+export const TOOL_SERVER = "sift";
+
 /** Repairs after the first attempt. */
 export const MAX_REPAIRS = 3;
 /** Run folders kept after a run; older ones are deleted, because they contain code. */
 export const KEPT_RUNS = 10;
 
-export interface TriageTarget {
-  owner: string;
-  name: string;
-  number: number;
-}
+export type { TriageTarget };
 
 export interface TriageDeps {
   store: Store;
@@ -78,6 +77,7 @@ export interface TriageDeps {
   providers?: (name: ProviderName) => AgentProvider;
   /** Where git fetches a repository from; github.com with the token by default. */
   remote?: (owner: string, name: string, token: string) => Remote;
+  /** Sift's commands, for a provider that takes commands instead of MCP tools. */
   tools?: AgentTools;
   skillDir?: string;
   platform?: NodeJS.Platform;
@@ -145,41 +145,6 @@ export function skillVersion(dir: string): string {
 function sentence(failure: AgentFailure, label: string): string {
   if (!failure.toolMessage) return failure.message;
   return `${failure.message} ${label} said: “${failure.toolMessage.trim()}”`;
-}
-
-/** Problems with the output file, or the accepted triage. */
-function check(
-  file: string,
-  diffText: string,
-  target: TriageTarget,
-  headSha: string,
-): { ok: true; triage: Triage; summary: ValidationSummary } | { ok: false; problems: string[] } {
-  if (!existsSync(file)) return { ok: false, problems: [`${file} was not written.`] };
-  let data: unknown;
-  try {
-    data = JSON.parse(readFileSync(file, "utf8"));
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return { ok: false, problems: [`${file} is not valid JSON: ${reason}`] };
-  }
-  const result = validateTriage(data, diffText);
-  const problems = result.ok ? [] : [...result.problems];
-  // The validator cannot know which pull request the triage is meant to be of.
-  const pr = (data as { pr?: Record<string, unknown> } | null)?.pr;
-  if (pr && typeof pr === "object") {
-    const repo = `${target.owner}/${target.name}`;
-    if (typeof pr.repo === "string" && pr.repo.toLowerCase() !== repo.toLowerCase()) {
-      problems.push(`pr.repo must be "${repo}"`);
-    }
-    if (typeof pr.number === "number" && pr.number !== target.number) {
-      problems.push(`pr.number must be ${target.number}`);
-    }
-    if (typeof pr.headSha === "string" && pr.headSha !== headSha) {
-      problems.push(`pr.headSha must be "${headSha}", the head commit of the diff`);
-    }
-  }
-  if (problems.length > 0 || !result.ok) return { ok: false, problems };
-  return { ok: true, triage: result.triage, summary: result.summary };
 }
 
 /** Delete run folders beyond the newest `keep`, and checkouts left by runs no longer running. */
@@ -292,6 +257,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
 
   let runDir: string | null = null;
   let clone: string | null = null;
+  let server: RunningMcpServer | null = null;
   try {
     // Which pull request, and which head.
     progress({ phase: "reading" });
@@ -357,11 +323,11 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     const runId = state.runId;
     progress({ phase: "preparing", runId, headSha, provider: agent.label, model });
 
-    if ((deps.platform ?? process.platform) === "win32") {
+    if ((deps.platform ?? process.platform) === "win32" && agent.name === "copilot") {
       return fail({
         kind: "unsupported-platform",
         message:
-          "Triage does not run on Windows yet: the agent's sandbox needs macOS or Linux. The pull request can still be read in Sift.",
+          "The GitHub Copilot CLI provider does not run on Windows yet. Use the Claude Code provider, or read the pull request in Sift without a triage.",
       });
     }
     if (!agent.tested) {
@@ -375,7 +341,6 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     // Prepare: Sift's clone, the diff of record, the inputs, the skill, the worktree.
     const skillDir = deps.skillDir ?? SKILL_DIR;
     state.skill = skillVersion(skillDir);
-    const tools = deps.tools ?? agentTools();
     mkdirSync(deps.paths.dataDir, { recursive: true, mode: 0o700 });
     const dataDir = realpathSync(deps.paths.dataDir);
     runDir = join(dataDir, "runs", String(runId));
@@ -385,10 +350,9 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       input: join(runDir, "input"),
       out: join(runDir, "out"),
       skill: join(runDir, "skill"),
-      tools: join(runDir, "tools"),
       log: join(runDir, "log"),
     };
-    for (const dir of [dirs.input, dirs.out, dirs.tools, dirs.log]) {
+    for (const dir of [dirs.input, dirs.out, dirs.log]) {
       mkdirSync(dir, { recursive: true });
     }
 
@@ -499,27 +463,82 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       if (error instanceof GitError) return fail(gitFailure(error, request));
       throw error;
     }
-    // Claude Code allows a command only when the paths it names are in a
-    // folder the agent may read, so each command is a launcher in the run's
-    // folder that loads Sift's own.
-    const launchers = {
-      validate: join(dirs.tools, "sift-validate.mjs"),
-      annotate: join(dirs.tools, "sift-annotate.mjs"),
+    const promptPaths = {
+      skill: dirs.skill,
+      input: dirs.input,
+      diff: files.diff,
+      prJson: files.prJson,
+      guidance: join(dirs.input, "guidance"),
+      output: files.output,
     };
-    writeFileSync(launchers.validate, `import ${JSON.stringify(tools.validate)};\n`);
-    writeFileSync(launchers.annotate, `import ${JSON.stringify(tools.annotate)};\n`);
-    const prompt = triagePrompt(
-      {
-        skill: dirs.skill,
-        input: dirs.input,
-        diff: files.diff,
-        prJson: files.prJson,
-        guidance: join(dirs.input, "guidance"),
-        output: files.output,
-      },
-      { node: tools.node, ...launchers },
-      guidance,
-    );
+    const readDirs = [dirs.input, dirs.out, dirs.skill];
+    let prompt: string;
+    let commands: AllowedCommand[] = [];
+    let toolServer: ToolServer | undefined;
+    if (agent.toolMode === "mcp") {
+      // Sift's own tools, served from this process for this run only.
+      const checkout = realpathSync(dirs.checkout);
+      server = await startMcpServer({
+        name: TOOL_SERVER,
+        tools: runTools({
+          checkout,
+          output: files.output,
+          diffText,
+          target: request,
+          headSha,
+          baseSha: fetched.mergeBase,
+        }),
+        preToolUse: (tool, input) =>
+          checkFileTool(
+            { checkout, read: [checkout, ...readDirs], write: files.output },
+            tool,
+            input,
+          ),
+      });
+      toolServer = {
+        name: TOOL_SERVER,
+        url: server.url,
+        headers: server.headers,
+        tools: [...TOOL_NAMES],
+        ...(server.hookUrl
+          ? { fileToolCheck: { url: server.hookUrl, headers: server.headers } }
+          : {}),
+      };
+      const named = (tool: string) => `mcp__${TOOL_SERVER}__${tool}`;
+      prompt = triagePrompt(
+        promptPaths,
+        {
+          kind: "mcp",
+          validate: named("validate"),
+          annotate: named("annotate"),
+          git: named("git"),
+        },
+        guidance,
+      );
+    } else {
+      // A provider without MCP runs Sift's two commands. Each is a launcher in
+      // the run's folder that loads Sift's own, so the paths it names are in a
+      // folder the agent may read.
+      const tools = deps.tools ?? agentTools();
+      const toolsDir = join(runDir, "tools");
+      mkdirSync(toolsDir, { recursive: true });
+      readDirs.push(toolsDir);
+      const launchers = {
+        validate: join(toolsDir, "sift-validate.mjs"),
+        annotate: join(toolsDir, "sift-annotate.mjs"),
+      };
+      writeFileSync(launchers.validate, `import ${JSON.stringify(tools.validate)};\n`);
+      writeFileSync(launchers.annotate, `import ${JSON.stringify(tools.annotate)};\n`);
+      commands = [
+        { program: tools.node, args: [launchers.validate] },
+        { program: tools.node, args: [launchers.annotate] },
+      ];
+      prompt = triagePrompt(
+        promptPaths,
+        { kind: "commands", node: tools.node, ...launchers },
+        guidance,
+      );
+    }
     writeFileSync(join(dirs.log, "prompt.txt"), prompt + "\n");
     // Sift's own copy, which the agent cannot reach.
     writeFileSync(join(dirs.log, "pr.diff"), diffText);
@@ -528,23 +547,10 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     // Run, check, repair.
     const session = agent.session({
       cwd: dirs.checkout,
-      readDirs: [dirs.input, dirs.out, dirs.skill, dirs.tools],
-      commandReadDirs: [fetched.clone, ...tools.readDirs],
-      // The home folder is closed to commands; this closes the rest of the
-      // data folder too when it is elsewhere.
-      denyReadDirs: closedAround(dataDir, [
-        dirs.checkout,
-        dirs.input,
-        dirs.out,
-        dirs.skill,
-        dirs.tools,
-        fetched.clone,
-      ]),
+      readDirs,
       writeFile: files.output,
-      commands: [
-        { program: tools.node, args: [launchers.validate] },
-        { program: tools.node, args: [launchers.annotate] },
-      ],
+      ...(toolServer ? { toolServer } : {}),
+      commands,
       model,
       logDir: dirs.log,
       signal,
@@ -574,7 +580,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       if (result.failure) return fail(result.failure);
 
       progress({ phase: "checking", round });
-      const verdict = check(files.output, diffText, request, headSha);
+      const verdict = checkOutput(files.output, diffText, request, headSha);
       writeFileSync(
         join(dirs.log, `check-${round}.txt`),
         verdict.ok ? "OK\n" : verdict.problems.join("\n") + "\n",
@@ -625,6 +631,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   } finally {
     clearTimeout(timer);
     request.signal?.removeEventListener("abort", onStop);
+    await server?.close();
     if (runDir) {
       const checkout = join(runDir, "checkout");
       if (clone) await removeWorktree(clone, checkout);
@@ -632,31 +639,6 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     }
     await pruneRuns(deps).catch(ignore);
   }
-}
-
-/**
- * Everything under `root` except the `open` folders and the folders that lead
- * to them. A sandbox rule that denies a folder wins over one that allows a
- * folder inside it, so the folders leading to an open one are left out.
- */
-export function closedAround(root: string, open: string[]): string[] {
-  const closed: string[] = [];
-  const walk = (dir: string) => {
-    let names: string[];
-    try {
-      names = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const path = join(dir, name);
-      if (open.includes(path)) continue;
-      if (open.some((target) => target.startsWith(path + sep))) walk(path);
-      else closed.push(path);
-    }
-  };
-  walk(root);
-  return closed;
 }
 
 function gitFailure(error: GitError, target: TriageTarget): AgentFailure {

@@ -28,6 +28,8 @@ export interface GitOptions {
   signal?: AbortSignal;
   /** Return the output as bytes. */
   binary?: boolean;
+  /** More variables for this command's environment. */
+  env?: Record<string, string>;
 }
 
 const PASSED = [
@@ -94,7 +96,7 @@ export function git(args: string[], options: GitOptions): Promise<string | Buffe
       args,
       {
         cwd: options.cwd,
-        env: gitEnv(options.token, options.origin),
+        env: { ...gitEnv(options.token, options.origin), ...options.env },
         maxBuffer: MAX_OUTPUT,
         encoding: options.binary ? "buffer" : "utf8",
         signal: options.signal,
