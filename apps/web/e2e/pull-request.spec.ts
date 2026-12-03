@@ -361,8 +361,16 @@ test("the tree and the attention bar go to files", async ({ page }) => {
   await expect(page.locator('[data-file="src/invoices/renderInvoice.ts"]')).toBeInViewport();
 });
 
+/** Open every closed file or slice: large and deleted files start closed. */
+const expandAll = async (page: Page) => {
+  await expect(page.locator("[data-file], [data-step]").first()).toBeVisible();
+  const closed = page.getByRole("button", { name: /^Expand (?!group)/ });
+  while ((await closed.count()) > 0) await closed.first().click();
+};
+
 test("files without lines and anchors on removed lines", async ({ page }) => {
   await page.goto(address(94, "?tab=files&view=files"));
+  await expandAll(page);
   const file = (path: string) => page.locator(`[data-file="${path}"]`);
   await expect(file("docs/free-shipping.png")).toContainText("Binary file.");
   await expect(file("docs/returns.md")).toContainText("Renamed. There are no changed lines");
@@ -605,14 +613,14 @@ test("every changed line of the diff is in the walkthrough once", async ({ page 
   for (const number of [88, 89, 94]) {
     await page.goto(address(number, "?tab=files&view=walkthrough"));
     await expect(page.locator("[data-step]").first()).toBeVisible();
-    const closed = page.getByRole("button", { name: /^Expand / });
-    while ((await closed.count()) > 0) await closed.first().click();
+    await expandAll(page);
     const changed = "[data-kind='add'], [data-kind='del']";
     const inWalkthrough = await page
       .locator("[data-slice]:not([data-repeat])")
       .locator(changed)
       .evaluateAll((all) => all.map((row) => row.lastElementChild?.textContent).sort());
     await page.getByRole("button", { name: "Files", exact: true }).click();
+    await expandAll(page);
     const inFiles = await page
       .locator("[data-file]")
       .locator(changed)

@@ -321,16 +321,27 @@ describe("Files changed", () => {
     );
   });
 
-  it("starts with closed files when there are many lines, and opens the one named", async () => {
+  it("starts with large and deleted files closed, and opens the one named", async () => {
     const pr = untriagedPr();
     const diff = pr.liveDiff;
     if (!diff) throw new Error("no diff");
-    const large = diff.files.map((file) => ({ ...file, additions: 500 }));
+    const changed = diff.files.map((file, index) =>
+      index === 1
+        ? { ...file, status: "deleted" as const }
+        : index === 0 || file.path === "src/invoices/renderInvoice.ts"
+          ? { ...file, additions: 500 }
+          : file,
+    );
     await files(
-      { ...pr, liveDiff: { ...diff, files: large } },
+      { ...pr, liveDiff: { ...diff, files: changed } },
       "#R9:src/invoices/renderInvoice.ts",
     );
-    expect(screen.getAllByRole("button", { name: /^Collapse (?!skim)/ })).toHaveLength(1);
+    const expand = screen.getAllByRole("button", { name: /^Expand (?!group)/ });
+    expect(expand.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Expand docs/pricing.md",
+      "Expand locales/de.json",
+    ]);
+    expect(screen.getAllByRole("button", { name: /^Collapse (?!skim)/ })).toHaveLength(9);
     expect(all("[data-target]")).toBe(1);
   });
 
