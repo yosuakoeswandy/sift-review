@@ -1,21 +1,25 @@
 import { DecisionResponses } from "../src/components/pull-request/decision-card";
-import type { DecisionView } from "../src/lib/pr-view";
-import { decisionViews } from "../src/lib/pr-view";
-import { prOf } from "./pr-fixture";
+import type { AnswerView } from "../src/lib/pr-view";
+import type { DecisionHandlers } from "../src/lib/review-writes";
 
-/** A decision's responses with handlers attached. */
-export function ActionsForTest({ onCall }: { onCall: (name: string) => void }) {
-  const [view] = decisionViews(prOf(), "dnovak");
-  if (!view) return null;
-  const both: DecisionView = { ...view, author: { kind: "unconfirmed" } };
+/** An answer with both lines: the author's unconfirmed, and the reviewer's empty. */
+const BOTH: AnswerView = {
+  author: { kind: "unconfirmed" },
+  reviewer: { response: null },
+  answered: false,
+};
+
+/** A decision's responses, with the handlers given and nothing else. */
+export function ActionsForTest({
+  handlers,
+  error = null,
+  busy = false,
+}: {
+  handlers: DecisionHandlers;
+  error?: string | null;
+  busy?: boolean;
+}) {
   return (
-    <DecisionResponses
-      view={both}
-      handlers={{
-        onAgree: () => onCall("agree"),
-        onDiscuss: () => onCall("discuss"),
-        onConfirm: () => onCall("confirm"),
-      }}
-    />
+    <DecisionResponses number={1} answer={BOTH} handlers={handlers} error={error} busy={busy} />
   );
 }

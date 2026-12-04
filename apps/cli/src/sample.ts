@@ -127,7 +127,8 @@ function seedTriage(db: Db, state: SampleState, pr: PullRequestRow): void {
       .values({ pullRequestId: pr.id, headSha, content: sampleDiff(headSha) })
       .returning()
       .get();
-    db.insert(triages)
+    return db
+      .insert(triages)
       .values({
         pullRequestId: pr.id,
         headSha,
@@ -144,16 +145,18 @@ function seedTriage(db: Db, state: SampleState, pr: PullRequestRow): void {
         hasWalkthrough: walkthrough !== undefined,
         createdAt: at("15:54:36"),
       })
-      .run();
+      .returning()
+      .get().id;
   };
 
   switch (state) {
-    case "triaged":
-      triage("sift-triage.json");
+    case "triaged": {
+      const triageId = triage("sift-triage.json");
       db.insert(decisionResponses)
         .values({
           pullRequestId: pr.id,
           headSha: SAMPLE_HEAD,
+          triageId,
           decisionId: "d1",
           role: "reviewer",
           answer: "agree",
@@ -165,10 +168,12 @@ function seedTriage(db: Db, state: SampleState, pr: PullRequestRow): void {
           pullRequestId: pr.id,
           userLogin: SAMPLE_VIEWER,
           viewedStepsSha: SAMPLE_HEAD,
+          viewedStepsTriageId: triageId,
           viewedSteps: ["s1"],
         })
         .run();
       break;
+    }
     case "triaged-by-agent":
       triage("sift-triage.agent.json");
       break;

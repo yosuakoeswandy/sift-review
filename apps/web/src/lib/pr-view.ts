@@ -12,6 +12,7 @@ import type {
   PrComment,
   PrDetail,
   PrDiff,
+  PrTriage,
   ReviewThread,
   Triage,
   TriageState,
@@ -163,12 +164,20 @@ export type AuthorState =
   | { kind: "unconfirmed" }
   | { kind: "confirmed"; response: DecisionResponse };
 
+/**
+ * A decision as the triage has it. Answers are apart, in `AnswerView`, so that
+ * answering one does not make the files and slices that hold its card anew.
+ */
 export interface DecisionView {
   decision: Decision;
   /** Counted from 1, in the order the triage gives. */
   number: number;
   total: number;
   anchors: AnchorView[];
+}
+
+/** Where a decision stands with the person running Sift. */
+export interface AnswerView {
   author: AuthorState;
   /** Null when the person is the author, who does not review. */
   reviewer: { response: DecisionResponse | null } | null;
@@ -183,40 +192,54 @@ export function rangeText(side: DiffSide, startLine: number, endLine: number): s
 
 export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
+/** The decisions of the triage, in its order. */
+export function decisionViews(prTriage: Pick<PrTriage, "triage" | "diff"> | null): DecisionView[] {
+  if (!prTriage) return [];
+  const { triage, diff } = prTriage;
+  const files = new Map(diff.files.map((file) => [file.path, file]));
+  return triage.decisions.map((decision, index) => ({
+    decision,
+    number: index + 1,
+    total: triage.decisions.length,
+    anchors: decision.anchors.map((anchor) => anchorView(anchor, files.get(anchor.path))),
+  }));
+}
+
+/** Whether the person running Sift is the author of the pull request. */
+export const isAuthor = (pr: Pick<PrDetail, "author">, viewer: string | null) =>
+  same(pr.author.login, viewer);
+
 /**
- * The decisions of the triage, in its order.
+ * Where each decision of the triage stands with the person, by decision id.
  * @param viewer the login of the person running Sift; null while it is not known
+ * @param responses their answers; the triage's own when not given
  */
-export function decisionViews(
+export function answerViews(
   pr: Pick<PrDetail, "triage" | "author">,
   viewer: string | null,
-): DecisionView[] {
-  if (!pr.triage) return [];
-  const { triage, diff, responses } = pr.triage;
-  const files = new Map(diff.files.map((file) => [file.path, file]));
-  const isAuthor = same(pr.author.login, viewer);
-
-  return triage.decisions.map((decision, index) => {
+  responses: readonly DecisionResponse[] = pr.triage?.responses ?? [],
+): ReadonlyMap<string, AnswerView> {
+  const out = new Map<string, AnswerView>();
+  if (!pr.triage) return out;
+  const author = isAuthor(pr, viewer);
+  for (const decision of pr.triage.triage.decisions) {
     const mine = responses.filter((response) => response.decisionId === decision.id);
     const asAuthor = mine.find((response) => response.role === "author");
     const asReviewer = mine.find((response) => response.role === "reviewer") ?? null;
     const stated = decision.source === "description";
-    return {
-      decision,
-      number: index + 1,
-      total: triage.decisions.length,
-      anchors: decision.anchors.map((anchor) => anchorView(anchor, files.get(anchor.path))),
+    out.set(decision.id, {
       author: stated
         ? { kind: "stated" }
-        : !isAuthor
+        : !author
           ? { kind: "not-stated" }
           : asAuthor
             ? { kind: "confirmed", response: asAuthor }
             : { kind: "unconfirmed" },
-      reviewer: isAuthor || viewer === null ? null : { response: asReviewer },
-      answered: mine.length > 0 || (isAuthor && stated),
-    };
-  });
+      reviewer: author || viewer === null ? null : { response: asReviewer },
+      answered: mine.length > 0 || (author && stated),
+    });
+  }
+  return out;
 }
 
 function anchorView(anchor: Decision["anchors"][number], file: DiffFile | undefined): AnchorView {
@@ -234,8 +257,8 @@ function anchorView(anchor: Decision["anchors"][number], file: DiffFile | undefi
   };
 }
 
-export const answeredCount = (views: readonly DecisionView[]) =>
-  views.filter((view) => view.answered).length;
+export const answeredCount = (answers: ReadonlyMap<string, AnswerView>) =>
+  [...answers.values()].filter((answer) => answer.answered).length;
 
 // ---------------------------------------------------------------------------
 // Places in Files changed
@@ -414,17 +437,23 @@ export function approvalsCell({ reviews }: PrDetail): Cell {
   };
 }
 
-export function decisionsCell(views: DecisionView[]): Cell {
+export function decisionsCell(
+  views: readonly DecisionView[],
+  answers: ReadonlyMap<string, AnswerView>,
+): Cell {
   return {
-    meta: `${answeredCount(views)} of ${views.length} answered`,
-    bar: views.map((view) => ({
-      tone: !view.answered
-        ? "muted"
-        : view.reviewer?.response?.answer === "discuss"
-          ? "warn"
-          : "ok",
-      count: 1,
-    })),
+    meta: `${answeredCount(answers)} of ${views.length} answered`,
+    bar: views.map((view) => {
+      const answer = answers.get(view.decision.id);
+      return {
+        tone: !answer?.answered
+          ? "muted"
+          : answer.reviewer?.response?.answer === "discuss"
+            ? "warn"
+            : "ok",
+        count: 1,
+      };
+    }),
   };
 }
 

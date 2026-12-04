@@ -59,11 +59,7 @@ export class PullRequestDetails {
    */
   async read(owner: string, name: string, number: number, fresh = false): Promise<PrDetail> {
     return this.#access.use(async ({ client, viewer }) => {
-      if (this.#owner !== client) {
-        this.#owner = client;
-        this.#live.clear();
-        this.#diffs.clear();
-      }
+      this.#forClient(client);
       let live = await this.#fetch(client, owner, name, number, fresh);
       let row = saveSnapshot(this.#store.db, live.pr.snapshot, new Date(live.at));
       const { db } = this.#store;
@@ -133,6 +129,34 @@ export class PullRequestDetails {
         fetchedAt: new Date(live.at).toISOString(),
       };
     });
+  }
+
+  /**
+   * Tick a file as viewed on GitHub, or untick it.
+   * @returns the page's data, read again from GitHub, so it shows what GitHub now holds
+   */
+  async setFileViewed(
+    owner: string,
+    name: string,
+    number: number,
+    path: string,
+    viewed: boolean,
+  ): Promise<PrDetail> {
+    await this.#access.use(async ({ client }) => {
+      this.#forClient(client);
+      // A cached answer is good enough for the pull request's node id.
+      const live = await this.#fetch(client, owner, name, number, false);
+      await client.setFileViewed(live.pr.snapshot.nodeId, path, viewed);
+    });
+    return this.read(owner, name, number, true);
+  }
+
+  /** Forget what another account read. */
+  #forClient(client: GitHubClient): void {
+    if (this.#owner === client) return;
+    this.#owner = client;
+    this.#live.clear();
+    this.#diffs.clear();
   }
 
   async #fetch(

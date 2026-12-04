@@ -2,16 +2,21 @@
 
 import type {
   ApiError,
+  DecisionResponseInput,
+  DecisionResponsesResponse,
   SessionResponse,
   SettingsResponse,
   TriageQueueResponse,
   TriageState,
+  ViewedFileInput,
+  ViewedStepInput,
+  ViewedStepsResponse,
 } from "@sift/api-types";
 import { GitHubError } from "@sift/github";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
-import type { z } from "zod";
+import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import type { Store } from "./db/open.ts";
 import { pullRequests, repos } from "./db/schema.ts";
@@ -26,6 +31,7 @@ import {
   saveView,
 } from "./preferences.ts";
 import type { PullRequestDetails } from "./pull-request-detail.ts";
+import { RefusedError, setResponse, setStepViewed } from "./review-marks.ts";
 import type { TriageQueue } from "./triage/queue.ts";
 
 export interface ApiDeps {
@@ -71,11 +77,33 @@ export function errorResponse(c: Context, error: Error): Response {
   if (error instanceof GitHubError) {
     return c.json<ApiError>(githubApiError(error), githubStatus(error));
   }
+  if (error instanceof RefusedError) {
+    return c.json<ApiError>({ error: error.message }, error.status);
+  }
   if (error instanceof HTTPException) {
     return c.json<ApiError>({ error: error.message || "Bad request" }, error.status);
   }
   console.error(error);
   return c.json<ApiError>({ error: "Internal error" }, 500);
+}
+
+const decisionResponseInput: z.ZodType<DecisionResponseInput> = z.strictObject({
+  role: z.enum(["author", "reviewer"]),
+  answer: z.enum(["confirmed-intended", "agree", "discuss"]).nullable(),
+});
+const viewedStepInput: z.ZodType<ViewedStepInput> = z.strictObject({ viewed: z.boolean() });
+const viewedFileInput: z.ZodType<ViewedFileInput> = z.strictObject({
+  path: z.string().min(1).max(4096),
+  viewed: z.boolean(),
+});
+
+/** The id of a decision or a step: whatever the agent wrote, which the triage must have. */
+function itemParam(c: Context, name: string): string {
+  const value = c.req.param(name) ?? "";
+  if (value.length === 0 || value.length > 200) {
+    throw new HTTPException(404, { message: "Not found" });
+  }
+  return value;
 }
 
 /** The pull request of a route's parameters. */
@@ -204,6 +232,47 @@ export function apiRoutes({
     const pr = known(c);
     triage.cancel(pr.id);
     return c.json<TriageState>(triage.state(pr.id, pr.headSha));
+  });
+
+  const triageParam = (c: Context): number => {
+    const id = Number(c.req.param("triageId"));
+    if (!Number.isSafeInteger(id) || id < 1) throw new HTTPException(404, { message: "Not found" });
+    return id;
+  };
+
+  // Set or withdraw this person's answer to a decision. Stored in Sift only.
+  api.put(`${PULL}/triage/:triageId/decisions/:decisionId`, async (c) => {
+    const pr = known(c);
+    const input = await readBody(c, decisionResponseInput);
+    const responses = setResponse(db, {
+      pr,
+      triageId: triageParam(c),
+      decisionId: itemParam(c, "decisionId"),
+      login: await login(),
+      input,
+    });
+    return c.json<DecisionResponsesResponse>({ responses });
+  });
+
+  // Mark a walkthrough step as viewed, or unmark it. Stored in Sift only.
+  api.put(`${PULL}/triage/:triageId/steps/:stepId`, async (c) => {
+    const pr = known(c);
+    const { viewed } = await readBody(c, viewedStepInput);
+    const viewedSteps = setStepViewed(db, {
+      pr,
+      triageId: triageParam(c),
+      stepId: itemParam(c, "stepId"),
+      login: await login(),
+      viewed,
+    });
+    return c.json<ViewedStepsResponse>({ viewedSteps });
+  });
+
+  // Tick a file as viewed on GitHub, or untick it, and answer with the page read again.
+  api.put(`${PULL}/files/viewed`, async (c) => {
+    const { owner, name, number } = pullParams(c);
+    const { path, viewed } = await readBody(c, viewedFileInput);
+    return c.json(await details.setFileViewed(owner, name, number, path, viewed));
   });
 
   api.get("/triage/queue", (c) => c.json<TriageQueueResponse>({ runs: triage.queue() }));

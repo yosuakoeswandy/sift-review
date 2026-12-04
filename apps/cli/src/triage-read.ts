@@ -120,7 +120,7 @@ function toSummary(row: TriageRow): TriageSummary {
 }
 
 /** The triage to show: of this head if there is one, otherwise the newest. */
-function shownTriage(db: Db, pullRequestId: number, headSha: string): TriageRow | undefined {
+export function shownTriage(db: Db, pullRequestId: number, headSha: string): TriageRow | undefined {
   return db
     .select()
     .from(triages)
@@ -179,14 +179,15 @@ export function triageState(
   };
 }
 
-function responsesFor(db: Db, triage: TriageRow, userLogin: string): DecisionResponse[] {
+/** This person's answers to the decisions of one triage. */
+export function responsesFor(db: Db, triage: TriageRow, userLogin: string): DecisionResponse[] {
   return db
     .select()
     .from(decisionResponses)
     .where(
       and(
         eq(decisionResponses.pullRequestId, triage.pullRequestId),
-        eq(decisionResponses.headSha, triage.headSha),
+        eq(decisionResponses.triageId, triage.id),
         eq(decisionResponses.userLogin, userLogin),
       ),
     )
@@ -244,11 +245,13 @@ export function readTriage(
     .where(and(eq(reviewMarks.pullRequestId, pullRequestId), eq(reviewMarks.userLogin, userLogin)))
     .get();
   return {
+    id: shown.id,
     // Validated when it was stored.
     triage: JSON.parse(shown.content) as Triage,
     diff: { headSha: diff.headSha, files: parseDiff(diff.content).files, partial: null },
     responses: responsesFor(db, shown, userLogin),
-    viewedSteps: marks && marks.viewedStepsSha === shown.headSha ? marks.viewedSteps : [],
+    // Marks of another triage name steps of that one.
+    viewedSteps: marks?.viewedStepsTriageId === shown.id ? marks.viewedSteps : [],
     createdAt: shown.createdAt.toISOString(),
     provider: run?.provider ?? null,
     model: run?.model ?? null,

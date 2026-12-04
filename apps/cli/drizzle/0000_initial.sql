@@ -2,6 +2,7 @@ CREATE TABLE `decision_responses` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`pull_request_id` integer NOT NULL,
 	`head_sha` text NOT NULL,
+	`triage_id` integer,
 	`decision_id` text NOT NULL,
 	`role` text NOT NULL,
 	`answer` text NOT NULL,
@@ -12,7 +13,7 @@ CREATE TABLE `decision_responses` (
 	FOREIGN KEY (`pull_request_id`) REFERENCES `pull_requests`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `decision_responses_unique` ON `decision_responses` (`pull_request_id`,`head_sha`,`decision_id`,`role`,`user_login`);--> statement-breakpoint
+CREATE UNIQUE INDEX `decision_responses_unique` ON `decision_responses` (`pull_request_id`,`triage_id`,`decision_id`,`role`,`user_login`);--> statement-breakpoint
 CREATE TABLE `diffs` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`pull_request_id` integer NOT NULL,
@@ -106,6 +107,7 @@ CREATE TABLE `review_marks` (
 	`user_login` text NOT NULL,
 	`last_reviewed_sha` text,
 	`viewed_steps_sha` text,
+	`viewed_steps_triage_id` integer,
 	`viewed_steps` text NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`pull_request_id`) REFERENCES `pull_requests`(`id`) ON UPDATE no action ON DELETE cascade

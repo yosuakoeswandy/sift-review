@@ -38,6 +38,10 @@ export interface FileCardProps {
   /** The place that the address names, when it is in this file. */
   target: FilesTarget | null;
   viewed: boolean;
+  /** Ticks or unticks the file as viewed; absent when that is not possible. */
+  onViewed?: (path: string, viewed: boolean) => void;
+  /** Why the last change of the viewed mark failed. */
+  viewedError: string | null;
   /** Where each decision card is in the order of all of them, counted from 0. */
   cards: ReadonlyMap<string, number>;
   onCard: (position: number) => void;
@@ -58,6 +62,8 @@ export const FileCard = memo(function FileCard({
   layout,
   target,
   viewed,
+  onViewed,
+  viewedError,
   cards,
   onCard,
   params,
@@ -138,7 +144,16 @@ export const FileCard = memo(function FileCard({
         <StatusTag status={file.status} />
         <CopyButton text={path} label="Copy file path" />
         <LineCounts additions={file.additions} deletions={file.deletions} />
-        <ViewedCheckbox viewed={viewed} label={`Viewed ${path}`} />
+        <ViewedCheckbox
+          viewed={viewed}
+          label={`Viewed ${path}`}
+          onChange={onViewed && ((value) => onViewed(path, value))}
+        />
+        {viewedError !== null && (
+          <p role="alert" className="m-0 w-full text-[13px] text-bad [overflow-wrap:anywhere]">
+            The viewed mark was not changed. {viewedError}
+          </p>
+        )}
       </div>
       {open && (
         <div className="border-t">

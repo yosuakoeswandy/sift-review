@@ -69,6 +69,8 @@ export function StepCard({
   open,
   onOpen,
   viewed = false,
+  onViewed,
+  viewedError = null,
   openSlices,
   onOpenSlice,
   target,
@@ -79,6 +81,10 @@ export function StepCard({
   open: boolean;
   onOpen: (id: string, open: boolean) => void;
   viewed?: boolean;
+  /** Marks the step as viewed or unmarks it; absent when that is not possible. */
+  onViewed?: (id: string, viewed: boolean) => void;
+  /** Why the last change of the mark failed. */
+  viewedError?: string | null;
 }) {
   const id = stepId(step.id);
   const name = isStep(step) ? `step ${step.number}` : step.title;
@@ -127,9 +133,18 @@ export function StepCard({
             </span>
             <LineCounts additions={step.additions} deletions={step.deletions} />
             {isStep(step) && (
-              <ViewedCheckbox viewed={viewed} label={`Viewed step ${step.number}`} />
+              <ViewedCheckbox
+                viewed={viewed}
+                label={`Viewed step ${step.number}`}
+                onChange={onViewed && ((value) => onViewed(step.id, value))}
+              />
             )}
           </div>
+          {viewedError !== null && (
+            <p role="alert" className="m-0 w-full text-[13px] text-bad [overflow-wrap:anywhere]">
+              The viewed mark was not changed. {viewedError}
+            </p>
+          )}
         </div>
         {open &&
           step.slices.map((slice) => (

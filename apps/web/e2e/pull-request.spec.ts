@@ -55,7 +55,7 @@ test("triaged", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Decisions 1 of 6 answered/ })).toBeVisible();
   await expect(cards(page)).toHaveCount(6);
   await expect(page.getByText("You agreed")).toBeVisible();
-  // Nothing can be answered yet.
+  // Discussing a decision is not available yet.
   for (const button of await page.getByRole("button", { name: "Discuss" }).all()) {
     await expect(button).toBeDisabled();
   }
@@ -324,7 +324,9 @@ test("collapse skim/skip, and open one of them", async ({ page }) => {
   await page.getByRole("button", { name: "Expand docs/pricing.md" }).click();
   await expect(closed).toHaveCount(2);
   await page.getByRole("button", { name: "Collapse skim/skip" }).click();
-  await expect(closed).toHaveCount(0);
+  // Back as they started: open, but for the one ticked as viewed.
+  await expect(closed).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Expand locales/de.json" })).toBeVisible();
 });
 
 test("next and previous move through the cards, and open what is closed", async ({ page }) => {
@@ -411,6 +413,8 @@ test("the walkthrough of the sample", async ({ page }) => {
   await expect(page.getByText("All 114 changed lines placed, 1 excerpt shown twice")).toBeVisible();
   await expect(page.getByText("1 of 7 steps viewed")).toBeVisible();
   await expect(page.getByLabel("Viewed step 1")).toBeChecked();
+  // A viewed step starts closed.
+  await page.getByRole("button", { name: "Expand step 1" }).click();
   await expect(page.locator("[data-repeat]")).toHaveCount(1);
   await expect(
     step(page, 6).locator("[data-repeat]").getByRole("link", { name: "Shown in step 4" }),

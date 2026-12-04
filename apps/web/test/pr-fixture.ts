@@ -26,6 +26,7 @@ export const user = (login: string) => ({ login, avatarUrl: null });
 
 export function triageOf(triage: Triage = sampleTriage(), over: Partial<PrTriage> = {}): PrTriage {
   return {
+    id: 7,
     triage,
     diff: { headSha: HEAD, files: sampleFiles(), partial: null },
     responses: [],

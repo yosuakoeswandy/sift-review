@@ -504,6 +504,48 @@ describe("the diff", () => {
   });
 });
 
+describe("a file's viewed mark", () => {
+  const marked = data({ result: { pullRequest: { id: "PR_88" } } });
+
+  it("is set and cleared with GitHub's own mutations", async () => {
+    const { client: github, requests } = client(() => marked);
+    await github.setFileViewed("PR_88", "src/a b.ts", true);
+    await github.setFileViewed("PR_88", "src/a b.ts", false);
+    expect(requests.map((r) => [r.operation, r.variables])).toEqual([
+      ["MarkFileViewed", { pullRequestId: "PR_88", path: "src/a b.ts" }],
+      ["UnmarkFileViewed", { pullRequestId: "PR_88", path: "src/a b.ts" }],
+    ]);
+    expect(requests[0]?.query).toContain("markFileAsViewed(input:");
+    expect(requests[1]?.query).toContain("unmarkFileAsViewed(input:");
+  });
+
+  it("says which permission a token lacks", async () => {
+    const refused = (answer: FakeAnswer) =>
+      failure(client(() => answer).client.setFileViewed("PR_88", "a.ts", true));
+    for (const answer of [
+      {
+        body: {
+          data: { result: null },
+          errors: [{ type: "INSUFFICIENT_SCOPES", message: "needs repo" }],
+        },
+      },
+      { body: { data: { result: null }, errors: [{ type: "FORBIDDEN", message: "no" }] } },
+      { status: 403, body: { message: "Resource not accessible by personal access token" } },
+    ]) {
+      const error = await refused(answer);
+      expect(error.kind).toBe("forbidden");
+      expect(error.message).toMatch(/repo scope.*Pull requests: read and write/s);
+    }
+  });
+
+  it("fails when GitHub does not answer with the pull request", async () => {
+    const { client: github } = client(() => data({ result: null }));
+    expect((await failure(github.setFileViewed("PR_88", "a.ts", true))).kind).toBe("unavailable");
+    const down = client(() => ({ status: 502, body: { message: "Bad gateway" } })).client;
+    expect((await failure(down.setFileViewed("PR_88", "a.ts", false))).kind).toBe("unavailable");
+  });
+});
+
 describe("problems", () => {
   const problem = (answer: FakeAnswer) => failure(client(() => answer).client.viewer());
 

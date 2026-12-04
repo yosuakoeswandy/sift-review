@@ -13,6 +13,7 @@ import { WalkthroughOutline } from "@/components/pull-request/walkthrough-outlin
 import { StepCard, type StepContext } from "@/components/pull-request/walkthrough-step";
 import { fileViews, threadsElsewhere } from "@/lib/files-view";
 import { plural } from "@/lib/format";
+import type { Viewed } from "@/lib/review-writes";
 import { parseFilesHash, parseStepHash, type DecisionView, type DiffChoice } from "@/lib/pr-view";
 import {
   cardId,
@@ -33,6 +34,7 @@ export function Walkthrough({
   triage,
   isCurrent,
   decisions,
+  steps: { viewed, setViewed, errors: viewedErrors },
   layout,
   outline,
 }: {
@@ -44,6 +46,8 @@ export function Walkthrough({
   /** Whether that is the diff of the pull request's head. */
   isCurrent: boolean;
   decisions: readonly DecisionView[];
+  /** The steps the person marked as viewed, and how to mark them. */
+  steps: Viewed;
   layout: DiffLayout;
   outline: boolean;
 }) {
@@ -69,8 +73,6 @@ export function Walkthrough({
       ),
     [walk],
   );
-  const viewedSteps = pr.triage?.viewedSteps;
-  const viewed = useMemo(() => new Set(viewedSteps), [viewedSteps]);
   const { owner, repo, number } = params;
   const stableParams = useMemo(() => ({ owner, repo, number }), [owner, repo, number]);
 
@@ -128,6 +130,28 @@ export function Walkthrough({
     },
     [walk, reveal, jumpTo],
   );
+
+  /** Ticking closes the step and moves on to the next one not yet viewed; unticking opens it again. */
+  const onViewed =
+    setViewed &&
+    ((id: string, value: boolean) => {
+      setViewed(id, value);
+      setOpenSteps((current) => {
+        const next = new Map(current);
+        // A viewed step is closed unless opened by hand.
+        next.delete(id);
+        return next;
+      });
+      if (!value || !walk) return;
+      const order = walk.flows.flatMap((flow) => flow.steps.map((step) => step.id));
+      const at = order.indexOf(id);
+      const next = [...order.slice(at + 1), ...order.slice(0, at)].find(
+        (other) => !viewed.has(other),
+      );
+      if (next === undefined) return;
+      openStep(next, true);
+      jumpTo({ ids: [stepId(next)], block: "start", focus: stepId(next) });
+    });
 
   if (!walk) return null;
   const context: StepContext = {
@@ -211,9 +235,11 @@ export function Walkthrough({
               <StepCard
                 key={step.id}
                 step={step}
-                open={openSteps.get(step.id) ?? true}
+                open={openSteps.get(step.id) ?? !viewed.has(step.id)}
                 onOpen={openStep}
                 viewed={viewed.has(step.id)}
+                onViewed={onViewed}
+                viewedError={viewedErrors.get(step.id) ?? null}
                 {...context}
               />
             ))}

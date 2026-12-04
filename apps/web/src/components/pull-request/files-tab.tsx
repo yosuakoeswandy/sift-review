@@ -29,6 +29,12 @@ import {
   type DiffNotice,
   type ShownDiff,
 } from "@/lib/pr-view";
+import {
+  useDecisionAnswers,
+  useViewedFiles,
+  useViewedSteps,
+  type Viewed,
+} from "@/lib/review-writes";
 import { cn } from "@/lib/utils";
 
 const route = getRouteApi("/$owner/$repo/pull/$number");
@@ -36,16 +42,7 @@ const route = getRouteApi("/$owner/$repo/pull/$number");
 const NO_DECISIONS: readonly DecisionView[] = [];
 const NO_THREADS: readonly ReviewThread[] = [];
 
-export function FilesTab({
-  pr,
-  params,
-  viewer,
-}: {
-  pr: PrDetail;
-  params: PrParams;
-  /** The login of the person running Sift; null while it is not known. */
-  viewer: string | null;
-}) {
+export function FilesTab({ pr, params }: { pr: PrDetail; params: PrParams }) {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const shown = shownDiff(pr, search.diff);
@@ -56,12 +53,16 @@ export function FilesTab({
   const treeLabel = `${treeOpen ? "Hide" : "Show"} the ${view === "files" ? "file tree" : "outline"}`;
 
   // Reading the pull request again keeps the parts that did not change, so
-  // these stay the same objects and the files are not drawn again.
-  const { triage: prTriage, author } = pr;
+  // these stay the same objects and the files are not drawn again. Answers
+  // reach the cards apart from them, so answering draws only the cards.
+  const triage = pr.triage?.triage;
+  const triagedDiff = pr.triage?.diff;
   const decisions = useMemo(
-    () => decisionViews({ triage: prTriage, author }, viewer),
-    [prTriage, author, viewer],
+    () => (triage && triagedDiff ? decisionViews({ triage, diff: triagedDiff }) : NO_DECISIONS),
+    [triage, triagedDiff],
   );
+  const steps = useViewedSteps(pr);
+  const files = useViewedFiles(pr);
 
   const setView = (next: FilesViewName) =>
     void navigate({ search: (current) => ({ ...current, view: next }), resetScroll: false });
@@ -104,8 +105,8 @@ export function FilesTab({
             <Counts
               viewed={
                 view === "walkthrough"
-                  ? viewedStepsText(shown.triage, pr.triage?.viewedSteps)
-                  : viewedFilesText(shown.diff, pr.viewedFiles)
+                  ? viewedStepsText(shown.triage, steps.viewed)
+                  : viewedFilesText(shown.diff, files.viewed)
               }
               // Decisions are of the triaged diff.
               decisions={shown.triage ? decisions : NO_DECISIONS}
@@ -120,6 +121,7 @@ export function FilesTab({
               triage={shown.triage}
               isCurrent={shown.threads}
               decisions={decisions}
+              steps={steps}
               layout={layout}
               outline={treeOpen}
             />
@@ -130,6 +132,7 @@ export function FilesTab({
               diff={shown.diff}
               shown={shown}
               decisions={shown.triage ? decisions : NO_DECISIONS}
+              files={files}
               layout={layout}
               tree={treeOpen}
               filter={filter}
@@ -284,26 +287,25 @@ function FilterInput({ value, onChange }: { value: string; onChange: (value: str
   );
 }
 
-function viewedFilesText(diff: PrDiff, viewedFiles: readonly string[]): string {
-  const viewed = new Set(viewedFiles);
+function viewedFilesText(diff: PrDiff, viewed: ReadonlySet<string>): string {
   const count = diff.files.filter((file) => viewed.has(file.path)).length;
   return `${count} of ${plural(diff.files.length, "file")} viewed`;
 }
 
-function viewedStepsText(triage: Triage | null, viewedSteps: readonly string[] = []): string {
+function viewedStepsText(triage: Triage | null, viewed: ReadonlySet<string>): string {
   const steps = triage?.walkthrough?.flows.flatMap((flow) => flow.steps) ?? [];
-  const viewed = new Set(viewedSteps);
   const count = steps.filter((step) => viewed.has(step.id)).length;
   return `${count} of ${plural(steps.length, "step")} viewed`;
 }
 
 function Counts({ viewed, decisions }: { viewed: string; decisions: readonly DecisionView[] }) {
+  const { answers } = useDecisionAnswers();
   return (
     <span className="inline-flex flex-wrap gap-x-3 text-[13px] text-muted-foreground tabular-nums">
       <span>{viewed}</span>
       {decisions.length > 0 && (
         <span>
-          {answeredCount(decisions)} of {plural(decisions.length, "decision")} answered
+          {answeredCount(answers)} of {plural(decisions.length, "decision")} answered
         </span>
       )}
     </span>
@@ -328,6 +330,7 @@ function ByFile({
   diff,
   shown,
   decisions,
+  files: { viewed, setViewed, errors: viewedErrors },
   layout,
   tree,
   filter,
@@ -337,6 +340,7 @@ function ByFile({
   diff: PrDiff;
   shown: ShownDiff;
   decisions: readonly DecisionView[];
+  files: Viewed;
   layout: DiffLayout;
   tree: boolean;
   filter: string;
@@ -358,8 +362,6 @@ function ByFile({
     [views],
   );
   const elsewhere = useMemo(() => threadsElsewhere(diff, threads), [diff, threads]);
-  const { viewedFiles } = pr;
-  const viewed = useMemo(() => new Set(viewedFiles), [viewedFiles]);
   const { owner, repo, number } = params;
   const stableParams = useMemo(() => ({ owner, repo, number }), [owner, repo, number]);
 
@@ -369,12 +371,27 @@ function ByFile({
     [],
   );
   const [skimCollapsed, setSkimCollapsed] = useState(false);
+  // Ticking a file closes it, as on GitHub; unticking opens it again.
+  const onViewed = useMemo(
+    () =>
+      setViewed &&
+      ((path: string, value: boolean) => {
+        setViewed(path, value);
+        setOpenByHand((current) => {
+          const next = new Map(current);
+          if (value) next.delete(path);
+          else next.set(path, true);
+          return next;
+        });
+      }),
+    [setViewed],
+  );
   const collapseSkim = (collapse: boolean) => {
     const next = new Map(openByHand);
     for (const { file, attention } of views) {
       if (attention !== "skim-or-skip") continue;
       if (collapse) next.set(file.path, false);
-      // As they were at the start: open, unless deleted or large.
+      // As they were at the start: open, unless deleted, large or viewed.
       else next.delete(file.path);
     }
     setOpenByHand(next);
@@ -441,11 +458,16 @@ function ByFile({
               key={view.file.path}
               view={view}
               index={index}
-              open={openByHand.get(view.file.path) ?? fileStartsOpen(view.file)}
+              open={
+                openByHand.get(view.file.path) ??
+                (fileStartsOpen(view.file) && !viewed.has(view.file.path))
+              }
               onOpen={setOpen}
               layout={layout}
               target={target?.path === view.file.path ? target : null}
               viewed={viewed.has(view.file.path)}
+              onViewed={onViewed}
+              viewedError={viewedErrors.get(view.file.path) ?? null}
               cards={cardPositions}
               onCard={goToCard}
               params={stableParams}

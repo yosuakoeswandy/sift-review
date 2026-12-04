@@ -187,8 +187,8 @@ One SQLite file. Rows that belong to a person carry their GitHub login.
 | `triages` | The accepted JSON per PR head commit, with tier, headline and counts copied out for the inbox |
 | `inbox_entries` | Which pull requests are in a person's inbox, and why, as of the last refresh |
 | `diffs` | The stored diff per PR head commit |
-| `decision_responses` | Per decision: role (author or reviewer), answer, the head commit it was given at, linked GitHub thread if any |
-| `review_marks` | Per PR: last reviewed commit, viewed walkthrough steps |
+| `decision_responses` | Per decision of one triage: role (author or reviewer), answer, the triage and the head commit it was given for, linked GitHub thread if any |
+| `review_marks` | Per PR: last reviewed commit, viewed walkthrough steps and the triage they belong to |
 | `draft_comments` | Pending review comments not yet submitted to GitHub |
 | `saved_views`, `prefs` | Inbox filters and settings |
 
@@ -204,14 +204,20 @@ Each row: title, risk tier pill that opens the headline and the triaged commit, 
 
 - **Header:** title, state, tier pill with popover (headline, reasons, sensitive areas, triaged commit, staleness line), labels, branch line, tabs (Overview, Commits, Checks, Files changed) with the lines changed.
 - **Overview:** a notice when triage is stale, running or failed; merge summary with Checks, Comments, Approvals and Decisions cells, which states what GitHub reports and never "ready to merge", because branch rules are not in the data; description; Decisions section with one card per decision (kind, impact, source, anchors that expand in place, Author and Reviewer responses); comments and review threads together, oldest first; sidebar (reviewers, assignees, labels, participants).
-- **Files changed, by file:** folder tree, attention highlight on file names, attention bar, "Collapse skim/skip", unified and split layouts, line comments, decision markers and cards on their lines with previous and next, Viewed checkboxes, review panel. Files are in the order of the diff; the tree has folders first. A decision marker is beside the lines an anchor names; the focus band also covers the removed lines that travel with a range. Files start open, except deleted files and files with more than 400 changed lines. When the triage is stale, the current diff is shown without any of this, and a link leads to the triaged diff with it and without review threads.
-- **Files changed, walkthrough:** shown when the address says `view=walkthrough` and there is a walkthrough; file order is the default. Outline of flows and steps; a line saying that every changed line is placed, or which are not; each step shows its slices with attention, repeat labels, test labels and the step it comes from; supporting changes folded; decision cards in the narrowest slice of a step containing their anchor; Viewed per step; every slice links to its file in file order. Threads on lines that no slice shows are at the end. With more than 1500 lines in slices that would start open, slices start closed.
+- **Files changed, by file:** folder tree, attention highlight on file names, attention bar, "Collapse skim/skip", unified and split layouts, line comments, decision markers and cards on their lines with previous and next, Viewed checkboxes, review panel. Files are in the order of the diff; the tree has folders first. A decision marker is beside the lines an anchor names; the focus band also covers the removed lines that travel with a range. Files start open, except deleted files, files with more than 400 changed lines and files ticked as viewed. Ticking Viewed closes the file and unticking opens it. When the triage is stale, the current diff is shown without any of this, and a link leads to the triaged diff with it and without review threads.
+- **Files changed, walkthrough:** shown when the address says `view=walkthrough` and there is a walkthrough; file order is the default. Outline of flows and steps; a line saying that every changed line is placed, or which are not; each step shows its slices with attention, repeat labels, test labels and the step it comes from; supporting changes folded; decision cards in the narrowest slice of a step containing their anchor; Viewed per step (ticking closes the step and moves to the next one not yet viewed; viewed steps start closed); every slice links to its file in file order. Threads on lines that no slice shows are at the end. With more than 1500 lines in slices that would start open, slices start closed.
 
 State: TanStack Query for server data; the URL holds tab, view mode (`view`), layout (`layout=split`) and the choice of the triaged diff (`diff=triaged`), and its fragment a place in Files changed (`#R55:src/orders/totals.ts` for a line of the new file, `#L…` of the old one, `#file:…` for a file, `#step:…` for a walkthrough step). Links to a place lead to file order, except those of decision anchors, which keep the view; review state is saved in SQLite.
 
 ## 11. What Sift writes, and where
 
-Sift reads from GitHub and writes nothing to it. What a person does in Sift (decision responses, viewed walkthrough steps, the last reviewed commit, saved views) stays in their own Sift.
+Sift writes one thing to GitHub: a file's Viewed mark, with GitHub's own `markFileAsViewed` and `unmarkFileAsViewed`, so it also shows on github.com. Sift keeps no copy of it: the page shows what GitHub says after each read, and GitHub clears a mark when the file changes in a later push. The token needs the `repo` scope (`public_repo` for public repositories) or, for a fine-grained token, Pull requests: read and write.
+
+What else a person does in Sift (decision responses, viewed walkthrough steps, the last reviewed commit, saved views) stays in their own Sift.
+
+- **Who answers what.** The author of the pull request confirms decisions found in the code as intended; a decision stated in the description needs no answer from them. Anyone else agrees with a decision. The server checks this, not only the page.
+- **Answers and viewed steps belong to one triage.** A new triage, of a new head or of the same one, starts with none; the old rows stay in the database.
+- **Every write** is refused when a page of another website sends it. A write that fails puts the control back as it was, with the reason next to it.
 
 **A consequence of running locally:** each person's Sift holds only their own answers, and each person runs their own triage. Two reviewers do not see each other's answers and may get slightly different triages of the same PR.
 

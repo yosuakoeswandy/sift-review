@@ -1,6 +1,6 @@
 import type { PrDetail, UserRef } from "@sift/api-types";
 import { ChevronDown, ChevronRight, LoaderCircle } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "@/components/avatar";
 import { Markdown } from "@/components/markdown";
 import { Notice } from "@/components/problem";
@@ -22,6 +22,7 @@ import {
   type CommentFilter,
   type DecisionView,
 } from "@/lib/pr-view";
+import { useDecisionAnswers } from "@/lib/review-writes";
 
 export function Count({ n }: { n: number }) {
   return (
@@ -41,7 +42,8 @@ export function OverviewTab({
   /** The login of the person running Sift; null while it is not known. */
   viewer: string | null;
 }) {
-  const decisions = decisionViews(pr, viewer);
+  const { triage } = pr;
+  const decisions = useMemo(() => decisionViews(triage), [triage]);
   const [decisionsOpen, setDecisionsOpen] = useState(true);
   const decisionsRef = useRef<HTMLElement>(null);
   const commentsRef = useRef<HTMLElement>(null);
@@ -163,6 +165,7 @@ function Decisions({
   onToggle: () => void;
 }) {
   const id = useId();
+  const { answers } = useDecisionAnswers();
   const Chevron = open ? ChevronDown : ChevronRight;
   // Of an older commit when the triage is stale; a link then leads to that commit's diff.
   const diff = shownDiff(pr).triage ? "current" : "triaged";
@@ -191,7 +194,7 @@ function Decisions({
           Choices this pull request makes that a person should confirm.
         </span>
         <span className="text-[13px] text-muted-foreground tabular-nums">
-          {answeredCount(views)} of {views.length} answered
+          {answeredCount(answers)} of {views.length} answered
         </span>
       </div>
       {/* Hidden, not removed, so that opened anchors stay open. */}

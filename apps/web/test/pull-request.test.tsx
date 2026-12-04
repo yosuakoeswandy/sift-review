@@ -43,17 +43,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Answers a request that changes something. */
+type Write = (path: string, body: unknown) => Response | Promise<Response>;
+
 /** The whole app at a pull request, with a server that answers this. */
-async function open(pr: PrDetail, viewer = "dnovak", query = "") {
+async function open(pr: PrDetail, viewer = "dnovak", query = "", write?: Write) {
   const session: SessionResponse = {
     viewer: { login: viewer, avatarUrl: null },
     tokenSource: "gh",
     sample: false,
     problem: null,
   };
-  vi.stubGlobal("fetch", (path: string) =>
-    Promise.resolve(Response.json(path === "/api/session" ? session : pr)),
-  );
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    if (init?.method && init.method !== "GET") {
+      if (!write) throw new Error(`Unexpected ${init.method} ${path}`);
+      return Promise.resolve(write(path, JSON.parse(String(init.body)) as unknown));
+    }
+    return Promise.resolve(Response.json(path === "/api/session" ? session : pr));
+  });
   const history = createMemoryHistory({ initialEntries: [`/acme/shop/pull/88${query}`] });
   const router = createRouter({ routeTree, history });
   render(
@@ -163,19 +170,24 @@ describe("the walkthrough", () => {
     expect(document.querySelector('a[href="https://example.com"]')).toBeNull();
   });
 
-  it("has every control that writes, disabled, and ticks the steps that were viewed", async () => {
+  it("has the controls that comment and discuss disabled, and ticks the steps that were viewed", async () => {
     const triage = triageOf(undefined, { viewedSteps: ["s2"] });
     const threads = [threadOf([commentOf("lena-b", "2026-11-24T10:00:00Z")])];
     await walk(prOf({ triage, threads }));
-    for (const name of ["Review changes", "Reply…", "Agree", "Discuss", /^Add a comment on/]) {
+    for (const name of ["Review changes", "Reply…", "Discuss", /^Add a comment on/]) {
       for (const button of screen.getAllByRole<HTMLButtonElement>("button", { name })) {
         expect([button.disabled, button.title]).toEqual([true, "Not available in Sift yet"]);
       }
     }
+    for (const button of screen.getAllByRole<HTMLButtonElement>("button", { name: "Agree" })) {
+      expect(button.disabled).toBe(false);
+    }
     const boxes = screen.getAllByRole<HTMLInputElement>("checkbox", { name: /^Viewed step/ });
     expect(boxes.map((box) => [box.checked, box.disabled])).toEqual(
-      [1, 2, 3, 4, 5, 6, 7].map((number) => [number === 2, true]),
+      [1, 2, 3, 4, 5, 6, 7].map((number) => [number === 2, false]),
     );
+    // A viewed step starts closed.
+    expect(screen.getByRole("button", { name: "Expand step 2" })).toBeTruthy();
     screen.getByText("1 of 7 steps viewed");
   });
 
@@ -249,12 +261,15 @@ describe("Files changed", () => {
     const box = (name: string) => screen.getByRole<HTMLInputElement>("checkbox", { name });
     expect(box("Viewed locales/de.json").checked).toBe(true);
     expect(box("Viewed locales/fr.json").checked).toBe(false);
-    expect(box("Viewed locales/fr.json").disabled).toBe(true);
+    expect(box("Viewed locales/fr.json").disabled).toBe(false);
+    // A viewed file starts closed, as on GitHub.
+    screen.getByRole("button", { name: "Expand locales/de.json" });
+    screen.getByRole("button", { name: "Collapse locales/fr.json" });
   });
 
-  it("has every control that writes, disabled", async () => {
+  it("has the controls that comment and discuss disabled", async () => {
     await files(prOf({ threads: [threadOf([commentOf("lena-b", "2026-11-24T10:00:00Z")])] }));
-    for (const name of ["Review changes", "Reply…", "Agree", "Discuss", /^Add a comment on/]) {
+    for (const name of ["Review changes", "Reply…", "Discuss", /^Add a comment on/]) {
       const found = screen.getAllByRole<HTMLButtonElement>("button", { name });
       for (const button of found) {
         expect([button.disabled, button.title]).toEqual([true, "Not available in Sift yet"]);
@@ -416,15 +431,17 @@ describe("the tier popover", () => {
 });
 
 describe("a decision card", () => {
-  it("has its tags, its anchors and the reviewer's controls, which do nothing yet", async () => {
+  it("has its tags, its anchors and the reviewer's controls", async () => {
     await open(prOf({ triage: triageOf(undefined, { responses: [answer()] }) }));
     const card = within(await screen.findByRole("article", { name: /^Decision 1 of 6/ }));
     for (const tag of ["Product", "High impact", "Stated by author"]) card.getByText(tag);
     card.getByText("Stated in the description");
     card.getByText("You agreed");
     const agree = card.getByRole<HTMLButtonElement>("button", { name: "Agree" });
-    expect([agree.getAttribute("aria-pressed"), agree.disabled]).toEqual(["true", true]);
-    expect(agree.title).toBe("Not available in Sift yet");
+    expect([agree.getAttribute("aria-pressed"), agree.disabled]).toEqual(["true", false]);
+    expect(agree.title).toBe("Press again to withdraw your answer");
+    const discuss = card.getByRole<HTMLButtonElement>("button", { name: "Discuss" });
+    expect([discuss.disabled, discuss.title]).toEqual([true, "Not available in Sift yet"]);
     expect(card.getByRole("link", { name: "totals.ts · line 55" }).getAttribute("href")).toBe(
       "/acme/shop/pull/88?tab=files#R55:src/orders/totals.ts",
     );
@@ -457,16 +474,48 @@ describe("a decision card", () => {
     card(2).getByText("Confirmed intended");
     expect(
       card(3).getByRole<HTMLButtonElement>("button", { name: "Confirm intended" }).disabled,
-    ).toBe(true);
+    ).toBe(false);
+    card(2).getByRole("button", { name: "Undo" });
   });
 
   it("calls its handlers when it has them", async () => {
     const called: string[] = [];
-    render(<ActionsForTest onCall={(name) => called.push(name)} />);
+    render(
+      <ActionsForTest
+        handlers={{
+          onAgree: () => called.push("agree"),
+          onDiscuss: () => called.push("discuss"),
+          onConfirm: () => called.push("confirm"),
+        }}
+      />,
+    );
     for (const name of ["Agree", "Discuss", "Confirm intended"]) {
-      await userEvent.click(screen.getByRole("button", { name }));
+      const button = screen.getByRole<HTMLButtonElement>("button", { name });
+      expect([button.disabled, button.title]).toEqual([false, ""]);
+      await userEvent.click(button);
     }
     expect(called).toEqual(["agree", "discuss", "confirm"]);
+  });
+
+  it("disables a control without a handler, and says why", () => {
+    render(<ActionsForTest handlers={{ onAgree: () => undefined }} />);
+    for (const name of ["Discuss", "Confirm intended"]) {
+      const button = screen.getByRole<HTMLButtonElement>("button", { name });
+      expect([button.disabled, button.title]).toEqual([true, "Not available in Sift yet"]);
+    }
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Agree" }).disabled).toBe(false);
+  });
+
+  it("waits while a change is on its way, and says why one failed", () => {
+    const handlers = { onAgree: () => undefined, onConfirm: () => undefined };
+    render(<ActionsForTest handlers={handlers} busy error="GitHub could not be reached." />);
+    for (const name of ["Agree", "Confirm intended"]) {
+      const button = screen.getByRole<HTMLButtonElement>("button", { name });
+      expect([button.disabled, button.title]).toEqual([true, ""]);
+    }
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Your answer was not saved. GitHub could not be reached.",
+    );
   });
 
   it("leads to the triaged diff when the current one is another", async () => {
@@ -528,4 +577,122 @@ it("opens the cells of the merge summary one at a time", async () => {
   await userEvent.click(screen.getByRole("button", { name: /^Approvals/ }));
   await waitFor(() => expect(screen.queryByText("No checks on this commit.")).toBeNull());
   screen.getByText(/^No reviews, and/);
+});
+
+describe("what the person changes", () => {
+  const PULL = "/api/repos/acme/shop/pulls/88";
+  const failing = () => Response.json({ error: "GitHub could not be reached." }, { status: 502 });
+
+  it("agrees with a decision, sees it counted, and withdraws it", async () => {
+    const sent: [string, unknown][] = [];
+    const pr = prOf();
+    await open(pr, "dnovak", "", (path, body) => {
+      sent.push([path, body]);
+      const answered = (body as { answer: string | null }).answer !== null;
+      return Response.json({ responses: answered ? [answer({ decisionId: "d2" })] : [] });
+    });
+    const card = within(await screen.findByRole("article", { name: /^Decision 2 of 6/ }));
+    await userEvent.click(card.getByRole("button", { name: "Agree" }));
+    await card.findByText("You agreed");
+    screen.getByRole("button", { name: /^Decisions 1 of 6 answered/ });
+    expect(sent).toEqual([
+      [`${PULL}/triage/7/decisions/d2`, { role: "reviewer", answer: "agree" }],
+    ]);
+
+    await userEvent.click(card.getByRole("button", { name: "Agree" }));
+    await waitFor(() => expect(card.queryByText("You agreed")).toBeNull());
+    screen.getByRole("button", { name: /^Decisions 0 of 6 answered/ });
+    expect(sent[1]).toEqual([`${PULL}/triage/7/decisions/d2`, { role: "reviewer", answer: null }]);
+  });
+
+  it("gets its answer back when it was not saved, and is told why", async () => {
+    await open(prOf(), "dnovak", "", failing);
+    const card = within(await screen.findByRole("article", { name: /^Decision 2 of 6/ }));
+    const agree = card.getByRole("button", { name: "Agree" });
+    await userEvent.click(agree);
+    expect((await card.findByRole("alert")).textContent).toBe(
+      "Your answer was not saved. GitHub could not be reached.",
+    );
+    expect(agree.getAttribute("aria-pressed")).toBe("false");
+    screen.getByRole("button", { name: /^Decisions 0 of 6 answered/ });
+  });
+
+  it("confirms as the author, and undoes it", async () => {
+    const sent: unknown[] = [];
+    await open(prOf(), "mira-k", "", (_path, body) => {
+      sent.push(body);
+      const confirmed = (body as { answer: string | null }).answer !== null;
+      const responses = confirmed
+        ? [answer({ decisionId: "d2", role: "author", answer: "confirmed-intended" })]
+        : [];
+      return Response.json({ responses });
+    });
+    const card = within(await screen.findByRole("article", { name: /^Decision 2 of 6/ }));
+    await userEvent.click(card.getByRole("button", { name: "Confirm intended" }));
+    await card.findByText("Confirmed intended");
+    await userEvent.click(card.getByRole("button", { name: "Undo" }));
+    await card.findByRole("button", { name: "Confirm intended" });
+    expect(sent).toEqual([
+      { role: "author", answer: "confirmed-intended" },
+      { role: "author", answer: null },
+    ]);
+  });
+
+  it("ticks a file as viewed, which closes it, and shows what GitHub then says", async () => {
+    const pr = prOf({ viewedFiles: [] });
+    const sent: [string, unknown][] = [];
+    await open(pr, "dnovak", "?tab=files", (path, body) => {
+      sent.push([path, body]);
+      return Response.json({ ...pr, viewedFiles: ["src/orders/totals.ts"] });
+    });
+    const box = await screen.findByRole("checkbox", { name: "Viewed src/orders/totals.ts" });
+    screen.getByRole("button", { name: "Collapse src/orders/totals.ts" });
+    await userEvent.click(box);
+    await screen.findByText("1 of 11 files viewed");
+    expect((box as HTMLInputElement).checked).toBe(true);
+    screen.getByRole("button", { name: "Expand src/orders/totals.ts" });
+    expect(sent).toEqual([
+      [`${PULL}/files/viewed`, { path: "src/orders/totals.ts", viewed: true }],
+    ]);
+  });
+
+  it("unticks a file that GitHub would not tick, and says why", async () => {
+    await open(prOf({ viewedFiles: [] }), "dnovak", "?tab=files", failing);
+    const box = await screen.findByRole<HTMLInputElement>("checkbox", {
+      name: "Viewed src/orders/totals.ts",
+    });
+    await userEvent.click(box);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The viewed mark was not changed. GitHub could not be reached.",
+    );
+    expect(box.checked).toBe(false);
+    screen.getByText("0 of 11 files viewed");
+    screen.getByRole("button", { name: "Collapse src/orders/totals.ts" });
+  });
+
+  it("marks a step as viewed, which closes it and opens the next one not yet viewed", async () => {
+    const pr = prOf({ triage: triageOf(undefined, { viewedSteps: ["s2"] }) });
+    const sent: [string, unknown][] = [];
+    await open(pr, "dnovak", "?tab=files&view=walkthrough", (path, body) => {
+      sent.push([path, body]);
+      return Response.json({ viewedSteps: ["s1", "s2"] });
+    });
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Viewed step 1" }));
+    await screen.findByText("2 of 7 steps viewed");
+    screen.getByRole("button", { name: "Expand step 1" });
+    screen.getByRole("button", { name: "Collapse step 3" });
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-step")).toBe("s3"));
+    expect(sent).toEqual([[`${PULL}/triage/7/steps/s1`, { viewed: true }]]);
+  });
+
+  it("opens a step again when it is unticked", async () => {
+    const pr = prOf({ triage: triageOf(undefined, { viewedSteps: ["s2"] }) });
+    await open(pr, "dnovak", "?tab=files&view=walkthrough", () =>
+      Response.json({ viewedSteps: [] }),
+    );
+    screen.getByRole("button", { name: "Expand step 2" });
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Viewed step 2" }));
+    await screen.findByText("0 of 7 steps viewed");
+    screen.getByRole("button", { name: "Collapse step 2" });
+  });
 });

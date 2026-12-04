@@ -27,7 +27,7 @@ function viewOf(
   diff: PrDiff = { headSha: HEAD, files: sampleFiles(), partial: null },
   threads: ReviewThread[] = [],
 ): WalkthroughView {
-  const decisions = decisionViews(prOf({ triage: triageOf(triage, { diff }) }), "dnovak");
+  const decisions = decisionViews(prOf({ triage: triageOf(triage, { diff }) }).triage);
   const view = walkthroughView(triage, fileViews(diff, triage, decisions, threads), decisions);
   if (!view) throw new Error("no walkthrough");
   return view;

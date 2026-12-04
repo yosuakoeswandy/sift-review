@@ -619,14 +619,23 @@ describe("a stored triage", () => {
 
   it("comes with its diff and the person's answers", async () => {
     const id = store88();
+    const triageId = store.db.select().from(schema.triages).get()?.id ?? 0;
     fake.github.pulls = [snapshot(88, { headSha })];
-    const answer = { pullRequestId: id, headSha, role: "reviewer", answer: "agree" } as const;
+    const answer = {
+      pullRequestId: id,
+      headSha,
+      triageId,
+      role: "reviewer",
+      answer: "agree",
+    } as const;
     store.db
       .insert(schema.decisionResponses)
       .values([
         { ...answer, decisionId: "d1", userLogin: "dnovak" },
         { ...answer, decisionId: "d2", userLogin: "somebody-else" },
-        { ...answer, decisionId: "d3", userLogin: "dnovak", headSha: "older" },
+        { ...answer, decisionId: "d3", userLogin: "dnovak", headSha: "older", triageId: null },
+        // Of an earlier triage of the same head.
+        { ...answer, decisionId: "d4", userLogin: "dnovak", triageId: triageId - 1 },
       ])
       .run();
     store.db
@@ -636,6 +645,7 @@ describe("a stored triage", () => {
         userLogin: "dnovak",
         lastReviewedSha: "older",
         viewedStepsSha: headSha,
+        viewedStepsTriageId: triageId,
         viewedSteps: ["s1"],
       })
       .run();
@@ -643,7 +653,12 @@ describe("a stored triage", () => {
     const pr = await get<PrDetail>("/repos/acme/shop/pulls/88");
     expect(pr.triage?.triage).toEqual(triage);
     expect(pr.triage?.diff.files).toHaveLength(11);
-    expect(pr.triage).toMatchObject({ provider: "claude", model: "m", viewedSteps: ["s1"] });
+    expect(pr.triage).toMatchObject({
+      id: triageId,
+      provider: "claude",
+      model: "m",
+      viewedSteps: ["s1"],
+    });
     expect(pr.triage?.responses.map((r) => r.decisionId)).toEqual(["d1"]);
     expect(pr.lastReviewedSha).toBe("older");
     expect(pr.triageState).toMatchObject({
