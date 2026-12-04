@@ -27,7 +27,7 @@ export interface StartOptions {
   /** Called with the open database before anything is served. */
   prepare?: (store: Store) => void;
   /** Replaces how triage runs reach the agent and git, for tests. */
-  triage?: Pick<QueueOptions, "providers" | "remote" | "tools" | "skillDir" | "platform">;
+  triage?: Pick<QueueOptions, "providers" | "remote" | "tools" | "skillDir">;
 }
 
 /** Why sample mode starts no triage run. */

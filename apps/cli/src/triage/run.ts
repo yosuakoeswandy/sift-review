@@ -80,7 +80,6 @@ export interface TriageDeps {
   /** Sift's commands, for a provider that takes commands instead of MCP tools. */
   tools?: AgentTools;
   skillDir?: string;
-  platform?: NodeJS.Platform;
   now?: () => Date;
 }
 
@@ -323,13 +322,6 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     const runId = state.runId;
     progress({ phase: "preparing", runId, headSha, provider: agent.label, model });
 
-    if ((deps.platform ?? process.platform) === "win32" && agent.name === "copilot") {
-      return fail({
-        kind: "unsupported-platform",
-        message:
-          "The GitHub Copilot CLI provider does not run on Windows yet. Use the Claude Code provider, or read the pull request in Sift without a triage.",
-      });
-    }
     if (!agent.tested) {
       const text = `The ${agent.label} provider has never been tested against the real tool. Expect it to fail; Sift's README says how to help test it.`;
       state.notes.push(text);

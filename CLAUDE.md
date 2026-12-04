@@ -26,7 +26,7 @@ Sift runs on the reviewer's own machine: one `sift` command serves the app on lo
 
 ## Commands
 
-Needs Node 24 or newer, pnpm, and `python3` for one test. Run everything from the repository root.
+Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything from the repository root.
 
 | Command | What it does |
 |---|---|

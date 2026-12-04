@@ -100,7 +100,6 @@ export function git(args: string[], options: GitOptions): Promise<string | Buffe
         maxBuffer: MAX_OUTPUT,
         encoding: options.binary ? "buffer" : "utf8",
         signal: options.signal,
-        windowsHide: true,
       },
       (error, stdout, stderr) => {
         if (!error) {
