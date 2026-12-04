@@ -142,13 +142,31 @@ export class PullRequestDetails {
     path: string,
     viewed: boolean,
   ): Promise<PrDetail> {
-    await this.#access.use(async ({ client }) => {
+    const before = await this.#access.use(async ({ client }) => {
       this.#forClient(client);
       // A cached answer is good enough for the pull request's node id.
       const live = await this.#fetch(client, owner, name, number, false);
       await client.setFileViewed(live.pr.snapshot.nodeId, path, viewed);
+      return live;
     });
-    return this.read(owner, name, number, true);
+    // GitHub holds the mark now, whatever a read right after it says.
+    const marked = (files: string[]) => [
+      ...files.filter((one) => one !== path),
+      ...(viewed ? [path] : []),
+    ];
+    try {
+      const page = await this.read(owner, name, number, true);
+      return { ...page, viewedFiles: marked(page.viewedFiles) };
+    } catch {
+      // The mark was made, so this must not fail: answer from what was read before it.
+      const key = liveKey(owner, name, number);
+      if (!this.#live.has(key)) {
+        const pr = { ...before.pr, viewedFiles: marked(before.pr.viewedFiles) };
+        remember(this.#live, key, Promise.resolve({ pr, at: before.at }), MAX_CACHED);
+      }
+      const page = await this.read(owner, name, number);
+      return { ...page, viewedFiles: marked(page.viewedFiles) };
+    }
   }
 
   /** Forget what another account read. */
@@ -166,7 +184,7 @@ export class PullRequestDetails {
     number: number,
     fresh: boolean,
   ): Promise<Live> {
-    const key = `${owner}/${name}#${number}`.toLowerCase();
+    const key = liveKey(owner, name, number);
     const cached = this.#live.get(key);
     if (cached && !fresh) {
       const live = await cached.catch(() => null);
@@ -203,6 +221,9 @@ export class PullRequestDetails {
 }
 
 /** Keep a promise unless it fails, dropping the oldest entry over `max`. */
+const liveKey = (owner: string, name: string, number: number) =>
+  `${owner}/${name}#${number}`.toLowerCase();
+
 function remember<T>(map: Map<string, Promise<T>>, key: string, value: Promise<T>, max: number) {
   map.delete(key);
   map.set(key, value);

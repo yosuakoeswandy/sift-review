@@ -371,20 +371,22 @@ function ByFile({
     [],
   );
   const [skimCollapsed, setSkimCollapsed] = useState(false);
-  // Ticking a file closes it, as on GitHub; unticking opens it again.
+  // Ticking a file closes it, as on GitHub; unticking opens it again. GitHub
+  // keeps the mark for the current head, so another commit's diff cannot set it.
   const onViewed = useMemo(
     () =>
-      setViewed &&
-      ((path: string, value: boolean) => {
-        setViewed(path, value);
-        setOpenByHand((current) => {
-          const next = new Map(current);
-          if (value) next.delete(path);
-          else next.set(path, true);
-          return next;
-        });
-      }),
-    [setViewed],
+      shown.threads && setViewed
+        ? (path: string, value: boolean) => {
+            setViewed(path, value);
+            setOpenByHand((current) => {
+              const next = new Map(current);
+              if (value) next.delete(path);
+              else next.set(path, true);
+              return next;
+            });
+          }
+        : undefined,
+    [setViewed, shown.threads],
   );
   const collapseSkim = (collapse: boolean) => {
     const next = new Map(openByHand);

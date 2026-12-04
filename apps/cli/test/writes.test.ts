@@ -299,6 +299,18 @@ describe("viewed files", () => {
     expect((await page()).viewedFiles).toEqual(["x"]);
   });
 
+  it("are reported as made when only the read after the write fails", async () => {
+    await page();
+    const github = fake.github;
+    const write = github.setFileViewed.bind(github);
+    github.setFileViewed = async (...args) => {
+      await write(...args);
+      github.down = new GitHubError("unavailable", "GitHub could not be reached.");
+    };
+    const pr = await ok<PrDetail>(file("src/orders/totals.ts", true));
+    expect(pr.viewedFiles).toEqual(["x", "src/orders/totals.ts"]);
+  });
+
   it("say why GitHub refused", async () => {
     fake.github.writeError = new GitHubError("forbidden", "Needs Pull requests: read and write.");
     const response = await file("x", false);

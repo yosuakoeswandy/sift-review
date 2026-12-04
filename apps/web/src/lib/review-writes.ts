@@ -30,12 +30,17 @@ function useWrites<T>(): Writes<T> {
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   // Read when a control is used, before the state above is drawn.
   const busy = useRef(new Set<string>());
+  // Writes go one at a time: each answers with the whole list, which must
+  // include every write before it.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const run = useCallback((key: string, value: T, write: () => Promise<void>) => {
     if (busy.current.has(key)) return;
     busy.current.add(key);
     setPending((current) => new Map(current).set(key, value));
     setErrors((current) => without(current, key));
-    write().then(
+    const done = queue.current.then(write);
+    queue.current = done.catch(() => undefined);
+    done.then(
       () => {
         busy.current.delete(key);
         setPending((current) => without(current, key));
