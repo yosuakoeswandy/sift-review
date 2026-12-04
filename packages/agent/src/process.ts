@@ -25,19 +25,6 @@ const PASSED = [
   "no_proxy",
   "SSL_CERT_FILE",
   "NODE_EXTRA_CA_CERTS",
-  // Windows: the home folder, application data, and what programs need to start.
-  "USERPROFILE",
-  "USERNAME",
-  "HOMEDRIVE",
-  "HOMEPATH",
-  "APPDATA",
-  "LOCALAPPDATA",
-  "SystemRoot",
-  "SystemDrive",
-  "ComSpec",
-  "PATHEXT",
-  "TEMP",
-  "TMP",
 ];
 
 /**
@@ -131,21 +118,10 @@ export function spawnLogged(options: SpawnOptions): Promise<Spawned> {
       env: options.env,
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
     });
 
     const killGroup = (sig: NodeJS.Signals) => {
       if (child.pid === undefined) return;
-      if (process.platform === "win32") {
-        // Windows has no process groups; taskkill stops the tree.
-        spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true,
-        }).on("error", () => {
-          // Already gone, or taskkill is missing.
-        });
-        return;
-      }
       try {
         process.kill(-child.pid, sig);
       } catch {
@@ -223,7 +199,6 @@ export function capture(
       env,
       stdio: ["ignore", "pipe", "pipe"],
       timeout: timeoutMs,
-      windowsHide: true,
     });
     child.stdout.setEncoding("utf8").on("data", (d: string) => (stdout += d));
     child.stderr.setEncoding("utf8").on("data", (d: string) => (stderr += d));

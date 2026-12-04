@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { claudeArgs, fakeProvider, type FakeRound, type FakeScript } from "@sift/agent";
+import { fakeProvider, type FakeRound, type FakeScript } from "@sift/agent";
 import type { Triage } from "@sift/api-types";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -538,46 +538,6 @@ describe("failures before the agent runs", () => {
     const outcome = await runTriage(deps({ rounds: [good] }).deps, { ...request, number: 5 });
     expect(outcome).toMatchObject({ status: "failed", runId: null, failure: { kind: "github" } });
     expect(store.db.select().from(schema.triageRuns).all()).toEqual([]);
-  });
-
-  it("runs on Windows as on macOS, with the same arguments", async () => {
-    const mac = deps({ rounds: [good] }, { platform: "darwin" });
-    const macOutcome = await runTriage(mac.deps, request);
-    const win = deps({ rounds: [good] }, { platform: "win32" });
-    const winOutcome = await runTriage(win.deps, request);
-    expect(macOutcome.status).toBe("succeeded");
-    expect(winOutcome).toMatchObject({ status: "succeeded", notes: [] });
-
-    // The same flags for Claude Code, once the run's own folder, address and secret are set aside.
-    const argsOf = (outcome: typeof macOutcome, provider: typeof mac.provider) => {
-      const options = provider.sessions[0]?.options;
-      if (!options?.toolServer) throw new Error("No tool server.");
-      const server = options.toolServer;
-      const text = JSON.stringify(claudeArgs(options, "session", false));
-      return text
-        .replaceAll(join(paths.dataDir, "runs", String(outcome.runId)), "<run>")
-        .replaceAll(new URL(server.url).host, "<host>")
-        .replaceAll(server.headers.Authorization ?? "", "<secret>");
-    };
-    expect(argsOf(winOutcome, win.provider)).toBe(argsOf(macOutcome, mac.provider));
-    expect(argsOf(winOutcome, win.provider)).not.toContain("Bash");
-    const prompt = (provider: typeof mac.provider, outcome: typeof macOutcome) =>
-      (provider.sessions[0]?.prompts[0] ?? "").replaceAll(
-        join(paths.dataDir, "runs", String(outcome.runId)),
-        "<run>",
-      );
-    expect(prompt(win.provider, winOutcome)).toBe(prompt(mac.provider, macOutcome));
-  });
-
-  it("refuses the Copilot provider on Windows", async () => {
-    const { deps: d, provider } = deps(
-      { rounds: [good], name: "copilot", toolMode: "commands" },
-      { platform: "win32" },
-    );
-    const outcome = await runTriage(d, request);
-    expect(outcome).toMatchObject({ status: "failed", failure: { kind: "unsupported-platform" } });
-    expect(provider.sessions).toEqual([]);
-    expect(runRow(outcome.runId)?.error).toMatch(/Copilot.*Windows/);
   });
 
   it("gives a provider without MCP Sift's two commands, as launchers in the run's folder", async () => {

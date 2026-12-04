@@ -13,7 +13,6 @@ export type AgentFailureKind =
   | "not-signed-in"
   | "usage-limit"
   | "unknown-model"
-  | "unsupported-platform"
   | "time-limit"
   | "stopped"
   | "agent-error"

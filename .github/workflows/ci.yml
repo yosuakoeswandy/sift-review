@@ -14,9 +14,18 @@ permissions:
 
 jobs:
   check:
-    name: Lint, type-check, test, build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: Lint, type-check, test, build
+          # Sift runs on macOS, so the tests run there too.
+          - os: macos-latest
+            name: Lint, type-check, test, build (macOS)
     steps:
       - uses: actions/checkout@v4
 
@@ -35,7 +44,7 @@ jobs:
       - run: pnpm typecheck
 
       # The agreement test runs the reference validator with python3,
-      # which the runner image already has.
+      # which the runner images already have.
       - run: pnpm test
 
       - run: pnpm build

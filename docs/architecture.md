@@ -19,6 +19,8 @@ Sift does not review for bugs and does not recommend approval.
 
 **Sift runs on the reviewer's own machine.** One command starts a local server and opens the app in the browser. It uses the GitHub login and the coding-agent subscription that person already has.
 
+That machine is a Mac. Sift is run and tested on macOS; its automated tests also run on Linux; it does not start on Windows.
+
 This needs no GitHub App, no organization approval and no cloud account, and private code stays on the machine it is already on.
 
 ## 3. Decisions
@@ -140,7 +142,7 @@ What was checked against the real tool, and what follows from it:
 
 Risk: Claude Code's documentation says `--bare`, which never uses the subscription login, will become the default for `-p`. Check at each upgrade, with the findings above.
 
-**Not tested:** the Copilot provider, which is written from documentation and still gets Sift's validate and annotate as two commands; Linux and Windows. Sift refuses the Copilot provider on Windows.
+**Not tested:** the Copilot provider, which is written from documentation and still gets Sift's validate and annotate as two commands; a triage run on Linux, where only the automated tests run.
 
 ### Limits
 
@@ -152,7 +154,7 @@ Risk: Claude Code's documentation says `--bare`, which never uses the subscripti
 
 The agent runs on the person's machine with their rights, and PR content is untrusted input to it. A hostile or careless PR can try to steer the agent.
 
-- The agent has no shell. Three layers keep it to the run's folders, the same on macOS, Linux and Windows:
+- The agent has no shell. Three layers keep it to the run's folders, and none of them depends on the operating system:
   1. **Claude Code's tool list and permission rules.** The only built-in tools are Read, Grep, Glob, Write and Edit; Write and Edit are allowed for `sift-triage.json` alone; the file tools are confined to the worktree and the run's `input`, `out` and `skill` folders; the only other tools are Sift's three, allowed by name; no other MCP server, no instruction file, skill or setting of the checkout's or the person's.
   2. **Sift's checks in its own tools.** None takes a command. Every path argument is resolved to its real path and refused when it leaves the worktree, starts with `-` or `:`, or leads out through a symbolic link; a commit must be `head`, `base` or a commit id. Git runs with fixed arguments, without the person's configuration, with every transport and lazy fetching off, so nothing reaches the network. `validate` reads only the output file, and not through a link.
   3. **A hook.** Before each call of a file tool, Claude Code asks Sift's server; Sift resolves the real path of every path the call names and denies anything outside the run's folders, and any write but `sift-triage.json`. If the hook could not be reached, the first two layers would still apply.
@@ -215,7 +217,7 @@ Sift reads from GitHub and writes nothing to it. What a person does in Sift (dec
 
 ## 12. Running
 
-- **Now:** clone the repository, then `pnpm install`, `pnpm build` and `pnpm sift`. It starts the server on port 7438 of localhost and opens the browser. Requirements on the machine: Node 24, pnpm, git, the `gh` tool signed in, and one agent tool signed in.
+- **Now:** clone the repository, then `pnpm install`, `pnpm build` and `pnpm sift`. It starts the server on port 7438 of localhost and opens the browser. Requirements on the machine: macOS, Node 24, pnpm, git, the `gh` tool signed in, and one agent tool signed in.
 - **Without signing in to anything:** `pnpm sift --sample` serves the sample pull request in several states from a stand-in for GitHub, with a temporary data directory.
 - Settings live in `~/.sift/config.json`; data in `~/.sift/sift.db`; clones in `~/.sift/repos`. The `--data-dir` flag or the `SIFT_DATA_DIR` environment variable moves all three somewhere else.
 - The server listens on the loopback address only and refuses requests whose `Host` header is not localhost. Requests that change something are refused when a page of another website sent them. Every response carries a Content-Security-Policy that lets a page load scripts, images, fonts and data from Sift only, and no frames.

@@ -6,7 +6,7 @@ Sift runs on your own machine. It reads pull requests with your GitHub login, an
 
 ## Run it
 
-Needs Node 24 or newer, pnpm, git, and a GitHub login: the `gh` command-line tool signed in (`gh auth login`), or else a token in `GITHUB_TOKEN`. To triage pull requests you also need Claude Code installed and signed in.
+Needs macOS, Node 24 or newer, pnpm, git, and a GitHub login: the `gh` command-line tool signed in (`gh auth login`), or else a token in `GITHUB_TOKEN`. To triage pull requests you also need Claude Code installed and signed in.
 
 ```
 pnpm install
@@ -22,7 +22,8 @@ A triage run gives the pull request's diff and the files it reads to the coding 
 
 ## Known limitations
 
-- Tested on macOS only; Linux and Windows are untested. Triage works the same way on all three: the agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. That is not an operating-system sandbox. The Copilot provider does not run on Windows.
+- Sift runs on macOS. It does not start on Windows. Its tests also run on Linux, but nobody has triaged a pull request there.
+- The triage agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. That is not an operating-system sandbox.
 - The Copilot provider has never run against the real tool.
 
 ### Help test the Copilot provider

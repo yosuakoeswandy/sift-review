@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { ConfigError } from "./config.ts";
 import { openBrowser } from "./open-browser.ts";
 import { resolveDataDir } from "./paths.ts";
+import { unsupportedPlatform } from "./platform.ts";
 import { startSample } from "./sample.ts";
 import { start, StartError, VERSION } from "./start.ts";
 import { triageCommand } from "./triage-command.ts";
@@ -27,6 +28,12 @@ Options:
 
 /** Run the sift command. Resolves once the server is listening; the process then stays up. */
 export async function main(argv: string[]): Promise<void> {
+  const unsupported = unsupportedPlatform(process.platform);
+  if (unsupported) {
+    console.error(unsupported);
+    process.exitCode = 1;
+    return;
+  }
   if (argv[0] === "triage") {
     process.exitCode = await triageCommand(argv.slice(1));
     return;

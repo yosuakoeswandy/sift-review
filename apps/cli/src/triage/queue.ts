@@ -38,7 +38,7 @@ export const SENTENCES = {
 /** What the queue needs besides the run's own dependencies. */
 export interface QueueOptions extends Pick<
   TriageDeps,
-  "providers" | "remote" | "tools" | "skillDir" | "platform"
+  "providers" | "remote" | "tools" | "skillDir"
 > {
   store: Store;
   paths: DataPaths;
@@ -360,7 +360,6 @@ export class TriageQueue {
         remote: this.#options.remote,
         tools: this.#options.tools,
         skillDir: this.#options.skillDir,
-        platform: this.#options.platform,
         now: this.#now,
       },
       {

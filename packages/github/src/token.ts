@@ -16,7 +16,7 @@ export interface FoundToken {
 
 const run: RunCommand = (command, args, env) =>
   new Promise((resolve, reject) => {
-    execFile(command, args, { timeout: 10_000, windowsHide: true, env }, (error, stdout) => {
+    execFile(command, args, { timeout: 10_000, env }, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout);
     });
