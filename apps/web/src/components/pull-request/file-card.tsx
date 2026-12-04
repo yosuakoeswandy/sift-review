@@ -148,6 +148,11 @@ export const FileCard = memo(function FileCard({
           viewed={viewed}
           label={`Viewed ${path}`}
           onChange={onViewed && ((value) => onViewed(path, value))}
+          unavailable={
+            commentable
+              ? undefined
+              : "GitHub keeps Viewed for the current diff. Show it to change the mark."
+          }
         />
         {viewedError !== null && (
           <p role="alert" className="m-0 w-full text-[13px] text-bad [overflow-wrap:anywhere]">

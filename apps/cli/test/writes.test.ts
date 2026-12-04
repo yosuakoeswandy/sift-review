@@ -305,6 +305,8 @@ describe("viewed files", () => {
     const write = github.setFileViewed.bind(github);
     github.setFileViewed = async (...args) => {
       await write(...args);
+      // Longer than Sift keeps an answer from GitHub.
+      fake.advance(30_000);
       github.down = new GitHubError("unavailable", "GitHub could not be reached.");
     };
     const pr = await ok<PrDetail>(file("src/orders/totals.ts", true));

@@ -292,6 +292,10 @@ describe("Files changed", () => {
     );
     await screen.findByText(/This is not the current code/);
     expect([all("[data-mark]"), all("[data-decision]")]).toEqual([8, 8]);
+    // Viewed marks are GitHub's, of the current head.
+    const box = screen.getByRole<HTMLInputElement>("checkbox", { name: "Viewed locales/fr.json" });
+    expect(box.disabled).toBe(true);
+    expect(box.closest("label")?.title).toMatch(/^GitHub keeps Viewed for the current diff/);
     expect(walkthrough().disabled).toBe(false);
     await userEvent.click(screen.getByRole("link", { name: "Show the current diff" }));
     await waitFor(() => expect(all("[data-mark]")).toBe(0));

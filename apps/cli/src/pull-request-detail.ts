@@ -162,7 +162,8 @@ export class PullRequestDetails {
       const key = liveKey(owner, name, number);
       if (!this.#live.has(key)) {
         const pr = { ...before.pr, viewedFiles: marked(before.pr.viewedFiles) };
-        remember(this.#live, key, Promise.resolve({ pr, at: before.at }), MAX_CACHED);
+        // As if just read, so that the read below takes it whatever time the write took.
+        remember(this.#live, key, Promise.resolve({ pr, at: this.#now() }), MAX_CACHED);
       }
       const page = await this.read(owner, name, number);
       return { ...page, viewedFiles: marked(page.viewedFiles) };
@@ -220,10 +221,10 @@ export class PullRequestDetails {
   }
 }
 
-/** Keep a promise unless it fails, dropping the oldest entry over `max`. */
 const liveKey = (owner: string, name: string, number: number) =>
   `${owner}/${name}#${number}`.toLowerCase();
 
+/** Keep a promise unless it fails, dropping the oldest entry over `max`. */
 function remember<T>(map: Map<string, Promise<T>>, key: string, value: Promise<T>, max: number) {
   map.delete(key);
   map.set(key, value);
