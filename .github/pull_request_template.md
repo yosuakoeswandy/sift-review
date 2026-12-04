@@ -5,7 +5,7 @@
 <!-- The behavior change as a reviewer sees it. Name anything deliberately left out. -->
 
 ## Where to look
-<!-- The 1-3 places that need careful review: a tricky decision, a behaviour change, a shared file. -->
+<!-- The 1-3 places that need careful review: a tricky decision, a behavior change, a shared file. -->
 
 ## Testing
 
@@ -13,7 +13,7 @@
 <!-- What you ran and what you saw. "Test pass" alone is not enough. Say what a new or changed test proves. -->
 
 ### Still to test
-<!-- Anything that can't be verified yet: needs a human, manual steps, license testing account, etc. Write "None" if everything is covered above. -->
+<!-- Anything that can't be verified yet: needs a human, manual steps, etc. Write "None" if everything is covered above. -->
 - [ ] `<what to verify>`, `<How>`
 
 ## Risks
