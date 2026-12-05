@@ -2,6 +2,7 @@
 
 import { Octokit } from "@octokit/core";
 import { GraphqlResponseError } from "@octokit/graphql";
+import { RequestError } from "@octokit/request-error";
 import type {
   CheckSummary,
   IsoDateTime,
@@ -74,6 +75,14 @@ export interface CommentPlace {
   startLine: number | null;
 }
 
+/** A pull request at the head commit that a comment's lines refer to. */
+export interface PullRequestHead {
+  owner: string;
+  name: string;
+  number: number;
+  headSha: string;
+}
+
 /** A comment of a review: always on lines. */
 export interface ReviewThreadInput {
   path: string;
@@ -127,11 +136,12 @@ export interface GitHubClient {
    */
   setFileViewed(pullRequestId: string, path: string, viewed: boolean): Promise<void>;
   /**
-   * A comment on lines, or on a file, sent at once as a new thread.
-   * @returns the new thread's node id
+   * A comment on lines, or on a file, sent at once as a new thread. GitHub
+   * refuses it while the person has a pending review, and leaves that alone.
+   * @returns the node id of the new comment, the first of its thread
    */
-  addThread(pullRequestId: string, place: CommentPlace, body: string): Promise<string>;
-  /** A reply in a thread, sent at once. */
+  addThread(pr: PullRequestHead, place: CommentPlace, body: string): Promise<string>;
+  /** A reply in a thread, sent at once. Refused, like a thread, while the person has a pending review. */
   replyToThread(threadId: string, body: string): Promise<void>;
   setThreadResolved(threadId: string, resolved: boolean): Promise<void>;
   /** A comment on the pull request as a whole. */
@@ -475,35 +485,61 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
       }
     },
 
-    async addThread(pullRequestId, place, body) {
-      const onLines = place.line !== null;
-      const variables = {
-        pullRequestId,
-        path: place.path,
-        body,
-        subjectType: onLines ? "LINE" : "FILE",
-        line: place.line,
-        side: onLines ? place.side : null,
-        startLine: onLines ? place.startLine : null,
-        startSide: onLines && place.startLine !== null ? place.side : null,
-      };
-      const data = await write<{ result: { thread: { id: string } | null } | null }>(
-        q.ADD_THREAD,
-        variables,
-      );
-      const id = data.result?.thread?.id;
-      if (!id) throw new GitHubError("unavailable", "GitHub did not say whether it took the comment.");
-      return id;
+    async addThread(pr, place, body) {
+      const at =
+        place.line === null
+          ? { subject_type: "file" as const }
+          : {
+              line: place.line,
+              side: place.side,
+              ...(place.startLine !== null &&
+                place.startLine !== place.line && {
+                  start_line: place.startLine,
+                  start_side: place.side,
+                }),
+            };
+      const response = await octokit
+        .request("POST /repos/{owner}/{repo}/pulls/{pull_number}/comments", {
+          owner: pr.owner,
+          repo: pr.name,
+          pull_number: pr.number,
+          commit_id: pr.headSha,
+          path: place.path,
+          body,
+          ...at,
+        })
+        .catch((error: unknown) => {
+          throw writeRefusal(error);
+        });
+      return response.data.node_id;
     },
 
     async replyToThread(threadId, body) {
-      const data = await write<{ result: { comment: { id: string } | null } | null }>(q.REPLY, {
-        threadId,
-        body,
+      // GitHub replies to a comment of the thread, named by its number.
+      const data = await graphql<{
+        node: {
+          comments: { nodes: ({ databaseId: number | null } | null)[] | null } | null;
+          pullRequest: { number: number; repository: { name: string; owner: { login: string } } };
+        } | null;
+      }>(q.THREAD_FOR_REPLY, { id: threadId }).catch((error: unknown) => {
+        throw writeRefusal(error);
       });
-      if (!data.result?.comment) {
-        throw new GitHubError("unavailable", "GitHub did not say whether it took the reply.");
-      }
+      const thread = data.node;
+      const first = present(thread?.comments?.nodes)[0]?.databaseId;
+      if (!thread || !first)
+        throw new GitHubError("not-found", "GitHub has no such thread any more.");
+      const { pullRequest } = thread;
+      await octokit
+        .request("POST /repos/{owner}/{repo}/pulls/{pull_number}/comments/{comment_id}/replies", {
+          owner: pullRequest.repository.owner.login,
+          repo: pullRequest.repository.name,
+          pull_number: pullRequest.number,
+          comment_id: first,
+          body,
+        })
+        .catch((error: unknown) => {
+          throw writeRefusal(error);
+        });
     },
 
     async setThreadResolved(threadId, resolved) {
@@ -598,7 +634,10 @@ function viewedRefusal(error: unknown): GitHubError {
 /** What a person needs to know when GitHub refuses a comment or a review. */
 export function writeRefusal(error: unknown): GitHubError {
   const problem = toGitHubError(error);
-  const { message, status } = problem;
+  const { status } = problem;
+  // GitHub's reason of a refused REST request is in the error's own message.
+  const said = error instanceof RequestError ? restReason(error) : null;
+  const message = said ?? problem.message;
   if (problem.kind === "forbidden") {
     return new GitHubError(
       "forbidden",
@@ -609,34 +648,49 @@ export function writeRefusal(error: unknown): GitHubError {
     );
   }
   // GitHub says these in its own words only; it gives them no error type of their own.
-  if (/pending review/i.test(message)) {
-    return new GitHubError(
-      "pending-review",
-      "You have a review on GitHub that is not submitted yet, and GitHub allows one. Submit or " +
-        "discard it on GitHub first.",
-      { status },
-    );
-  }
-  if (/own pull request/i.test(message)) {
-    return new GitHubError(
-      "own-pull-request",
-      "GitHub does not let you approve or request changes on your own pull request.",
-      { status },
-    );
-  }
+  if (/pending review/i.test(message)) return writeProblem("pending-review", { status });
+  if (/own pull request/i.test(message)) return writeProblem("own-pull-request", { status });
   if (
     /could not be resolved|part of the (pull request|diff)|diff hunk|line must|is outside|invalid line/i.test(
       message,
     )
   ) {
-    return new GitHubError(
-      "line-not-in-diff",
-      "These lines are not part of the pull request's diff any more. Reload the page to see the " +
-        `current diff. (GitHub: ${message})`,
-      { status },
-    );
+    return writeProblem("line-not-in-diff", { status, said: message });
+  }
+  if (said !== null && status === 422) {
+    return new GitHubError("unavailable", `GitHub refused it: ${said}`, { status });
   }
   return problem;
+}
+
+/** A refusal that only writes meet, in Sift's words. */
+export function writeProblem(
+  kind: "pending-review" | "own-pull-request" | "line-not-in-diff",
+  { status = null, said = null }: { status?: number | null; said?: string | null } = {},
+): GitHubError {
+  const messages = {
+    "pending-review":
+      "You have a review on GitHub that is not submitted yet, and GitHub allows one. Submit or " +
+      "discard it on GitHub first.",
+    "own-pull-request":
+      "GitHub does not let you approve or request changes on your own pull request.",
+    "line-not-in-diff":
+      "These lines are not part of the pull request's diff any more. Reload the page to see the " +
+      "current diff." +
+      (said ? ` (GitHub: ${said})` : ""),
+  };
+  return new GitHubError(kind, messages[kind], { status });
+}
+
+/** The reasons a refused REST request gives, without the link to GitHub's documentation. */
+function restReason(error: RequestError): string | null {
+  const data = error.response?.data as
+    { message?: unknown; errors?: ({ message?: unknown } | string)[] } | undefined;
+  const reasons = (data?.errors ?? [])
+    .map((one) => (typeof one === "string" ? one : one.message))
+    .filter((one): one is string => typeof one === "string");
+  if (reasons.length > 0) return reasons.join("; ");
+  return typeof data?.message === "string" ? data.message : null;
 }
 
 function repositoryNotFound(owner: string, name: string): GitHubError {

@@ -101,6 +101,7 @@ export function prOf(over: Partial<PrDetail> = {}): PrDetail {
     threads: [],
     drafts: [],
     viewedFiles: [],
+    pendingReview: null,
     lastReviewedSha: null,
     triageState: stateOf({ summary: SUMMARY }),
     triage: triageOf(),

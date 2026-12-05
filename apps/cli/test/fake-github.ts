@@ -1,15 +1,21 @@
 // A stand-in for GitHub, so that tests need no token and no network.
 
-import type { UserRef } from "@sift/api-types";
+import type { PrComment, ReviewThread, UserRef } from "@sift/api-types";
+import { parseDiff } from "@sift/diff";
 import {
   GitHubError,
+  type CommentPlace,
   type GitHubClient,
+  type PullRequestHead,
+  type ReviewSubmission,
   type InvolvedPullRequests,
   type PullRequestDiff,
   type PullRequestFull,
   type PullRequestSnapshot,
 } from "@sift/github";
+import { commentLines } from "../src/comment-lines.ts";
 import { GitHubAccess } from "../src/github-access.ts";
+import { memoryWrites } from "../src/memory-writes.ts";
 
 export const user = (login: string): UserRef => ({ login, avatarUrl: null });
 
@@ -71,6 +77,80 @@ export class FakeGitHub implements GitHubClient {
   writeError: GitHubError | null = null;
   /** When set, `snapshots` waits for it. */
   hold: Promise<void> | null = null;
+  /** The person's unsubmitted review, as if started on github.com. */
+  pendingReview: { url: string } | null = null;
+  /** Threads and comments written to each pull request, by node id. */
+  conversations = new Map<string, { threads: ReviewThread[]; comments: PrComment[] }>();
+  /** Reviews submitted, in order. */
+  reviews: { pullRequestId: string; review: ReviewSubmission }[] = [];
+  /** Thrown by every comment or review write, when set. */
+  commentError: GitHubError | null = null;
+
+  #writes = memoryWrites({
+    pulls: () => this.pulls.map((pr) => this.#full(pr)),
+    viewer: () => user(this.login),
+    // Against the diff GitHub has now.
+    inDiff: (_pr, place) => commentLines(parseDiff(this.diffText).files, place) !== null,
+    now: () => new Date("2026-12-01T12:00:00Z"),
+  });
+
+  #conversation(nodeId: string) {
+    let found = this.conversations.get(nodeId);
+    if (!found) this.conversations.set(nodeId, (found = { threads: [], comments: [] }));
+    return found;
+  }
+
+  #full(snapshot: PullRequestSnapshot): PullRequestFull {
+    const { threads, comments } = this.#conversation(snapshot.nodeId);
+    return {
+      snapshot,
+      createdAt: "2026-11-24T15:00:00Z",
+      body: "Why",
+      baseSha: this.baseSha,
+      additions: 1,
+      deletions: 1,
+      changedFiles: 1,
+      commits: [],
+      comments,
+      threads,
+      viewedFiles: [...this.#viewedOf(snapshot.nodeId)],
+      pendingReview: this.pendingReview,
+      ...this.fullOver,
+    };
+  }
+
+  #write(name: string): void {
+    this.#call(name);
+    if (this.commentError) throw this.commentError;
+  }
+
+  async addThread(head: PullRequestHead, place: CommentPlace, body: string) {
+    this.#write(
+      `addThread ${head.number}@${head.headSha} ${place.path}:${place.side}:${place.startLine ?? ""}-${place.line ?? "file"}`,
+    );
+    return this.#writes.addThread(head, place, body);
+  }
+
+  async replyToThread(threadId: string, body: string) {
+    this.#write(`replyToThread ${threadId}`);
+    return this.#writes.replyToThread(threadId, body);
+  }
+
+  async setThreadResolved(threadId: string, resolved: boolean) {
+    this.#write(`setThreadResolved ${threadId} ${resolved}`);
+    return this.#writes.setThreadResolved(threadId, resolved);
+  }
+
+  async addComment(pullRequestId: string, body: string) {
+    this.#write(`addComment ${pullRequestId}`);
+    return this.#writes.addComment(pullRequestId, body);
+  }
+
+  async submitReview(pullRequestId: string, review: ReviewSubmission) {
+    this.#write(`submitReview ${pullRequestId} ${review.event}`);
+    await this.#writes.submitReview(pullRequestId, review);
+    this.reviews.push({ pullRequestId, review });
+  }
 
   #call(name: string): void {
     this.calls.push(name);
@@ -116,20 +196,8 @@ export class FakeGitHub implements GitHubClient {
         `${pr.repo.owner}/${pr.repo.name}`.toLowerCase() === `${owner}/${name}`.toLowerCase(),
     );
     if (!found) throw new GitHubError("not-found", `No pull request ${owner}/${name}#${number}.`);
-    return {
-      snapshot: found,
-      createdAt: "2026-11-24T15:00:00Z",
-      body: "Why",
-      baseSha: this.baseSha,
-      additions: 1,
-      deletions: 1,
-      changedFiles: 1,
-      commits: [],
-      comments: [],
-      threads: [],
-      viewedFiles: [...this.#viewedOf(found.nodeId)],
-      ...this.fullOver,
-    };
+    // A copy, as each answer from GitHub is.
+    return structuredClone(this.#full(found));
   }
 
   #viewedOf(nodeId: string): Set<string> {
@@ -205,5 +273,10 @@ function proxy(github: FakeGitHub): GitHubClient {
     pullRequest: (owner, name, number) => github.pullRequest(owner, name, number),
     diff: (owner, name, number) => github.diff(owner, name, number),
     setFileViewed: (id, path, viewed) => github.setFileViewed(id, path, viewed),
+    addThread: (head, place, body) => github.addThread(head, place, body),
+    replyToThread: (id, body) => github.replyToThread(id, body),
+    setThreadResolved: (id, resolved) => github.setThreadResolved(id, resolved),
+    addComment: (id, body) => github.addComment(id, body),
+    submitReview: (id, review) => github.submitReview(id, review),
   };
 }

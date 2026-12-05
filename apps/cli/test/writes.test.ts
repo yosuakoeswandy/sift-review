@@ -166,13 +166,13 @@ describe("a reviewer's answer", () => {
     await ok(answer("d2", { role: "reviewer", answer: null }));
   });
 
-  it("is agree: confirming is the author's, and discussing is not available yet", async () => {
+  it("is agree: confirming is the author's, and discussing needs its comment", async () => {
     expect(await refused(answer("d2", { role: "author", answer: "confirmed-intended" }), 403)).toBe(
       "Only the author of the pull request confirms a decision.",
     );
     expect(await refused(answer("d2", { role: "author", answer: null }), 403)).toMatch(/author/);
     expect(await refused(answer("d2", { role: "reviewer", answer: "discuss" }), 400)).toMatch(
-      /not available/,
+      /send its comment first/,
     );
     expect(
       await refused(answer("d2", { role: "reviewer", answer: "confirmed-intended" }), 400),

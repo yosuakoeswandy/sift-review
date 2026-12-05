@@ -308,48 +308,19 @@ export const UNMARK_FILE_VIEWED = `
 `;
 
 // Writes of comments and reviews. Each was checked against GitHub's schema.
+// New comments and replies go over REST: GraphQL's addPullRequestReviewThread
+// and addPullRequestReviewThreadReply put them in a pending review, and start
+// one when there is none.
 
-/**
- * A thread sent at once, on lines or on a file as a whole. Without a review
- * id GitHub submits it as a review of its own, with this one comment.
- */
-export const ADD_THREAD = `
-  mutation AddThread(
-    $pullRequestId: ID!
-    $path: String!
-    $body: String!
-    $subjectType: PullRequestReviewThreadSubjectType!
-    $line: Int
-    $side: DiffSide
-    $startLine: Int
-    $startSide: DiffSide
-  ) {
-    result: addPullRequestReviewThread(
-      input: {
-        pullRequestId: $pullRequestId
-        path: $path
-        body: $body
-        subjectType: $subjectType
-        line: $line
-        side: $side
-        startLine: $startLine
-        startSide: $startSide
-      }
-    ) {
-      thread { id }
+/** What a reply needs: GitHub replies over REST, to a comment named by its number. */
+export const THREAD_FOR_REPLY = `query ThreadForReply($id: ID!) {
+  node(id: $id) {
+    ... on PullRequestReviewThread {
+      comments(first: 1) { nodes { databaseId } }
+      pullRequest { number repository { name owner { login } } }
     }
   }
-`;
-
-export const REPLY = `
-  mutation Reply($threadId: ID!, $body: String!) {
-    result: addPullRequestReviewThreadReply(
-      input: { pullRequestReviewThreadId: $threadId, body: $body }
-    ) {
-      comment { id }
-    }
-  }
-`;
+}`;
 
 export const RESOLVE_THREAD = `
   mutation ResolveThread($threadId: ID!) {

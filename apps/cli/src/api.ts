@@ -2,7 +2,14 @@
 
 import type {
   ApiError,
+  CommentInput,
   DecisionResponseInput,
+  DraftCommentEdit,
+  DraftCommentInput,
+  DraftsResponse,
+  ResolveInput,
+  ReviewInput,
+  ThreadInput,
   DecisionResponsesResponse,
   SessionResponse,
   SettingsResponse,
@@ -18,6 +25,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
+import { Comments } from "./comments.ts";
 import type { Store } from "./db/open.ts";
 import { pullRequests, repos } from "./db/schema.ts";
 import { githubApiError, githubStatus, type GitHubAccess } from "./github-access.ts";
@@ -78,7 +86,10 @@ export function errorResponse(c: Context, error: Error): Response {
     return c.json<ApiError>(githubApiError(error), githubStatus(error));
   }
   if (error instanceof RefusedError) {
-    return c.json<ApiError>({ error: error.message }, error.status);
+    return c.json<ApiError>(
+      { error: error.message, ...(error.code && { code: error.code }) },
+      error.status,
+    );
   }
   if (error instanceof HTTPException) {
     return c.json<ApiError>({ error: error.message || "Bad request" }, error.status);
@@ -97,6 +108,63 @@ const viewedFileInput: z.ZodType<ViewedFileInput> = z.strictObject({
   viewed: z.boolean(),
 });
 
+/** GitHub takes comments of up to 65536 characters. */
+const body = z
+  .string()
+  .max(65_536, "is longer than GitHub takes")
+  .refine((text) => text.trim().length > 0, "is empty");
+const lineNumber = z.number().int().min(1).max(0x7fffffff);
+const sha = z.string().min(1).max(100);
+const draftInput: z.ZodType<DraftCommentInput> = z
+  .strictObject({
+    path: z.string().min(1).max(4096),
+    side: z.enum(["LEFT", "RIGHT"]),
+    line: lineNumber,
+    startLine: lineNumber.nullable(),
+    body,
+    headSha: sha,
+  })
+  .refine((place) => place.startLine === null || place.startLine <= place.line, {
+    message: "startLine is after line",
+    path: ["startLine"],
+  });
+const draftEdit: z.ZodType<DraftCommentEdit> = z.strictObject({
+  body,
+  place: z
+    .strictObject({
+      path: z.string().min(1).max(4096),
+      side: z.enum(["LEFT", "RIGHT"]),
+      line: lineNumber,
+      startLine: lineNumber.nullable(),
+      headSha: sha,
+    })
+    .refine((place) => place.startLine === null || place.startLine <= place.line, {
+      message: "startLine is after line",
+      path: ["startLine"],
+    })
+    .nullable(),
+});
+const threadInput: z.ZodType<ThreadInput> = z
+  .strictObject({
+    path: z.string().min(1).max(4096),
+    side: z.enum(["LEFT", "RIGHT"]),
+    line: lineNumber.nullable(),
+    startLine: lineNumber.nullable(),
+    body,
+    headSha: sha,
+  })
+  .refine(
+    (place) => place.startLine === null || (place.line !== null && place.startLine <= place.line),
+    { message: "startLine needs a line after it", path: ["startLine"] },
+  );
+const commentInput: z.ZodType<CommentInput> = z.strictObject({ body });
+const resolveInput: z.ZodType<ResolveInput> = z.strictObject({ resolved: z.boolean() });
+const reviewInput: z.ZodType<ReviewInput> = z.strictObject({
+  event: z.enum(["comment", "approve", "request-changes"]),
+  body: z.string().max(65_536, "is longer than GitHub takes"),
+  headSha: sha,
+});
+
 function triageParam(c: Context): number {
   const id = Number(c.req.param("triageId"));
   if (!Number.isSafeInteger(id) || id < 1) throw new HTTPException(404, { message: "Not found" });
@@ -110,6 +178,13 @@ function itemParam(c: Context, name: string): string {
     throw new HTTPException(404, { message: "Not found" });
   }
   return value;
+}
+
+/** A draft's number. */
+function draftParam(c: Context): number {
+  const id = Number(c.req.param("draftId"));
+  if (!Number.isSafeInteger(id) || id < 1) throw new HTTPException(404, { message: "Not found" });
+  return id;
 }
 
 /** The pull request of a route's parameters. */
@@ -273,6 +348,65 @@ export function apiRoutes({
     const { owner, name, number } = pullParams(c);
     const { path, viewed } = await readBody(c, viewedFileInput);
     return c.json(await details.setFileViewed(owner, name, number, path, viewed));
+  });
+
+  // Comments and the review. Drafts stay in Sift; everything else goes to GitHub
+  // and answers with the page read again.
+  const comments = new Comments(store, details);
+
+  api.post(`${PULL}/drafts`, async (c) => {
+    const input = await readBody(c, draftInput);
+    return c.json<DraftsResponse>({ drafts: await comments.addDraft(pullParams(c), input) });
+  });
+
+  api.patch(`${PULL}/drafts/:draftId{[1-9][0-9]{0,15}}`, async (c) => {
+    const pr = known(c);
+    const edit = await readBody(c, draftEdit);
+    const drafts = await comments.editDraft(pullParams(c), pr, await login(), draftParam(c), edit);
+    return c.json<DraftsResponse>({ drafts });
+  });
+
+  api.delete(`${PULL}/drafts/:draftId{[1-9][0-9]{0,15}}`, async (c) => {
+    const pr = known(c);
+    const drafts = comments.deleteDraft(pullParams(c), pr, await login(), draftParam(c));
+    return c.json<DraftsResponse>({ drafts });
+  });
+
+  api.post(`${PULL}/threads`, async (c) => {
+    const input = await readBody(c, threadInput);
+    return c.json(await comments.addThread(pullParams(c), input));
+  });
+
+  api.post(`${PULL}/threads/:threadId/replies`, async (c) => {
+    const { body: text } = await readBody(c, commentInput);
+    return c.json(await comments.reply(pullParams(c), itemParam(c, "threadId"), text));
+  });
+
+  api.put(`${PULL}/threads/:threadId/resolved`, async (c) => {
+    const { resolved } = await readBody(c, resolveInput);
+    return c.json(await comments.setResolved(pullParams(c), itemParam(c, "threadId"), resolved));
+  });
+
+  api.post(`${PULL}/comments`, async (c) => {
+    const { body: text } = await readBody(c, commentInput);
+    return c.json(await comments.addComment(pullParams(c), text));
+  });
+
+  // Open a thread on the decision's primary anchor; the answer becomes "discuss".
+  api.post(`${PULL}/triage/:triageId/decisions/:decisionId/discuss`, async (c) => {
+    const { body: text } = await readBody(c, commentInput);
+    const page = await comments.discuss(
+      pullParams(c),
+      triageParam(c),
+      itemParam(c, "decisionId"),
+      text,
+    );
+    return c.json(page);
+  });
+
+  api.post(`${PULL}/reviews`, async (c) => {
+    const input = await readBody(c, reviewInput);
+    return c.json(await comments.submitReview(pullParams(c), input));
   });
 
   api.get("/triage/queue", (c) => c.json<TriageQueueResponse>({ runs: triage.queue() }));

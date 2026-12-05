@@ -1,0 +1,1 @@
+ALTER TABLE `draft_comments` ADD `lines` text DEFAULT '[]' NOT NULL;

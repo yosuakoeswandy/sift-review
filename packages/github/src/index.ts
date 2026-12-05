@@ -6,10 +6,12 @@ export {
   type InvolvedPullRequests,
   type PullRequestDiff,
   type PullRequestFull,
+  type PullRequestHead,
   type PullRequestSnapshot,
   type RepoIdentity,
   type ReviewSubmission,
   type ReviewThreadInput,
+  writeProblem,
   writeRefusal,
 } from "./client.ts";
 export { diffFromFiles, type DiffText, type RestFile } from "./diff-text.ts";
