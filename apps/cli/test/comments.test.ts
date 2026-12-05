@@ -350,6 +350,10 @@ describe("a comment sent at once", () => {
     };
     const pr = await ok<PrDetail>(thread());
     expect(pr.number).toBe(88);
+    // The page from before the write is not kept as the current one.
+    fake.github.pullRequest = original;
+    const next = await ok<PrDetail>(request("GET", PULL));
+    expect(next.threads).toHaveLength(1);
   });
 });
 
@@ -481,8 +485,12 @@ describe("submitting a review", () => {
 
   it("asks for something to say", async () => {
     expect((await refused(submit(), 400)).error).toMatch(/Write what you think/);
-    await ok(submit({ event: "request-changes" }));
+    const changes = { event: "request-changes" } as const;
+    expect((await refused(submit(changes), 400)).error).toMatch(/Write what you think/);
+    await ok(submit({ ...changes, body: "Handle a missing coupon." }));
     expect(fake.github.reviews[0]?.review.event).toBe("REQUEST_CHANGES");
+    await ok(submit({ event: "approve" }));
+    expect(fake.github.reviews[1]?.review.event).toBe("APPROVE");
   });
 
   it("after a push, sends drafts whose lines did not change, once the others are moved or discarded", async () => {

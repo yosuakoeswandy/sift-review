@@ -402,7 +402,7 @@ export interface DraftComment extends LinePlace {
   body: string;
   /** The commit the line numbers refer to. */
   headSha: string;
-  /** Set when the draft is a reply in an existing thread. Sift does not write these yet. */
+  /** Set when the draft is a reply in an existing thread. Sift does not write these. */
   inReplyToThreadId: string | null;
   /**
    * True when the pull request moved on since the draft was written and its

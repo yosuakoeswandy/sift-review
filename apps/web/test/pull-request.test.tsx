@@ -968,6 +968,45 @@ describe("comments", () => {
     );
   });
 
+  it("asks for something to say before requesting changes", async () => {
+    await files(prOf());
+    await userEvent.click(screen.getByRole("button", { name: /^Review changes/ }));
+    const panel = within(screen.getByRole("dialog", { name: "Finish your review" }));
+    await userEvent.click(panel.getByRole("radio", { name: /^Request changes/ }));
+    const submit = () => panel.getByRole<HTMLButtonElement>("button", { name: "Submit review" });
+    expect(submit().disabled).toBe(true);
+    await userEvent.type(panel.getByRole("textbox", { name: "Review summary" }), "Not yet.");
+    expect(submit().disabled).toBe(false);
+  });
+
+  it("does not move a comment onto a line whose form has text in it", async () => {
+    const outdated = draftOf({ id: 7, line: 44, body: "Old place", outdated: true });
+    await files(prOf({ drafts: [outdated] }));
+    await userEvent.click(totals().getByRole("button", { name: "Add a comment on line 41" }));
+    const form = () =>
+      within(totals().getByRole("group", { name: "src/orders/totals.ts, line 41" }));
+    await userEvent.type(form().getByRole("textbox"), "Typed here");
+    await userEvent.click(screen.getByRole("button", { name: /^Review changes/ }));
+    const panel = within(screen.getByRole("dialog", { name: "Finish your review" }));
+    await userEvent.click(panel.getByRole("link", { name: "Move" }));
+    await userEvent.click(totals().getByRole("button", { name: "Add a comment on line 41" }));
+    expect(form().getByRole<HTMLTextAreaElement>("textbox").value).toBe("Typed here");
+    expect(form().queryByRole("button", { name: "Move here" })).toBeNull();
+    form().getByText(/Send or cancel this comment first/);
+  });
+
+  it("opens no form when a pointer pressed on + is taken back by the browser", async () => {
+    await files(prOf());
+    const plus = totals().getByRole("button", { name: "Add a comment on line 41" });
+    const user = userEvent.setup();
+    // Pressed, not let go.
+    await user.pointer({ keys: "[MouseLeft>]", target: plus });
+    window.dispatchEvent(new Event("pointercancel"));
+    // A later press and release anywhere else on the page.
+    await user.pointer({ keys: "[MouseLeft]", target: document.body });
+    expect(totals().queryByRole("group", { name: /line 41/ })).toBeNull();
+  });
+
   it("lists comments whose lines changed, and moves one to a new line", async () => {
     const outdated = draftOf({ id: 7, line: 44, body: "Old place", outdated: true });
     await files(

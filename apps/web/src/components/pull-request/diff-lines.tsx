@@ -273,8 +273,13 @@ function AddComment({
     const box = button.current?.closest("[role=region]");
     const extend = event.shiftKey;
     event.preventDefault();
-    const end = (up: PointerEvent) => {
+    // A pointer the browser takes back (a touch that scrolls) adds nothing.
+    const stop = () => {
       window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", stop);
+    };
+    const end = (up: PointerEvent) => {
+      stop();
       // Not every browser engine places points (a test's does not).
       const row = document
         .elementFromPoint?.(up.clientX, up.clientY)
@@ -288,6 +293,7 @@ function AddComment({
       }
     };
     window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", stop);
   };
   return (
     <button

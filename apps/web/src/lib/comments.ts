@@ -315,8 +315,30 @@ export function useCommentsOf(pr: PrDetail, viewer: string | null): Comments {
       open,
       openLine: (path, side, line, from = null) => {
         const target = lineTarget(path, side, line, from);
-        open(target, textOfMoved(store.state.moving));
-        if (store.state.moving !== null) store.update(() => ({ moving: null }));
+        const moved = textOfMoved(target.kind === "line" ? target.moving : null);
+        if (moved === undefined) {
+          open(target);
+          if (store.state.moving !== null) store.update(() => ({ moving: null }));
+          return;
+        }
+        // A form already open on that line keeps what was typed in it.
+        const key = formKey(target);
+        if ((store.state.texts.get(key) ?? "").trim() !== "") {
+          store.update((s) => ({
+            errors: with_(
+              s.errors,
+              key,
+              "Send or cancel this comment first, then move yours here.",
+            ),
+          }));
+          return;
+        }
+        store.update((s) => ({
+          forms: with_(s.forms, key, target),
+          texts: with_(s.texts, key, moved),
+          last: key,
+          moving: null,
+        }));
       },
       extendLine: (path, side, line) => {
         const { last, forms, texts } = store.state;

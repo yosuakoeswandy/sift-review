@@ -80,7 +80,7 @@ function ReviewPanel({
     limits.review ??
     (outdated.length > 0 ? "Move or discard the comments on lines that changed first." : null) ??
     (event !== "comment" ? limits.approve : null) ??
-    (event === "comment" && ready === 0 && text.trim() === ""
+    (event !== "approve" && ready === 0 && text.trim() === ""
       ? "Write what you think, or add comments to the review first."
       : null);
 

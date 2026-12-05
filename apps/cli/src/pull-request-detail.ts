@@ -239,6 +239,7 @@ export class PullRequestDetails {
   /**
    * The page after a write that GitHub took. It is read again; when that
    * fails, the write must not look failed, so the page read before it stands in.
+   * It stands in for this answer only: the next read asks GitHub, which has the write.
    */
   async afterWrite(
     owner: string,
@@ -250,11 +251,15 @@ export class PullRequestDetails {
       return await this.read(owner, name, number, true);
     } catch {
       const key = liveKey(owner, name, number);
-      if (!this.#live.has(key)) {
-        // As if just read, so that the read below takes it whatever time the write took.
-        remember(this.#live, key, Promise.resolve({ pr: before, at: this.#now() }), MAX_CACHED);
+      if (this.#live.has(key)) return this.read(owner, name, number);
+      // As if just read, so that the read below takes it whatever time the write took.
+      const standIn = Promise.resolve({ pr: before, at: this.#now() });
+      remember(this.#live, key, standIn, MAX_CACHED);
+      try {
+        return await this.read(owner, name, number);
+      } finally {
+        if (this.#live.get(key) === standIn) this.#live.delete(key);
       }
-      return this.read(owner, name, number);
     }
   }
 

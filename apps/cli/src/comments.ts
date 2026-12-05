@@ -326,7 +326,8 @@ export class Comments {
         throw writeProblem("own-pull-request");
       }
       const rows = draftRows(db, row.id, viewer.login);
-      if (input.event === "comment" && rows.length === 0 && input.body.trim() === "") {
+      // GitHub refuses a comment or a request for changes with nothing in it.
+      if (input.event !== "approve" && rows.length === 0 && input.body.trim() === "") {
         throw new RefusedError(400, "Write what you think, or add comments to the review first.");
       }
       const head = { headSha: row.headSha, files: current.files };
