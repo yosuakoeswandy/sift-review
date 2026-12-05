@@ -259,8 +259,6 @@ export const reviewMarks = sqliteTable(
       .references(() => pullRequests.id, { onDelete: "cascade" }),
     userLogin: text("user_login").notNull(),
     lastReviewedSha: text("last_reviewed_sha"),
-    /** The head commit of the triage whose steps `viewedSteps` names. */
-    viewedStepsSha: text("viewed_steps_sha"),
     /** The triage whose steps `viewedSteps` names. Not a foreign key, as with answers. */
     viewedStepsTriageId: integer("viewed_steps_triage_id"),
     viewedSteps: text("viewed_steps", { mode: "json" })

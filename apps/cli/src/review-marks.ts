@@ -6,7 +6,7 @@ import type { DecisionResponse, DecisionResponseInput, Triage } from "@sift/api-
 import { and, eq } from "drizzle-orm";
 import type { Db } from "./db/open.ts";
 import { decisionResponses, type pullRequests, reviewMarks, type triages } from "./db/schema.ts";
-import { responsesFor, shownTriage } from "./triage-read.ts";
+import { marksOf, responsesFor, shownTriage } from "./triage-read.ts";
 
 type PullRequestRow = typeof pullRequests.$inferSelect;
 type TriageRow = typeof triages.$inferSelect;
@@ -68,22 +68,22 @@ export function setResponse(
   if (!isAuthor && input.role !== "reviewer") {
     throw new RefusedError(403, "Only the author of the pull request confirms a decision.");
   }
-  if (input.answer !== null) {
-    if (input.role === "author") {
-      if (decision.source === "description") {
-        throw new RefusedError(
-          400,
-          "This decision is stated in the description, so there is nothing to confirm.",
-        );
-      }
-      if (input.answer !== "confirmed-intended") {
-        throw new RefusedError(400, "The author's answer is confirmed-intended.");
-      }
-    } else if (input.answer === "discuss") {
-      throw new RefusedError(400, "Discussing a decision is not available in Sift yet.");
-    } else if (input.answer !== "agree") {
-      throw new RefusedError(400, "A reviewer's answer is agree.");
+  if (input.answer !== null && input.role === "author") {
+    if (decision.source === "description") {
+      throw new RefusedError(
+        400,
+        "This decision is stated in the description, so there is nothing to confirm.",
+      );
     }
+    if (input.answer !== "confirmed-intended") {
+      throw new RefusedError(400, "The author's answer is confirmed-intended.");
+    }
+  }
+  if (input.answer !== null && input.role === "reviewer") {
+    if (input.answer === "discuss") {
+      throw new RefusedError(400, "Discussing a decision is not available in Sift yet.");
+    }
+    if (input.answer !== "agree") throw new RefusedError(400, "A reviewer's answer is agree.");
   }
 
   const key = and(
@@ -121,14 +121,6 @@ export function setResponse(
   return responsesFor(db, triage, login);
 }
 
-function marksOf(db: Db, pullRequestId: number, login: string) {
-  return db
-    .select()
-    .from(reviewMarks)
-    .where(and(eq(reviewMarks.pullRequestId, pullRequestId), eq(reviewMarks.userLogin, login)))
-    .get();
-}
-
 /**
  * Mark a walkthrough step as viewed, or unmark it. Marks belong to one
  * triage: the first mark on a new triage starts a new list.
@@ -152,7 +144,7 @@ export function setStepViewed(
   else marked.delete(stepId);
   // In the walkthrough's order, whatever order they were ticked in.
   const viewedSteps = steps.filter((id) => marked.has(id));
-  const set = { viewedSteps, viewedStepsSha: triage.headSha, viewedStepsTriageId: triage.id };
+  const set = { viewedSteps, viewedStepsTriageId: triage.id };
   db.insert(reviewMarks)
     .values({ pullRequestId: pr.id, userLogin: login, ...set })
     .onConflictDoUpdate({

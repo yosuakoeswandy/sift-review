@@ -644,7 +644,6 @@ describe("a stored triage", () => {
         pullRequestId: id,
         userLogin: "dnovak",
         lastReviewedSha: "older",
-        viewedStepsSha: headSha,
         viewedStepsTriageId: triageId,
         viewedSteps: ["s1"],
       })

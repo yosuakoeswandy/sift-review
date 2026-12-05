@@ -106,7 +106,6 @@ CREATE TABLE `review_marks` (
 	`pull_request_id` integer NOT NULL,
 	`user_login` text NOT NULL,
 	`last_reviewed_sha` text,
-	`viewed_steps_sha` text,
 	`viewed_steps_triage_id` integer,
 	`viewed_steps` text NOT NULL,
 	`updated_at` integer NOT NULL,

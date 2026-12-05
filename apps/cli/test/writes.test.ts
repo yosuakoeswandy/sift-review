@@ -265,7 +265,7 @@ describe("viewed steps", () => {
     expect((await page()).triage?.viewedSteps).toEqual(["s1", "s3"]);
     expect(await ok<ViewedStepsResponse>(step("s3", false))).toEqual({ viewedSteps: ["s1"] });
     const [marks] = store.db.select().from(schema.reviewMarks).all();
-    expect(marks).toMatchObject({ viewedStepsSha: HEAD, viewedStepsTriageId: triageId });
+    expect(marks).toMatchObject({ viewedStepsTriageId: triageId });
   });
 
   it("need no GitHub once Sift knows whose token it has", async () => {

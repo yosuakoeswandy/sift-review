@@ -239,11 +239,7 @@ export function readTriage(
     shown.runId === null
       ? undefined
       : db.select().from(triageRuns).where(eq(triageRuns.id, shown.runId)).get();
-  const marks = db
-    .select()
-    .from(reviewMarks)
-    .where(and(eq(reviewMarks.pullRequestId, pullRequestId), eq(reviewMarks.userLogin, userLogin)))
-    .get();
+  const marks = marksOf(db, pullRequestId, userLogin);
   return {
     id: shown.id,
     // Validated when it was stored.
@@ -256,4 +252,13 @@ export function readTriage(
     provider: run?.provider ?? null,
     model: run?.model ?? null,
   };
+}
+
+/** What this person has marked on the pull request, if anything. */
+export function marksOf(db: Db, pullRequestId: number, userLogin: string) {
+  return db
+    .select()
+    .from(reviewMarks)
+    .where(and(eq(reviewMarks.pullRequestId, pullRequestId), eq(reviewMarks.userLogin, userLogin)))
+    .get();
 }

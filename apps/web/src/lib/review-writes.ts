@@ -40,18 +40,15 @@ function useWrites<T>(): Writes<T> {
     setErrors((current) => without(current, key));
     const done = queue.current.then(write);
     queue.current = done.catch(() => undefined);
-    done.then(
-      () => {
-        busy.current.delete(key);
-        setPending((current) => without(current, key));
-      },
-      (error: unknown) => {
-        busy.current.delete(key);
-        setPending((current) => without(current, key));
+    done
+      .catch((error: unknown) => {
         const reason = error instanceof Error ? error.message : "Something went wrong.";
         setErrors((current) => new Map(current).set(key, reason));
-      },
-    );
+      })
+      .finally(() => {
+        busy.current.delete(key);
+        setPending((current) => without(current, key));
+      });
   }, []);
   return { pending, errors, run };
 }

@@ -41,3 +41,12 @@ export function Notice({ children }: { children: ReactNode }) {
     </p>
   );
 }
+
+/** Why a change next to it was not made, under the control that made it. */
+export function WriteError({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" className="m-0 w-full text-[13px] text-bad [overflow-wrap:anywhere]">
+      {children}
+    </p>
+  );
+}

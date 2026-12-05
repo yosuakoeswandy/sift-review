@@ -6,10 +6,10 @@ import { parseDiff } from "@sift/diff";
 import { GitHubError, type GitHubClient, type PullRequestFull } from "@sift/github";
 import { and, eq } from "drizzle-orm";
 import type { Db, Store } from "./db/open.ts";
-import { draftComments, reviewMarks } from "./db/schema.ts";
+import { draftComments } from "./db/schema.ts";
 import type { GitHubAccess } from "./github-access.ts";
 import { saveSnapshot } from "./pull-request-store.ts";
-import { readTriage, triageState } from "./triage-read.ts";
+import { marksOf, readTriage, triageState } from "./triage-read.ts";
 import type { TriageQueue } from "./triage/queue.ts";
 
 /** How long an answer from GitHub is reused. Tabs of one page load within it. */
@@ -154,9 +154,9 @@ export class PullRequestDetails {
       ...files.filter((one) => one !== path),
       ...(viewed ? [path] : []),
     ];
+    let page: PrDetail;
     try {
-      const page = await this.read(owner, name, number, true);
-      return { ...page, viewedFiles: marked(page.viewedFiles) };
+      page = await this.read(owner, name, number, true);
     } catch {
       // The mark was made, so this must not fail: answer from what was read before it.
       const key = liveKey(owner, name, number);
@@ -165,9 +165,9 @@ export class PullRequestDetails {
         // As if just read, so that the read below takes it whatever time the write took.
         remember(this.#live, key, Promise.resolve({ pr, at: this.#now() }), MAX_CACHED);
       }
-      const page = await this.read(owner, name, number);
-      return { ...page, viewedFiles: marked(page.viewedFiles) };
+      page = await this.read(owner, name, number);
     }
+    return { ...page, viewedFiles: marked(page.viewedFiles) };
   }
 
   /** Forget what another account read. */
@@ -261,10 +261,5 @@ function drafts(db: Db, pullRequestId: number, userLogin: string): DraftComment[
 }
 
 function lastReviewed(db: Db, pullRequestId: number, userLogin: string): string | null {
-  const row = db
-    .select()
-    .from(reviewMarks)
-    .where(and(eq(reviewMarks.pullRequestId, pullRequestId), eq(reviewMarks.userLogin, userLogin)))
-    .get();
-  return row?.lastReviewedSha ?? null;
+  return marksOf(db, pullRequestId, userLogin)?.lastReviewedSha ?? null;
 }

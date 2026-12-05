@@ -24,6 +24,7 @@ import {
 import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
 import { StepLink } from "@/components/pull-request/step-link";
 import { StepNumber } from "@/components/pull-request/walkthrough-outline";
+import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { plural } from "@/lib/format";
 import { baseName, type DiffChoice, type FilesTarget } from "@/lib/pr-view";
@@ -141,9 +142,7 @@ export function StepCard({
             )}
           </div>
           {viewedError !== null && (
-            <p role="alert" className="m-0 w-full text-[13px] text-bad [overflow-wrap:anywhere]">
-              The viewed mark was not changed. {viewedError}
-            </p>
+            <WriteError>The viewed mark was not changed. {viewedError}</WriteError>
           )}
         </div>
         {open &&

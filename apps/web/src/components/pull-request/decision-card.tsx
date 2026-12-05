@@ -16,6 +16,7 @@ import { DiffLines } from "@/components/pull-request/diff-lines";
 import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
 import { actionProps } from "@/components/pull-request/not-yet";
 import { Button } from "@/components/ui/button";
+import { WriteError } from "@/components/problem";
 import { shortSha } from "@/lib/format";
 import type { FilesViewName } from "@/lib/pr-search";
 import type { AnchorView, AnswerView, DecisionView, DiffChoice } from "@/lib/pr-view";
@@ -375,7 +376,6 @@ export function DecisionResponses({
   /** True while a change is on its way: the controls wait for it. */
   busy?: boolean;
 }) {
-  const waiting = (handler: (() => void) | undefined) => (busy ? undefined : handler);
   return (
     <div className="mt-1 flex flex-wrap gap-2" aria-busy={busy || undefined}>
       <Response who="Author">
@@ -388,13 +388,13 @@ export function DecisionResponses({
             <Done>Confirmed intended</Done>
             <AnsweredAt sha={author.response.headSha} />
             {handlers.onUndoConfirm && (
-              <ActionButton onClick={waiting(handlers.onUndoConfirm)} busy={busy}>
+              <ActionButton onClick={handlers.onUndoConfirm} busy={busy}>
                 Undo
               </ActionButton>
             )}
           </>
         ) : (
-          <ActionButton onClick={waiting(handlers.onConfirm)} busy={busy}>
+          <ActionButton onClick={handlers.onConfirm} busy={busy}>
             Confirm intended
           </ActionButton>
         )}
@@ -408,7 +408,7 @@ export function DecisionResponses({
           >
             <Choice
               on={reviewer.response?.answer === "agree"}
-              onClick={waiting(handlers.onAgree)}
+              onClick={handlers.onAgree}
               busy={busy}
               title={
                 reviewer.response?.answer === "agree" && handlers.onAgree
@@ -421,7 +421,7 @@ export function DecisionResponses({
             </Choice>
             <Choice
               on={reviewer.response?.answer === "discuss"}
-              onClick={waiting(handlers.onDiscuss)}
+              onClick={handlers.onDiscuss}
               busy={busy}
             >
               <MessageSquare aria-hidden="true" />
@@ -438,11 +438,7 @@ export function DecisionResponses({
           )}
         </Response>
       )}
-      {error !== null && (
-        <p role="alert" className="m-0 w-full text-[13px] text-bad [overflow-wrap:anywhere]">
-          Your answer was not saved. {error}
-        </p>
-      )}
+      {error !== null && <WriteError>Your answer was not saved. {error}</WriteError>}
     </div>
   );
 }

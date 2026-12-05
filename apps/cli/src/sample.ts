@@ -167,7 +167,6 @@ function seedTriage(db: Db, state: SampleState, pr: PullRequestRow): void {
         .values({
           pullRequestId: pr.id,
           userLogin: SAMPLE_VIEWER,
-          viewedStepsSha: SAMPLE_HEAD,
           viewedStepsTriageId: triageId,
           viewedSteps: ["s1"],
         })

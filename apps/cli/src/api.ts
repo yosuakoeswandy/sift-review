@@ -97,6 +97,12 @@ const viewedFileInput: z.ZodType<ViewedFileInput> = z.strictObject({
   viewed: z.boolean(),
 });
 
+function triageParam(c: Context): number {
+  const id = Number(c.req.param("triageId"));
+  if (!Number.isSafeInteger(id) || id < 1) throw new HTTPException(404, { message: "Not found" });
+  return id;
+}
+
 /** The id of a decision or a step: whatever the agent wrote, which the triage must have. */
 function itemParam(c: Context, name: string): string {
   const value = c.req.param(name) ?? "";
@@ -233,12 +239,6 @@ export function apiRoutes({
     triage.cancel(pr.id);
     return c.json<TriageState>(triage.state(pr.id, pr.headSha));
   });
-
-  const triageParam = (c: Context): number => {
-    const id = Number(c.req.param("triageId"));
-    if (!Number.isSafeInteger(id) || id < 1) throw new HTTPException(404, { message: "Not found" });
-    return id;
-  };
 
   // Set or withdraw this person's answer to a decision. Stored in Sift only.
   api.put(`${PULL}/triage/:triageId/decisions/:decisionId`, async (c) => {

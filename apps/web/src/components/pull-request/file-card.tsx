@@ -19,6 +19,7 @@ import {
   ViewedCheckbox,
 } from "@/components/pull-request/file-parts";
 import type { PrParams } from "@/components/pull-request/files-link";
+import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import type { FileView } from "@/lib/files-view";
 import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
@@ -155,9 +156,7 @@ export const FileCard = memo(function FileCard({
           }
         />
         {viewedError !== null && (
-          <p role="alert" className="m-0 w-full text-[13px] text-bad [overflow-wrap:anywhere]">
-            The viewed mark was not changed. {viewedError}
-          </p>
+          <WriteError>The viewed mark was not changed. {viewedError}</WriteError>
         )}
       </div>
       {open && (
