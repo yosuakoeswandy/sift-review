@@ -2,7 +2,7 @@
 
 A pull request review tool that helps reviewers spend attention where it matters: how risky a change is, which files to read closely, which decisions a person should confirm, and a walkthrough of the diff in reading order.
 
-Sift runs on your own machine. It reads pull requests with your GitHub login, and a coding agent you are already signed in to (Claude Code, or the GitHub Copilot CLI) writes the triage. The only thing Sift writes to GitHub is the Viewed mark of a file you tick.
+Sift runs on your own machine. It reads pull requests with your GitHub login, and a coding agent you are already signed in to (Claude Code, or the GitHub Copilot CLI) writes the triage. What Sift writes to GitHub is what you do there as a reviewer: comments, replies, resolving threads, your review and the Viewed mark of a file you tick.
 
 ## Run it
 

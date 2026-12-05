@@ -144,6 +144,8 @@ export interface GqlPullRequestDetail extends GqlPullRequestRow {
   reviews: Connection<GqlReview> | null;
   threads: Connection<GqlThread> | null;
   files: Connection<GqlViewedFile> | null;
+  /** The viewer's own unsubmitted review. */
+  pendingReview: { nodes: ({ url: string } | null)[] | null } | null;
 }
 
 const PAGE = "pageInfo { hasNextPage endCursor }";
@@ -232,6 +234,7 @@ export const DETAIL = `query Detail($owner: String!, $name: String!, $number: In
       reviews(first: 100) { ${PAGE} nodes { ${REVIEW_FIELDS} } }
       threads: reviewThreads(first: 50) { ${PAGE} nodes { ${THREAD_FIELDS} } }
       files(first: 100) { ${PAGE} nodes { ${FILE_FIELDS} } }
+      pendingReview: reviews(states: PENDING, first: 1) { nodes { url } }
     }
   }
 }`;
@@ -300,6 +303,62 @@ export const UNMARK_FILE_VIEWED = `
   mutation UnmarkFileViewed($pullRequestId: ID!, $path: String!) {
     result: unmarkFileAsViewed(input: { pullRequestId: $pullRequestId, path: $path }) {
       pullRequest { id }
+    }
+  }
+`;
+
+// Writes of comments and reviews. Each was checked against GitHub's schema.
+// New comments and replies go over REST: GraphQL's addPullRequestReviewThread
+// and addPullRequestReviewThreadReply put them in a pending review, and start
+// one when there is none.
+
+/** What a reply needs: GitHub replies over REST, to a comment named by its number. */
+export const THREAD_FOR_REPLY = `query ThreadForReply($id: ID!) {
+  node(id: $id) {
+    ... on PullRequestReviewThread {
+      comments(first: 1) { nodes { databaseId } }
+      pullRequest { number repository { name owner { login } } }
+    }
+  }
+}`;
+
+export const RESOLVE_THREAD = `
+  mutation ResolveThread($threadId: ID!) {
+    result: resolveReviewThread(input: { threadId: $threadId }) { thread { id isResolved } }
+  }
+`;
+
+export const UNRESOLVE_THREAD = `
+  mutation UnresolveThread($threadId: ID!) {
+    result: unresolveReviewThread(input: { threadId: $threadId }) { thread { id isResolved } }
+  }
+`;
+
+export const ADD_COMMENT = `
+  mutation AddComment($subjectId: ID!, $body: String!) {
+    result: addComment(input: { subjectId: $subjectId, body: $body }) { commentEdge { node { id } } }
+  }
+`;
+
+/** A review with its verdict, its text and all its threads, created and submitted at once. */
+export const SUBMIT_REVIEW = `
+  mutation SubmitReview(
+    $pullRequestId: ID!
+    $commitOID: GitObjectID!
+    $event: PullRequestReviewEvent!
+    $body: String
+    $threads: [DraftPullRequestReviewThread!]!
+  ) {
+    result: addPullRequestReview(
+      input: {
+        pullRequestId: $pullRequestId
+        commitOID: $commitOID
+        event: $event
+        body: $body
+        threads: $threads
+      }
+    ) {
+      pullRequestReview { id state }
     }
   }
 `;

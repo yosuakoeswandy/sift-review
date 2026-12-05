@@ -11,13 +11,16 @@ import {
   Signpost,
   User,
 } from "lucide-react";
+import type { ReviewThread } from "@sift/api-types";
 import { useId, useState, type ReactNode } from "react";
+import { CommentForm } from "@/components/pull-request/comment-form";
 import { DiffLines } from "@/components/pull-request/diff-lines";
 import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
 import { actionProps } from "@/components/pull-request/not-yet";
 import { Button } from "@/components/ui/button";
 import { WriteError } from "@/components/problem";
-import { shortSha } from "@/lib/format";
+import { formKey, useCommentState, useComments } from "@/lib/comments";
+import { plural, shortSha } from "@/lib/format";
 import type { FilesViewName } from "@/lib/pr-search";
 import type { AnchorView, AnswerView, DecisionView, DiffChoice } from "@/lib/pr-view";
 import { useDecisionAnswers, type DecisionHandlers } from "@/lib/review-writes";
@@ -97,7 +100,7 @@ export function DecisionCard({
             />
           ))}
         </div>
-        <AnswersOf view={view} />
+        <AnswersOf view={view} params={params} />
       </div>
       {anchors.map(
         (anchor, index) =>
@@ -279,7 +282,7 @@ export function DecisionOnLines({
           ))}
         </p>
       )}
-      <AnswersOf view={view} />
+      <AnswersOf view={view} params={params} />
     </article>
   );
 }
@@ -340,19 +343,88 @@ function AnsweredAt({ sha }: { sha: string }) {
 }
 
 /** The person's answer to a decision of the page, from the page's answers. */
-function AnswersOf({ view }: { view: DecisionView }) {
+function AnswersOf({ view, params }: { view: DecisionView; params?: PrParams }) {
   const answering = useDecisionAnswers();
   const id = view.decision.id;
+  const discussing = useCommentState((state) =>
+    state.forms.has(formKey({ kind: "discuss", decisionId: id })),
+  );
   const answer = answering.answers.get(id);
   if (!answer) return null;
+  const threadId = answer.reviewer?.response?.githubThreadId ?? null;
   return (
-    <DecisionResponses
-      number={view.number}
-      answer={answer}
-      handlers={answering.handlersFor(id)}
-      error={answering.errorOf(id)}
-      busy={answering.busy(id)}
-    />
+    <>
+      <DecisionResponses
+        number={view.number}
+        answer={answer}
+        handlers={answering.handlersFor(id)}
+        error={answering.errorOf(id)}
+        busy={answering.busy(id) || discussing}
+        thread={
+          params && answer.reviewer?.response?.answer === "discuss" ? (
+            <ThreadLink
+              params={params}
+              thread={answering.threadOf(threadId)}
+              anchor={view.anchors[0]}
+            />
+          ) : null
+        }
+      />
+      {discussing && <DiscussForm view={view} />}
+    </>
+  );
+}
+
+/** Where the discussion of a decision is: its thread, or the anchor it was opened on. */
+function ThreadLink({
+  params,
+  thread,
+  anchor,
+}: {
+  params: PrParams;
+  thread: ReviewThread | null;
+  anchor: AnchorView | undefined;
+}) {
+  const place =
+    thread && thread.line !== null && !thread.isOutdated
+      ? { path: thread.path, line: { side: thread.side, number: thread.line } }
+      : anchor
+        ? { path: anchor.path, line: { side: anchor.side, number: anchor.endLine } }
+        : null;
+  if (!place) return null;
+  return (
+    <FilesLink
+      params={params}
+      target={place}
+      title="The thread in Files changed"
+      className="inline-flex items-center gap-1 text-[13px] font-medium text-info hover:underline"
+    >
+      <MessageSquare aria-hidden="true" className="size-3.5" />
+      {thread ? `Thread, ${plural(thread.comments.length, "comment")}` : "Thread"}
+    </FilesLink>
+  );
+}
+
+/** The comment that opens a thread on the decision's primary anchor. */
+function DiscussForm({ view }: { view: DecisionView }) {
+  const anchor = view.anchors[0];
+  const pending = useComments()?.limits.pending ?? null;
+  if (!anchor) return null;
+  return (
+    <div className="rounded-md border bg-background">
+      <p className="m-0 border-b px-2.5 py-1.5 text-[13px] text-muted-foreground">
+        A thread on{" "}
+        <span className="font-mono text-xs [overflow-wrap:anywhere]">
+          {anchor.path}, {anchor.linesText}
+        </span>
+        , sent to GitHub at once
+      </p>
+      <CommentForm
+        target={{ kind: "discuss", decisionId: view.decision.id }}
+        label={`decision ${view.number}, at ${anchor.name} ${anchor.linesText}`}
+        single={{ label: "Start the thread", unavailable: pending }}
+      />
+    </div>
   );
 }
 
@@ -366,6 +438,7 @@ export function DecisionResponses({
   handlers,
   error = null,
   busy = false,
+  thread = null,
 }: {
   /** Of the decision, counted from 1. */
   number: number;
@@ -375,6 +448,8 @@ export function DecisionResponses({
   error?: string | null;
   /** True while a change is on its way: the controls wait for it. */
   busy?: boolean;
+  /** A link to the thread a "discuss" answer opened. */
+  thread?: ReactNode;
 }) {
   return (
     <div className="mt-1 flex flex-wrap gap-2" aria-busy={busy || undefined}>
@@ -422,7 +497,13 @@ export function DecisionResponses({
             <Choice
               on={reviewer.response?.answer === "discuss"}
               onClick={handlers.onDiscuss}
+              unavailable={handlers.discussUnavailable}
               busy={busy}
+              title={
+                reviewer.response?.answer === "discuss" && handlers.onDiscuss
+                  ? "Press again to withdraw your answer. The thread stays on GitHub."
+                  : "Open a thread on the decision's lines"
+              }
             >
               <MessageSquare aria-hidden="true" />
               Discuss
@@ -434,6 +515,7 @@ export function DecisionResponses({
                 {reviewer.response.answer === "discuss" ? "You want to discuss this" : "You agreed"}
               </span>
               <AnsweredAt sha={reviewer.response.headSha} />
+              {thread}
             </>
           )}
         </Response>
@@ -453,9 +535,7 @@ function ActionButton({
   busy?: boolean;
   children: ReactNode;
 }) {
-  const { className, ...props } = busy
-    ? { className: "", disabled: true }
-    : { className: "", ...actionProps(onClick) };
+  const { className, ...props } = busy ? { className: "", disabled: true } : actionProps(onClick);
   return (
     <Button
       variant="outline"
@@ -471,19 +551,22 @@ function ActionButton({
 function Choice({
   on,
   onClick,
+  unavailable,
   busy = false,
   title,
   children,
 }: {
   on: boolean;
   onClick?: () => void;
+  /** Why it cannot be pressed, when it cannot. */
+  unavailable?: string;
   busy?: boolean;
   title?: string;
   children: ReactNode;
 }) {
   const { className, ...props } = busy
     ? { className: "", disabled: true }
-    : { className: "", title, ...actionProps(onClick) };
+    : { title, ...actionProps(onClick, unavailable) };
   return (
     <button
       type="button"

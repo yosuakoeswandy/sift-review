@@ -24,6 +24,7 @@ import type {
   UserRef,
 } from "@sift/api-types";
 import { sql } from "drizzle-orm";
+import type { KeptLine } from "../comment-lines.ts";
 import {
   index,
   integer,
@@ -288,6 +289,14 @@ export const draftComments = sqliteTable(
     body: text("body").notNull(),
     /** Set when the draft is a reply in an existing GitHub thread. */
     inReplyToThreadId: text("in_reply_to_thread_id"),
+    /**
+     * The diff lines it is on, as they were when it was written. When the
+     * pull request moves on, it is sent only if they are the same then.
+     */
+    lines: text("lines", { mode: "json" })
+      .$type<KeptLine[]>()
+      .notNull()
+      .default(sql`'[]'`),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

@@ -5,6 +5,7 @@ import { Avatar } from "@/components/avatar";
 import { Markdown } from "@/components/markdown";
 import { Notice } from "@/components/problem";
 import { CommentCard, ThreadCard } from "@/components/pull-request/comment";
+import { NewComment } from "@/components/pull-request/comment-form";
 import { DecisionCard } from "@/components/pull-request/decision-card";
 import type { PrParams } from "@/components/pull-request/files-link";
 import { MergeSummary, ReviewerList } from "@/components/pull-request/merge-summary";
@@ -267,6 +268,7 @@ function Comments({
           <ThreadCard key={item.id} thread={item.thread} base={pr.url} params={params} />
         ),
       )}
+      <NewComment />
     </section>
   );
 }

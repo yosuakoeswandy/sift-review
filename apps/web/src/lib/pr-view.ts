@@ -498,7 +498,11 @@ export function conversation(
 }
 
 /** "totals.ts · line 39", for the thread's place. */
-export function threadPlace({ line, startLine, side }: ReviewThread): string | null {
+export function threadPlace({
+  line,
+  startLine,
+  side,
+}: Pick<ReviewThread, "line" | "startLine" | "side">): string | null {
   if (line === null) return null;
   // A thread that starts on the other side has a first line that may be after its last.
   return rangeText(side, startLine !== null && startLine < line ? startLine : line, line);

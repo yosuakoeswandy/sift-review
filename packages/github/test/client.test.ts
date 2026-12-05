@@ -408,6 +408,7 @@ describe("one pull request", () => {
       { path: "b.ts", viewerViewedState: "DISMISSED" },
       { path: "c.ts", viewerViewedState: "UNVIEWED" },
     ]),
+    pendingReview: page([{ url: "https://github.com/acme/shop/pull/88#pullrequestreview-9" }]),
   };
 
   it("is read in full, with every list to its end", async () => {
@@ -441,6 +442,9 @@ describe("one pull request", () => {
       ["t1", ["t1c1", "t1c2"]],
     ]);
     expect(pr.viewedFiles).toEqual(["a.ts"]);
+    expect(pr.pendingReview).toEqual({
+      url: "https://github.com/acme/shop/pull/88#pullrequestreview-9",
+    });
   });
 
   it("says when there is none", async () => {
@@ -543,6 +547,206 @@ describe("a file's viewed mark", () => {
     expect((await failure(github.setFileViewed("PR_88", "a.ts", true))).kind).toBe("unavailable");
     const down = client(() => ({ status: 502, body: { message: "Bad gateway" } })).client;
     expect((await failure(down.setFileViewed("PR_88", "a.ts", false))).kind).toBe("unavailable");
+  });
+});
+
+describe("comments and reviews", () => {
+  const head = { owner: "acme", name: "shop", number: 88, headSha: "head1" };
+  const created = { status: 201, body: { id: 5, node_id: "PRRC_5" } };
+  /** The body of a REST request, which the fake does not keep. */
+  function restClient(answer: (path: string, body: Record<string, unknown>) => FakeAnswer) {
+    const bodies: Record<string, unknown>[] = [];
+    const { fetch, requests } = fakeFetch((request) => answer(request.path, bodies.at(-1) ?? {}));
+    const spy: typeof fetch = (input, init) => {
+      if (typeof init?.body === "string")
+        bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      return fetch(input, init);
+    };
+    return { client: createGitHubClient("t", { fetch: spy }), requests, bodies };
+  }
+
+  it("sends a comment on lines, on one line and on a file over REST, at the head that was shown", async () => {
+    const { client: github, requests, bodies } = restClient(() => created);
+    const place = { path: "src/a.ts", side: "LEFT" as const, line: 9, startLine: 7 };
+    expect(await github.addThread(head, place, "Why?")).toBe("PRRC_5");
+    await github.addThread(head, { ...place, startLine: null }, "One");
+    await github.addThread(head, { ...place, startLine: 9 }, "Same line");
+    await github.addThread(head, { ...place, line: null, startLine: null }, "File");
+    expect(requests.map((r) => r.path)).toEqual(
+      Array(4).fill("/repos/acme/shop/pulls/88/comments"),
+    );
+    const common = { commit_id: "head1", path: "src/a.ts" };
+    expect(bodies).toEqual([
+      { ...common, body: "Why?", line: 9, side: "LEFT", start_line: 7, start_side: "LEFT" },
+      { ...common, body: "One", line: 9, side: "LEFT" },
+      { ...common, body: "Same line", line: 9, side: "LEFT" },
+      { ...common, body: "File", subject_type: "file" },
+    ]);
+  });
+
+  it("replies to the first comment of the thread", async () => {
+    const {
+      client: github,
+      requests,
+      bodies,
+    } = restClient((path) =>
+      path === "/graphql"
+        ? data({
+            node: {
+              comments: page([{ databaseId: 41 }]),
+              pullRequest: { number: 88, repository: { name: "shop", owner: { login: "acme" } } },
+            },
+          })
+        : created,
+    );
+    await github.replyToThread("T_1", "Agreed");
+    expect(requests[0]?.variables).toEqual({ id: "T_1" });
+    expect(requests[1]?.path).toBe("/repos/acme/shop/pulls/88/comments/41/replies");
+    expect(bodies.at(-1)).toEqual({ body: "Agreed" });
+
+    const gone = client(() => data({ node: null })).client;
+    expect((await failure(gone.replyToThread("T_1", "x"))).kind).toBe("not-found");
+  });
+
+  it("resolves and unresolves a thread, and checks that GitHub did", async () => {
+    const { client: github, requests } = client(({ operation }) =>
+      data({ result: { thread: { id: "T_1", isResolved: operation === "ResolveThread" } } }),
+    );
+    await github.setThreadResolved("T_1", true);
+    await github.setThreadResolved("T_1", false);
+    expect(requests.map((r) => [r.operation, r.variables])).toEqual([
+      ["ResolveThread", { threadId: "T_1" }],
+      ["UnresolveThread", { threadId: "T_1" }],
+    ]);
+    const stuck = client(() => data({ result: { thread: { id: "T_1", isResolved: false } } }));
+    expect((await failure(stuck.client.setThreadResolved("T_1", true))).kind).toBe("unavailable");
+  });
+
+  it("comments on the pull request as a whole", async () => {
+    const { client: github, requests } = client(() =>
+      data({ result: { commentEdge: { node: { id: "IC_1" } } } }),
+    );
+    await github.addComment("PR_88", "Thanks");
+    expect(requests[0]?.operation).toBe("AddComment");
+    expect(requests[0]?.variables).toEqual({ subjectId: "PR_88", body: "Thanks" });
+  });
+
+  it("submits a review with its verdict and comments in one request", async () => {
+    const { client: github, requests } = client(() =>
+      data({ result: { pullRequestReview: { id: "R_1", state: "APPROVED" } } }),
+    );
+    await github.submitReview("PR_88", {
+      commitOid: "head1",
+      event: "APPROVE",
+      body: "Looks right",
+      threads: [
+        { path: "a.ts", side: "RIGHT", line: 4, startLine: 2, body: "Range" },
+        { path: "b.ts", side: "LEFT", line: 7, startLine: null, body: "Removed" },
+      ],
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.operation).toBe("SubmitReview");
+    expect(requests[0]?.query).toContain("addPullRequestReview(");
+    expect(requests[0]?.variables).toEqual({
+      pullRequestId: "PR_88",
+      commitOID: "head1",
+      event: "APPROVE",
+      body: "Looks right",
+      threads: [
+        { path: "a.ts", line: 4, side: "RIGHT", startLine: 2, startSide: "RIGHT", body: "Range" },
+        { path: "b.ts", line: 7, side: "LEFT", body: "Removed" },
+      ],
+    });
+  });
+
+  it("fails when GitHub keeps the review pending or does not say", async () => {
+    for (const result of [{ pullRequestReview: { state: "PENDING" } }, null]) {
+      const { client: github } = client(() => data({ result }));
+      const review = { commitOid: "h", event: "COMMENT" as const, body: "x", threads: [] };
+      expect((await failure(github.submitReview("PR_88", review))).kind).toBe("unavailable");
+    }
+  });
+
+  // GitHub's own words, as it answered on a real pull request.
+  const unprocessable = (message: string): FakeAnswer => ({
+    body: { data: { result: null }, errors: [{ type: "UNPROCESSABLE", message }] },
+  });
+  const restRefusal = (message: string): FakeAnswer => ({
+    status: 422,
+    body: {
+      message: "Validation Failed",
+      errors: [{ resource: "PullRequestReview", code: "custom", field: "user_id", message }],
+      documentation_url: "https://docs.github.com/rest",
+    },
+  });
+  const review = { commitOid: "h", event: "APPROVE" as const, body: "", threads: [] };
+
+  it("says what the refusals that writes add mean", async () => {
+    const own = await failure(
+      client(() => unprocessable("Can not approve your own pull request")).client.submitReview(
+        "PR_88",
+        review,
+      ),
+    );
+    expect(own.kind).toBe("own-pull-request");
+
+    const pending = await failure(
+      client(() =>
+        unprocessable("User can only have one pending review per pull request"),
+      ).client.submitReview("PR_88", review),
+    );
+    expect(pending.kind).toBe("pending-review");
+    expect(pending.message).toMatch(/not submitted yet/);
+
+    const pendingRest = await failure(
+      restClient(() =>
+        restRefusal("user_id can only have one pending review per pull request"),
+      ).client.addThread(head, { path: "a", side: "RIGHT", line: 1, startLine: null }, "x"),
+    );
+    expect(pendingRest.kind).toBe("pending-review");
+
+    const line = await failure(
+      client(() => unprocessable("Line could not be resolved")).client.submitReview(
+        "PR_88",
+        review,
+      ),
+    );
+    expect(line.kind).toBe("line-not-in-diff");
+    const lineRest = await failure(
+      restClient(() => ({
+        status: 422,
+        body: { message: "Validation Failed", errors: ["could not be resolved"] },
+      })).client.addThread(head, { path: "a", side: "RIGHT", line: 1, startLine: null }, "x"),
+    );
+    expect(lineRest.kind).toBe("line-not-in-diff");
+
+    const other = await failure(
+      restClient(() => restRefusal("body is too long")).client.addThread(
+        head,
+        { path: "a", side: "RIGHT", line: 1, startLine: null },
+        "x",
+      ),
+    );
+    expect(other).toMatchObject({
+      kind: "unavailable",
+      message: "GitHub refused it: body is too long",
+    });
+  });
+
+  it("says which permission a token lacks to comment", async () => {
+    const error = await failure(
+      restClient(() => ({
+        status: 403,
+        body: { message: "Resource not accessible by personal access token" },
+      })).client.addThread(head, { path: "a", side: "RIGHT", line: 1, startLine: null }, "x"),
+    );
+    expect(error.kind).toBe("forbidden");
+    expect(error.message).toMatch(/repo scope.*Pull requests: read and write/s);
+  });
+
+  it("fails as GitHub being unreachable when it is", async () => {
+    const { client: github } = client(() => ({ status: 502, body: { message: "Bad gateway" } }));
+    expect((await failure(github.addComment("PR_88", "x"))).kind).toBe("unavailable");
   });
 });
 

@@ -2,10 +2,11 @@
 // steps and viewed files. Each change shows at once; when the server refuses
 // it, the change goes back and the reason is kept next to its control.
 
-import type { DecisionAnswer, DecisionResponse, PrDetail } from "@sift/api-types";
+import type { DecisionAnswer, DecisionResponse, PrDetail, ReviewThread } from "@sift/api-types";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import type { Comments } from "@/lib/comments";
 import { answerViews, isAuthor, type AnswerView } from "@/lib/pr-view";
 import { inboxQuery, pullRequestKey } from "@/lib/queries";
 
@@ -18,7 +19,8 @@ interface Writes<T> {
   run: (key: string, value: T, write: () => Promise<void>) => void;
 }
 
-const without = <T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<string, T> => {
+/** The map without one key; the same map when it does not have it. */
+export const without = <K, V>(map: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> => {
   if (!map.has(key)) return map;
   const next = new Map(map);
   next.delete(key);
@@ -54,7 +56,7 @@ function useWrites<T>(): Writes<T> {
 }
 
 /** Put the server's answer into the page's data, past any read that would bring back the old one. */
-async function replacePage(
+export async function replacePage(
   queryClient: QueryClient,
   pr: Pick<PrDetail, "repo" | "number">,
   update: (old: PrDetail) => PrDetail,
@@ -70,7 +72,10 @@ async function replacePage(
 /** What the person can do with one decision. A missing handler leaves its control disabled. */
 export interface DecisionHandlers {
   onAgree?: () => void;
+  /** Opens the form of a thread on the decision, or withdraws a "discuss" answer. */
   onDiscuss?: () => void;
+  /** Why Discuss cannot be used; set when `onDiscuss` is missing for a reason. */
+  discussUnavailable?: string;
   onConfirm?: () => void;
   /** Undo the author's confirmation. */
   onUndoConfirm?: () => void;
@@ -84,6 +89,8 @@ export interface DecisionAnswering {
   errorOf: (decisionId: string) => string | null;
   /** True while a change is on its way. */
   busy: (decisionId: string) => boolean;
+  /** The review thread that a "discuss" answer opened, when the page has it. */
+  threadOf: (threadId: string | null) => ReviewThread | null;
 }
 
 const NO_ANSWERS: DecisionAnswering = {
@@ -91,6 +98,7 @@ const NO_ANSWERS: DecisionAnswering = {
   handlersFor: () => ({}),
   errorOf: () => null,
   busy: () => false,
+  threadOf: () => null,
 };
 
 /** The answers of the page's triage, for every decision card on the page. */
@@ -98,11 +106,21 @@ export const DecisionAnswers = createContext<DecisionAnswering>(NO_ANSWERS);
 
 export const useDecisionAnswers = () => useContext(DecisionAnswers);
 
+/** Why Discuss is not possible on a triage of an older commit than the head. */
+export const DISCUSS_STALE =
+  "This decision's lines are of an older commit, so a thread on them could land on the wrong " +
+  "lines. Comment on the current diff instead.";
+
 /**
  * The person's answers to the shown triage's decisions, and how to change them.
  * @param viewer the login of the person running Sift; null while it is not known
+ * @param comments the page's comments, which Discuss opens a form of; null where nothing can be sent
  */
-export function useDecisionAnswering(pr: PrDetail, viewer: string | null): DecisionAnswering {
+export function useDecisionAnswering(
+  pr: PrDetail,
+  viewer: string | null,
+  comments: Comments | null,
+): DecisionAnswering {
   const queryClient = useQueryClient();
   const { triage: prTriage, author } = pr;
   const writes = useWrites<DecisionResponse | null>();
@@ -124,7 +142,7 @@ export function useDecisionAnswering(pr: PrDetail, viewer: string | null): Decis
   );
 
   const { run, errors, pending } = writes;
-  const { repo, number } = pr;
+  const { repo, number, threads, head } = pr;
   const handlersFor = useCallback(
     (decisionId: string): DecisionHandlers => {
       const answer = answers.get(decisionId);
@@ -163,10 +181,24 @@ export function useDecisionAnswering(pr: PrDetail, viewer: string | null): Decis
         return {};
       }
       // Pressing the chosen answer again withdraws it.
-      const agreed = answer.reviewer?.response?.answer === "agree";
-      return { onAgree: () => send(agreed ? null : "agree") };
+      const chosen = answer.reviewer?.response?.answer;
+      const decision = prTriage.triage.decisions.find((one) => one.id === decisionId);
+      const discussUnavailable =
+        prTriage.diff.headSha !== head.sha
+          ? DISCUSS_STALE
+          : (comments?.limits.pending ?? undefined);
+      const onAgree = () => send(chosen === "agree" ? null : "agree");
+      if (chosen === "discuss") return { onAgree, onDiscuss: () => send(null) };
+      if (!comments || !decision || discussUnavailable !== undefined) {
+        return { onAgree, discussUnavailable };
+      }
+      const quoted = `> ${decision.title}\n\n`;
+      return {
+        onAgree,
+        onDiscuss: () => comments.actions.open({ kind: "discuss", decisionId }, quoted),
+      };
     },
-    [answers, prTriage, viewer, role, run, repo, number, queryClient],
+    [answers, prTriage, viewer, role, run, repo, number, queryClient, comments, head.sha],
   );
 
   return useMemo(
@@ -175,8 +207,10 @@ export function useDecisionAnswering(pr: PrDetail, viewer: string | null): Decis
       handlersFor,
       errorOf: (decisionId: string) => errors.get(decisionId) ?? null,
       busy: (decisionId: string) => pending.has(decisionId),
+      threadOf: (threadId: string | null) =>
+        threadId === null ? null : (threads.find((one) => one.id === threadId) ?? null),
     }),
-    [answers, handlersFor, errors, pending],
+    [answers, handlersFor, errors, pending, threads],
   );
 }
 

@@ -2,7 +2,14 @@
 
 import type {
   ApiError,
+  CommentInput,
   DecisionResponseInput,
+  DraftCommentEdit,
+  DraftCommentInput,
+  DraftsResponse,
+  ResolveInput,
+  ReviewInput,
+  ThreadInput,
   DecisionResponsesResponse,
   SessionResponse,
   SettingsResponse,
@@ -18,6 +25,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
+import { Comments } from "./comments.ts";
 import type { Store } from "./db/open.ts";
 import { pullRequests, repos } from "./db/schema.ts";
 import { githubApiError, githubStatus, type GitHubAccess } from "./github-access.ts";
@@ -78,7 +86,10 @@ export function errorResponse(c: Context, error: Error): Response {
     return c.json<ApiError>(githubApiError(error), githubStatus(error));
   }
   if (error instanceof RefusedError) {
-    return c.json<ApiError>({ error: error.message }, error.status);
+    return c.json<ApiError>(
+      { error: error.message, ...(error.code && { code: error.code }) },
+      error.status,
+    );
   }
   if (error instanceof HTTPException) {
     return c.json<ApiError>({ error: error.message || "Bad request" }, error.status);
@@ -97,8 +108,51 @@ const viewedFileInput: z.ZodType<ViewedFileInput> = z.strictObject({
   viewed: z.boolean(),
 });
 
-function triageParam(c: Context): number {
-  const id = Number(c.req.param("triageId"));
+/** GitHub takes comments of up to 65536 characters. */
+const text = z.string().max(65_536, "is longer than GitHub takes");
+const body = text.refine((value) => value.trim().length > 0, "is empty");
+const path = z.string().min(1).max(4096);
+const side = z.enum(["LEFT", "RIGHT"]);
+const lineNumber = z.number().int().min(1).max(0x7fffffff);
+const sha = z.string().min(1).max(100);
+/** A range's first line comes before its last; a comment on a file has neither. */
+const ordered = {
+  check: (place: { line: number | null; startLine: number | null }) =>
+    place.startLine === null || (place.line !== null && place.startLine <= place.line),
+  message: { message: "startLine needs a line at or after it", path: ["startLine"] },
+};
+const place = z.strictObject({
+  path,
+  side,
+  line: lineNumber,
+  startLine: lineNumber.nullable(),
+  headSha: sha,
+});
+const draftInput: z.ZodType<DraftCommentInput> = place
+  .extend({ body })
+  .refine(ordered.check, ordered.message);
+const draftEdit: z.ZodType<DraftCommentEdit> = z.strictObject({
+  body,
+  place: place.refine(ordered.check, ordered.message).nullable(),
+});
+const threadInput: z.ZodType<ThreadInput> = place
+  .extend({
+    line: lineNumber.nullable(),
+    body,
+    replacesDraft: z.number().int().min(1).nullable().optional(),
+  })
+  .refine(ordered.check, ordered.message);
+const commentInput: z.ZodType<CommentInput> = z.strictObject({ body });
+const resolveInput: z.ZodType<ResolveInput> = z.strictObject({ resolved: z.boolean() });
+const reviewInput: z.ZodType<ReviewInput> = z.strictObject({
+  event: z.enum(["comment", "approve", "request-changes"]),
+  body: text,
+  headSha: sha,
+});
+
+/** A number that names a stored row, such as a triage or a draft. */
+function idParam(c: Context, name: string): number {
+  const id = Number(c.req.param(name));
   if (!Number.isSafeInteger(id) || id < 1) throw new HTTPException(404, { message: "Not found" });
   return id;
 }
@@ -246,7 +300,7 @@ export function apiRoutes({
     const input = await readBody(c, decisionResponseInput);
     const responses = setResponse(db, {
       pr,
-      triageId: triageParam(c),
+      triageId: idParam(c, "triageId"),
       decisionId: itemParam(c, "decisionId"),
       login: await login(),
       input,
@@ -260,7 +314,7 @@ export function apiRoutes({
     const { viewed } = await readBody(c, viewedStepInput);
     const viewedSteps = setStepViewed(db, {
       pr,
-      triageId: triageParam(c),
+      triageId: idParam(c, "triageId"),
       stepId: itemParam(c, "stepId"),
       login: await login(),
       viewed,
@@ -273,6 +327,73 @@ export function apiRoutes({
     const { owner, name, number } = pullParams(c);
     const { path, viewed } = await readBody(c, viewedFileInput);
     return c.json(await details.setFileViewed(owner, name, number, path, viewed));
+  });
+
+  // Comments and the review. Drafts stay in Sift; everything else goes to GitHub
+  // and answers with the page read again.
+  const comments = new Comments(store, details);
+
+  api.post(`${PULL}/drafts`, async (c) => {
+    const input = await readBody(c, draftInput);
+    return c.json<DraftsResponse>({ drafts: await comments.addDraft(pullParams(c), input) });
+  });
+
+  const DRAFT = `${PULL}/drafts/:draftId{[1-9][0-9]{0,15}}`;
+
+  api.patch(DRAFT, async (c) => {
+    const pr = known(c);
+    const edit = await readBody(c, draftEdit);
+    const drafts = await comments.editDraft(
+      pullParams(c),
+      pr,
+      await login(),
+      idParam(c, "draftId"),
+      edit,
+    );
+    return c.json<DraftsResponse>({ drafts });
+  });
+
+  api.delete(DRAFT, async (c) => {
+    const pr = known(c);
+    const drafts = comments.deleteDraft(pullParams(c), pr, await login(), idParam(c, "draftId"));
+    return c.json<DraftsResponse>({ drafts });
+  });
+
+  api.post(`${PULL}/threads`, async (c) => {
+    const input = await readBody(c, threadInput);
+    return c.json(await comments.addThread(pullParams(c), input));
+  });
+
+  api.post(`${PULL}/threads/:threadId/replies`, async (c) => {
+    const { body: text } = await readBody(c, commentInput);
+    return c.json(await comments.reply(pullParams(c), itemParam(c, "threadId"), text));
+  });
+
+  api.put(`${PULL}/threads/:threadId/resolved`, async (c) => {
+    const { resolved } = await readBody(c, resolveInput);
+    return c.json(await comments.setResolved(pullParams(c), itemParam(c, "threadId"), resolved));
+  });
+
+  api.post(`${PULL}/comments`, async (c) => {
+    const { body: text } = await readBody(c, commentInput);
+    return c.json(await comments.addComment(pullParams(c), text));
+  });
+
+  // Open a thread on the decision's primary anchor; the answer becomes "discuss".
+  api.post(`${PULL}/triage/:triageId/decisions/:decisionId/discuss`, async (c) => {
+    const { body: text } = await readBody(c, commentInput);
+    const page = await comments.discuss(
+      pullParams(c),
+      idParam(c, "triageId"),
+      itemParam(c, "decisionId"),
+      text,
+    );
+    return c.json(page);
+  });
+
+  api.post(`${PULL}/reviews`, async (c) => {
+    const input = await readBody(c, reviewInput);
+    return c.json(await comments.submitReview(pullParams(c), input));
   });
 
   api.get("/triage/queue", (c) => c.json<TriageQueueResponse>({ runs: triage.queue() }));

@@ -55,9 +55,8 @@ test("triaged", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Decisions 1 of 6 answered/ })).toBeVisible();
   await expect(cards(page)).toHaveCount(6);
   await expect(page.getByText("You agreed")).toBeVisible();
-  // Discussing a decision is not available yet.
   for (const button of await page.getByRole("button", { name: "Discuss" }).all()) {
-    await expect(button).toBeDisabled();
+    await expect(button).toBeEnabled();
   }
 });
 

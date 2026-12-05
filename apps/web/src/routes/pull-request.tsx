@@ -29,6 +29,7 @@ import { api } from "@/lib/api";
 import { plural, relativeTime } from "@/lib/format";
 import { keptSearch, type PullRequestTab } from "@/lib/pr-search";
 import { repoUrl } from "@/lib/pr-view";
+import { CommentsProvider, useCommentsOf } from "@/lib/comments";
 import { pullRequestKey, sessionQuery, useLiveTriage, usePullRequest } from "@/lib/queries";
 import { DecisionAnswers, useDecisionAnswering } from "@/lib/review-writes";
 import { cn } from "@/lib/utils";
@@ -130,7 +131,8 @@ function PullRequestFrame({
   // The run's progress, for the header and the overview only: the diff does not need it.
   const state: TriageState = ready ? pr.triageState : live;
   const withState = useMemo(() => ({ ...pr, triageState: state }), [pr, state]);
-  const answering = useDecisionAnswering(pr, viewer);
+  const comments = useCommentsOf(pr, viewer);
+  const answering = useDecisionAnswering(pr, viewer, comments);
 
   return (
     <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-5">
@@ -173,17 +175,19 @@ function PullRequestFrame({
         <div className="flex-1" />
         <LinesChanged pr={pr} />
       </div>
-      <DecisionAnswers value={answering}>
-        {tab === "commits" ? (
-          <CommitsTab pr={pr} />
-        ) : tab === "checks" ? (
-          <ChecksTab pr={pr} />
-        ) : tab === "files" ? (
-          <FilesTab pr={pr} params={params} />
-        ) : (
-          <OverviewTab pr={withState} params={params} viewer={viewer} />
-        )}
-      </DecisionAnswers>
+      <CommentsProvider value={comments}>
+        <DecisionAnswers value={answering}>
+          {tab === "commits" ? (
+            <CommitsTab pr={pr} />
+          ) : tab === "checks" ? (
+            <ChecksTab pr={pr} />
+          ) : tab === "files" ? (
+            <FilesTab pr={pr} params={params} />
+          ) : (
+            <OverviewTab pr={withState} params={params} viewer={viewer} />
+          )}
+        </DecisionAnswers>
+      </CommentsProvider>
     </div>
   );
 }

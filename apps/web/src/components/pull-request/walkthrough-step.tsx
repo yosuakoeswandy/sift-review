@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { memo, type ReactNode } from "react";
 import { ThreadOnLine } from "@/components/pull-request/comment";
+import { LineComments } from "@/components/pull-request/comment-form";
 import { DecisionOnLines } from "@/components/pull-request/decision-card";
 import { DiffBox, DiffRows, type DiffLayout } from "@/components/pull-request/diff-lines";
 import {
@@ -26,6 +27,7 @@ import { StepLink } from "@/components/pull-request/step-link";
 import { StepNumber } from "@/components/pull-request/walkthrough-outline";
 import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
+import { useLineCommenting, useSelectedLines } from "@/lib/comments";
 import { plural } from "@/lib/format";
 import { baseName, type DiffChoice, type FilesTarget } from "@/lib/pr-view";
 import { cn } from "@/lib/utils";
@@ -244,6 +246,8 @@ const SliceCard = memo(function SliceCard({
   const file = slice.fileView?.file;
   const name = baseName(path);
   const what = linesText === null ? path : `${linesText} of ${path}`;
+  const commenting = useLineCommenting(path, commentable);
+  const selected = useSelectedLines(file);
 
   const below = (line: DiffLine) => (
     <>
@@ -263,6 +267,7 @@ const SliceCard = memo(function SliceCard({
       {notes.threads.get(line)?.map((thread) => (
         <ThreadOnLine key={thread.id} thread={thread} base={base} />
       ))}
+      <LineComments path={path} line={line} drafts={notes.drafts.get(line)} base={base} />
     </>
   );
 
@@ -371,7 +376,8 @@ const SliceCard = memo(function SliceCard({
                 notes={notes}
                 target={target}
                 below={below}
-                comments={commentable ? {} : undefined}
+                comments={commenting}
+                selected={selected}
               />
             </DiffBox>
           )}

@@ -20,6 +20,9 @@ import {
   type PullRequestFull,
   type RepoIdentity,
 } from "@sift/github";
+import { parseDiff, type DiffFile } from "@sift/diff";
+import { commentLines } from "./comment-lines.ts";
+import { memoryWrites } from "./memory-writes.ts";
 import { SAMPLE_DIR } from "./paths.ts";
 import { UNUSUAL_HEAD, unusualDiff } from "./sample-unusual.ts";
 
@@ -359,6 +362,7 @@ function pullRequest(sample: SamplePullRequest, metadata: SampleMetadata): PullR
     comments,
     threads,
     viewedFiles: discussed ? ["locales/de.json"] : [],
+    pendingReview: null,
   };
 }
 
@@ -383,8 +387,22 @@ export function createSampleClient(): GitHubClient {
     );
   };
 
+  // Parsed once per commit: a review checks every comment's lines.
+  const parsed = new Map<string, DiffFile[]>();
+  const filesAt = (headSha: string) => {
+    let files = parsed.get(headSha);
+    if (!files) parsed.set(headSha, (files = parseDiff(sampleDiff(headSha)).files));
+    return files;
+  };
+
   // `async`, so that a problem is a rejected promise, as it is with GitHub.
   return {
+    // Comments and reviews are kept in memory too.
+    ...memoryWrites({
+      pulls: () => pulls,
+      viewer: () => user(SAMPLE_VIEWER),
+      inDiff: (pr, place) => commentLines(filesAt(pr.snapshot.headSha), place) !== null,
+    }),
     viewer: async () => user(SAMPLE_VIEWER),
     involvedPullRequests: async () => ({
       authored: [],

@@ -2,7 +2,9 @@
 
 import type { DiffHunk, DiffLine, DiffSide } from "@sift/api-types";
 import type { CSSProperties, ReactNode } from "react";
+import { useRef } from "react";
 import { actionProps } from "@/components/pull-request/not-yet";
+import type { LineCommenting } from "@/lib/comments";
 import { isTargetLine, splitRows, type FocusBand, type LineNotes } from "@/lib/files-view";
 import type { FilesTarget } from "@/lib/pr-view";
 import { cn } from "@/lib/utils";
@@ -30,8 +32,12 @@ export interface DiffRowsProps {
   /** What goes under a line: decision cards and threads. */
   below?: (line: DiffLine) => ReactNode;
   /** Set to offer a comment on every line. Without `onAdd` the control is disabled. */
-  comments?: { onAdd?: (side: DiffSide, line: number) => void };
+  comments?: LineCommenting;
+  /** Lines that an open comment form is about. */
+  selected?: ReadonlySet<DiffLine>;
 }
+
+export type { LineCommenting };
 
 /** Scrolls sideways in its own box; never widens the page. */
 export function DiffBox({
@@ -100,7 +106,7 @@ const keyOf = (line: DiffLine | null) => (line ? `${line.oldLine}:${line.newLine
 type RowProps = Omit<DiffRowsProps, "lines" | "layout"> & { gutter: boolean };
 
 function UnifiedRow({ line, ...row }: RowProps & { line: DiffLine }) {
-  const { notes, target = null, below, comments, gutter } = row;
+  const { notes, target = null, below, comments, gutter, selected } = row;
   const side = line.kind === "del" ? "LEFT" : "RIGHT";
   const isTarget = isTargetLine(line, target);
   return (
@@ -109,15 +115,21 @@ function UnifiedRow({ line, ...row }: RowProps & { line: DiffLine }) {
       <div
         data-kind={line.kind}
         data-target={isTarget || undefined}
+        data-selected={selected?.has(line) || undefined}
+        {...lineData(side, line)}
         id={isTarget ? TARGET_LINE_ID : undefined}
-        className={cn("group/line relative flex", LINE, SIGNS[line.kind].row, isTarget && TARGET)}
+        className={cn(
+          "group/line relative flex",
+          LINE,
+          SIGNS[line.kind].row,
+          isTarget && TARGET,
+          selected?.has(line) && SELECTED,
+        )}
       >
         {gutter && <Gutter line={line} notes={notes} />}
         <span className={NUMBER}>{line.oldLine}</span>
         <span className={NUMBER}>{line.newLine}</span>
-        <Sign line={line}>
-          {comments && <AddComment side={side} line={line} onAdd={comments.onAdd} />}
-        </Sign>
+        <Sign line={line}>{comments && <AddComment side={side} line={line} {...comments} />}</Sign>
         <span className="pr-6 whitespace-pre">
           {line.text}
           <NoNewline line={line} />
@@ -162,6 +174,7 @@ function Half({
   target = null,
   comments,
   gutter,
+  selected,
 }: RowProps & { side: DiffSide; line: DiffLine | null }) {
   const half = cn(
     "group/line relative flex min-w-0 flex-[1_1_0]",
@@ -171,19 +184,24 @@ function Half({
   if (!line) return <div data-kind="none" className={cn(half, "bg-muted/60")} />;
   // An unchanged line is in both halves; it is the target in one of them.
   const isTarget = isTargetLine(line, target) && target?.line?.side === side;
+  // An unchanged line takes its comment on the new side.
+  const commentSide = line.kind === "del" ? "LEFT" : side === "RIGHT" ? "RIGHT" : null;
+  const isSelected = selected?.has(line) && commentSide !== null;
   return (
     <div
       data-kind={line.kind}
       data-target={isTarget || undefined}
+      data-selected={isSelected || undefined}
+      {...(commentSide && lineData(commentSide, line))}
       id={isTarget ? TARGET_LINE_ID : undefined}
-      className={cn(half, SIGNS[line.kind].row, isTarget && TARGET)}
+      className={cn(half, SIGNS[line.kind].row, isTarget && TARGET, isSelected && SELECTED)}
     >
       {gutter && <Gutter line={line} notes={notes} side={side} />}
       <span className={NUMBER}>{side === "LEFT" ? line.oldLine : line.newLine}</span>
       <Sign line={line}>
         {/* An unchanged line takes its comment on the new side. */}
         {comments && (side === "RIGHT" || line.kind === "del") && (
-          <AddComment side={side} line={line} onAdd={comments.onAdd} />
+          <AddComment side={side} line={line} {...comments} />
         )}
       </Sign>
       <span className="min-w-0 flex-1 pr-3 [overflow-wrap:anywhere] whitespace-pre-wrap">
@@ -195,6 +213,14 @@ function Half({
 }
 
 const TARGET = "outline-2 -outline-offset-2 outline-info";
+const SELECTED =
+  "shadow-[inset_4px_0_0_var(--info)] bg-[color-mix(in_srgb,var(--info)_14%,transparent)]";
+
+/** Where a comment on this row goes, for a drag that ends on it. */
+function lineData(side: DiffSide, line: DiffLine) {
+  const number = side === "LEFT" ? line.oldLine : line.newLine;
+  return number === null ? {} : { "data-comment-side": side, "data-comment-line": number };
+}
 
 function Sign({ line, children }: { line: DiffLine; children: ReactNode }) {
   const { sign, label, color } = SIGNS[line.kind];
@@ -219,26 +245,61 @@ function AddComment({
   side,
   line,
   onAdd,
+  unavailable,
 }: {
   side: DiffSide;
   line: DiffLine;
-  onAdd?: (side: DiffSide, line: number) => void;
-}) {
+} & LineCommenting) {
   const number = side === "LEFT" ? line.oldLine : line.newLine;
+  const button = useRef<HTMLButtonElement>(null);
   if (number === null) return null;
-  const { className, ...props } = {
-    className: "",
-    ...actionProps(onAdd && (() => onAdd(side, number))),
+  // The handlers below open the form; without `onAdd` the button is disabled and says why.
+  const off = onAdd ? null : actionProps(undefined, unavailable);
+  // A drag from here to another line of the same side and the same box makes a range.
+  const startDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (!onAdd || event.button !== 0) return;
+    const box = button.current?.closest("[role=region]");
+    const extend = event.shiftKey;
+    event.preventDefault();
+    // A pointer the browser takes back (a touch that scrolls) adds nothing.
+    const stop = () => {
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", stop);
+    };
+    const end = (up: PointerEvent) => {
+      stop();
+      // Not every browser engine places points (a test's does not).
+      const row = document
+        .elementFromPoint?.(up.clientX, up.clientY)
+        ?.closest<HTMLElement>("[data-comment-line]");
+      const to = Number(row?.dataset.commentLine);
+      const sameBox = row?.closest("[role=region]") === box;
+      if (row && sameBox && row.dataset.commentSide === side && to !== number) {
+        onAdd(side, to, { from: number, extend: false });
+      } else {
+        onAdd(side, number, { from: null, extend });
+      }
+    };
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", stop);
   };
   return (
     <button
+      ref={button}
       type="button"
       aria-label={`Add a comment on ${side === "LEFT" ? "old line" : "line"} ${number}`}
+      title={off?.title ?? "Comment on this line. Drag, or shift-click another line, for several."}
+      disabled={off?.disabled}
       className={cn(
         "absolute inset-0 grid size-5 cursor-pointer place-items-center rounded-[5px] bg-info p-0 text-white opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100 disabled:bg-muted-foreground",
-        className,
+        off?.className,
       )}
-      {...props}
+      onPointerDown={startDrag}
+      onClick={(event) => {
+        // A pointer is handled when it is let go; this is the keyboard's click.
+        if (event.detail !== 0 || !onAdd) return;
+        onAdd(side, number, { from: null, extend: event.shiftKey });
+      }}
     >
       <span aria-hidden="true">+</span>
     </button>

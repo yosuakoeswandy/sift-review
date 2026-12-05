@@ -2,11 +2,18 @@
 // walkthrough steps they have been through, and the last commit they reviewed.
 // None of it goes to GitHub (docs/architecture.md, section 11).
 
-import type { DecisionResponse, DecisionResponseInput, Triage } from "@sift/api-types";
+import type {
+  ApiErrorCode,
+  Decision,
+  DecisionResponse,
+  DecisionResponseInput,
+  Triage,
+} from "@sift/api-types";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "./db/open.ts";
 import { decisionResponses, type pullRequests, reviewMarks, type triages } from "./db/schema.ts";
 import { marksOf, responsesFor, shownTriage } from "./triage-read.ts";
+import { sameName } from "./words.ts";
 
 type PullRequestRow = typeof pullRequests.$inferSelect;
 type TriageRow = typeof triages.$inferSelect;
@@ -14,18 +21,23 @@ type TriageRow = typeof triages.$inferSelect;
 /** A change Sift does not make, with the HTTP status that says why. */
 export class RefusedError extends Error {
   override name = "RefusedError";
-  readonly status: 400 | 403 | 404 | 409;
+  readonly status: 400 | 403 | 404 | 409 | 502;
+  /** Set when the page can do something about it, such as reading the pull request again. */
+  readonly code: ApiErrorCode | null;
 
-  constructor(status: 400 | 403 | 404 | 409, message: string) {
+  constructor(
+    status: 400 | 403 | 404 | 409 | 502,
+    message: string,
+    code: ApiErrorCode | null = null,
+  ) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
 /** The triage a change is for. It has to be the one the page shows, or the ids may mean something else. */
-function triageToChange(db: Db, pr: PullRequestRow, triageId: number): TriageRow {
+export function triageToChange(db: Db, pr: PullRequestRow, triageId: number): TriageRow {
   const shown = shownTriage(db, pr.id, pr.headSha);
   if (!shown) throw new RefusedError(404, "This pull request has no triage.");
   if (shown.id !== triageId) {
@@ -54,11 +66,9 @@ export function setResponse(
 ): DecisionResponse[] {
   const { pr, decisionId, login, input } = change;
   const triage = triageToChange(db, pr, change.triageId);
-  const { decisions } = JSON.parse(triage.content) as Triage;
-  const decision = decisions.find((one) => one.id === decisionId);
-  if (!decision) throw new RefusedError(404, `This triage has no decision ${decisionId}.`);
+  const decision = decisionOf(triage, decisionId);
 
-  const isAuthor = same(pr.author.login, login);
+  const isAuthor = sameName(pr.author.login, login);
   if (isAuthor && input.role !== "author") {
     throw new RefusedError(
       403,
@@ -81,11 +91,55 @@ export function setResponse(
   }
   if (input.answer !== null && input.role === "reviewer") {
     if (input.answer === "discuss") {
-      throw new RefusedError(400, "Discussing a decision is not available in Sift yet.");
+      throw new RefusedError(400, "Discuss opens a thread on GitHub: send its comment first.");
     }
     if (input.answer !== "agree") throw new RefusedError(400, "A reviewer's answer is agree.");
   }
 
+  store(db, { pr, triage, decisionId, login, role: input.role, answer: input.answer });
+  return responsesFor(db, triage, login);
+}
+
+/** The decision of a triage; refused when there is none with this id. */
+export function decisionOf(triage: TriageRow, decisionId: string): Decision {
+  const { decisions } = JSON.parse(triage.content) as Triage;
+  const decision = decisions.find((one) => one.id === decisionId);
+  if (!decision) throw new RefusedError(404, `This triage has no decision ${decisionId}.`);
+  return decision;
+}
+
+/**
+ * Store a reviewer's "discuss", after its thread was opened on GitHub.
+ * @param threadId the thread; null when it could not be found after it was opened
+ */
+export function storeDiscussion(
+  db: Db,
+  change: {
+    pr: PullRequestRow;
+    triage: TriageRow;
+    decisionId: string;
+    login: string;
+    threadId: string | null;
+  },
+): void {
+  const { pr, triage, decisionId, login, threadId } = change;
+  store(db, { pr, triage, decisionId, login, role: "reviewer", answer: "discuss", threadId });
+}
+
+function store(
+  db: Db,
+  change: {
+    pr: PullRequestRow;
+    triage: TriageRow;
+    decisionId: string;
+    login: string;
+    role: DecisionResponse["role"];
+    answer: DecisionResponse["answer"] | null;
+    threadId?: string | null;
+  },
+): void {
+  const { pr, triage, decisionId, login, threadId = null } = change;
+  const input = { role: change.role, answer: change.answer };
   const key = and(
     eq(decisionResponses.pullRequestId, pr.id),
     eq(decisionResponses.triageId, triage.id),
@@ -104,6 +158,7 @@ export function setResponse(
         decisionId,
         role: input.role,
         answer: input.answer,
+        githubThreadId: threadId,
         userLogin: login,
       })
       .onConflictDoUpdate({
@@ -114,11 +169,15 @@ export function setResponse(
           decisionResponses.role,
           decisionResponses.userLogin,
         ],
-        set: { answer: input.answer, headSha: triage.headSha, updatedAt: new Date() },
+        set: {
+          answer: input.answer,
+          headSha: triage.headSha,
+          githubThreadId: threadId,
+          updatedAt: new Date(),
+        },
       })
       .run();
   }
-  return responsesFor(db, triage, login);
 }
 
 /**

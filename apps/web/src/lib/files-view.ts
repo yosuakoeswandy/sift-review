@@ -7,6 +7,7 @@
 import type {
   Attention,
   DiffFile,
+  DraftComment,
   DiffLine,
   DiffSide,
   PrDiff,
@@ -110,6 +111,8 @@ export interface LineNotes {
   cards: ReadonlyMap<DiffLine, readonly DecisionView[]>;
   /** Review threads under a line. */
   threads: ReadonlyMap<DiffLine, readonly ReviewThread[]>;
+  /** The person's comments waiting for the review, under their last line. */
+  drafts: ReadonlyMap<DiffLine, readonly DraftComment[]>;
 }
 
 export interface FileView {
@@ -127,11 +130,16 @@ export interface FileView {
   noLines: string | null;
 }
 
+/** The line a comment of these lines goes under: the last of them. */
+export function lastLineOf(file: DiffFile, side: DiffSide, line: number | null): DiffLine | null {
+  if (line === null) return null;
+  const range = resolveRange(file, side, line, line);
+  return range.ok ? (range.lines.findLast((one) => isOnSide(one, side)) ?? null) : null;
+}
+
 /** A thread's place in this diff: the last of its lines. */
 function threadLine(file: DiffFile, thread: ReviewThread): DiffLine | null {
-  if (thread.line === null || thread.isOutdated) return null;
-  const range = resolveRange(file, thread.side, thread.line, thread.line);
-  return range.ok ? (range.lines.findLast((line) => isOnSide(line, thread.side)) ?? null) : null;
+  return thread.isOutdated ? null : lastLineOf(file, thread.side, thread.line);
 }
 
 /** Removed lines travel with a new-side range; they have no number on that side. */
@@ -149,16 +157,19 @@ function push<T>(map: Map<DiffLine, T[]>, line: DiffLine, value: T) {
  * @param triage null when the diff is not the one it was validated against
  * @param decisions empty then, too
  * @param threads empty when the diff is not of the pull request's head
+ * @param drafts the person's drafts that fit this diff; empty, too, when it is not the head's
  */
 export function fileViews(
   diff: PrDiff,
   triage: Triage | null,
   decisions: readonly DecisionView[],
   threads: readonly ReviewThread[],
+  drafts: readonly DraftComment[] = [],
 ): FileView[] {
   const triaged = new Map(triage?.files.map((file) => [file.path, file]));
   const omitted = new Set(diff.partial?.omittedPaths);
   const byFile = Map.groupBy(threads, (thread) => thread.path);
+  const draftsByFile = Map.groupBy(drafts, (draft) => draft.path);
   return diff.files.map((file) => {
     const entry = triaged.get(file.path);
     const folder = file.path.slice(0, -baseName(file.path).length);
@@ -169,7 +180,13 @@ export function fileViews(
       attention: entry?.attention ?? null,
       reason: entry?.reason ?? null,
       noLines: hasLines(file) ? null : noLinesReason(file, omitted.has(file.path)),
-      ...lineNotes(file, entry, decisions, byFile.get(file.path) ?? []),
+      ...lineNotes(
+        file,
+        entry,
+        decisions,
+        byFile.get(file.path) ?? [],
+        draftsByFile.get(file.path) ?? [],
+      ),
     };
   });
 }
@@ -179,12 +196,14 @@ function lineNotes(
   entry: Triage["files"][number] | undefined,
   decisions: readonly DecisionView[],
   fileThreads: readonly ReviewThread[],
+  fileDrafts: readonly DraftComment[],
 ): { notes: LineNotes; looseThreads: ReviewThread[] } {
   const marks = new Map<DiffLine, Mark[]>();
   const focus = new Map<DiffLine, FocusBand[]>();
   const focusStart = new Map<DiffLine, FocusBand[]>();
   const cards = new Map<DiffLine, DecisionView[]>();
   const threads = new Map<DiffLine, ReviewThread[]>();
+  const drafts = new Map<DiffLine, DraftComment[]>();
   const looseThreads: ReviewThread[] = [];
 
   for (const { side, startLine, endLine, note } of entry?.focus ?? []) {
@@ -223,7 +242,11 @@ function lineNotes(
     if (line) push(threads, line, thread);
     else looseThreads.push(thread);
   }
-  return { notes: { marks, focus, focusStart, cards, threads }, looseThreads };
+  for (const draft of fileDrafts) {
+    const line = lastLineOf(file, draft.side, draft.line);
+    if (line) push(drafts, line, draft);
+  }
+  return { notes: { marks, focus, focusStart, cards, threads, drafts }, looseThreads };
 }
 
 /** Threads of files that the diff does not have. */
