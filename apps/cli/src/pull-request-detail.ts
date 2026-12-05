@@ -4,12 +4,13 @@
 import type { PrDetail, PrDiff, UserRef } from "@sift/api-types";
 import { parseDiff, type DiffFile } from "@sift/diff";
 import { GitHubError, type GitHubClient, type PullRequestFull } from "@sift/github";
-import { draftsOf } from "./comments-store.ts";
+import { and, eq } from "drizzle-orm";
+import { draftsOf, type HeadDiff } from "./comments-store.ts";
 import type { Db, Store } from "./db/open.ts";
-import type { pullRequests } from "./db/schema.ts";
+import { diffs, type pullRequests } from "./db/schema.ts";
 import type { GitHubAccess } from "./github-access.ts";
 import { saveSnapshot } from "./pull-request-store.ts";
-import { marksOf, readTriage, triageState } from "./triage-read.ts";
+import { marksOf, readTriage, shownTriage, triageState } from "./triage-read.ts";
 import type { TriageQueue } from "./triage/queue.ts";
 
 /** How long an answer from GitHub is reused. Tabs of one page load within it. */
@@ -23,6 +24,12 @@ interface Live {
   at: number;
 }
 
+/** The diff of a pull request's head; `files` null, and `error` saying why, when GitHub would not send it. */
+export interface HeadFiles extends HeadDiff {
+  files: DiffFile[] | null;
+  error: string | null;
+}
+
 /** A pull request as GitHub has it, for a write. */
 export interface CurrentPullRequest {
   client: GitHubClient;
@@ -30,11 +37,11 @@ export interface CurrentPullRequest {
   pr: PullRequestFull;
   /** Sift's row of it, saved from `pr`. */
   row: typeof pullRequests.$inferSelect;
-  /** The diff of its head; null when GitHub would not send it. */
-  files: DiffFile[] | null;
-  /** Why `files` is null. */
-  filesError: string | null;
+  /** The diff of its head, read once when a write needs it. */
+  head: () => Promise<HeadFiles>;
 }
+
+const CHANGED_WHILE_READ = "The pull request changed while its diff was read. Reload to try again.";
 
 export class PullRequestDetails {
   readonly #store: Store;
@@ -45,7 +52,7 @@ export class PullRequestDetails {
   #live = new Map<string, Promise<Live>>();
   #diffs = new Map<string, Promise<PrDiff>>();
   /** The head and diff each pull request had at its last read, for drafts changed without GitHub. */
-  #lastDiff = new Map<string, { headSha: string; files: DiffFile[] | null }>();
+  #lastDiff = new Map<string, HeadDiff>();
   readonly #triage: TriageQueue | null;
 
   constructor(
@@ -96,8 +103,7 @@ export class PullRequestDetails {
           }
           if (liveDiff.headSha !== live.pr.snapshot.headSha) {
             liveDiff = null;
-            liveDiffError =
-              "The pull request changed while its diff was read. Reload to try again.";
+            liveDiffError = CHANGED_WHILE_READ;
           }
         } catch (error) {
           // The page is useful without a diff, but not when GitHub refuses the token.
@@ -114,7 +120,14 @@ export class PullRequestDetails {
       // The diff of the head: the triaged one when it is current, the live one otherwise.
       const files =
         triage?.diff.headSha === snapshot.headSha ? triage.diff.files : (liveDiff?.files ?? null);
-      this.#lastDiff.set(liveKey(owner, name, number), { headSha: snapshot.headSha, files });
+      const key = liveKey(owner, name, number);
+      this.#lastDiff.delete(key);
+      this.#lastDiff.set(key, { headSha: snapshot.headSha, files });
+      // As few as the diffs kept: they hold the same.
+      for (const oldest of this.#lastDiff.keys()) {
+        if (this.#lastDiff.size <= MAX_DIFFS) break;
+        this.#lastDiff.delete(oldest);
+      }
       return {
         repo: { owner: snapshot.repo.owner, name: snapshot.repo.name },
         number: snapshot.number,
@@ -168,26 +181,17 @@ export class PullRequestDetails {
       // A cached answer is good enough for the pull request's node id.
       const live = await this.#fetch(client, owner, name, number, false);
       await client.setFileViewed(live.pr.snapshot.nodeId, path, viewed);
-      return live;
+      return live.pr;
     });
     // GitHub holds the mark now, whatever a read right after it says.
     const marked = (files: string[]) => [
       ...files.filter((one) => one !== path),
       ...(viewed ? [path] : []),
     ];
-    let page: PrDetail;
-    try {
-      page = await this.read(owner, name, number, true);
-    } catch {
-      // The mark was made, so this must not fail: answer from what was read before it.
-      const key = liveKey(owner, name, number);
-      if (!this.#live.has(key)) {
-        const pr = { ...before.pr, viewedFiles: marked(before.pr.viewedFiles) };
-        // As if just read, so that the read below takes it whatever time the write took.
-        remember(this.#live, key, Promise.resolve({ pr, at: this.#now() }), MAX_CACHED);
-      }
-      page = await this.read(owner, name, number);
-    }
+    const page = await this.afterWrite(owner, name, number, {
+      ...before,
+      viewedFiles: marked(before.viewedFiles),
+    });
     return { ...page, viewedFiles: marked(page.viewedFiles) };
   }
 
@@ -207,32 +211,27 @@ export class PullRequestDetails {
       const live = await this.#fetch(client, owner, name, number, fresh);
       const { db } = this.#store;
       const row = saveSnapshot(db, live.pr.snapshot, new Date(live.at));
-      const triage = readTriage(db, row.id, row.headSha, viewer.login);
-      let files: DiffFile[] | null = null;
-      let filesError: string | null = null;
-      if (triage?.diff.headSha === row.headSha) {
-        files = triage.diff.files;
-      } else {
+      let head: Promise<HeadFiles> | null = null;
+      const headFiles = async (): Promise<HeadFiles> => {
+        const { headSha } = row;
+        const triaged = triagedFiles(db, row.id, headSha);
+        if (triaged) return { headSha, files: triaged, error: null };
         try {
           const diff = await this.#diff(client, live.pr);
-          if (diff.headSha === row.headSha) files = diff.files;
-          else
-            filesError = "The pull request changed while its diff was read. Reload to try again.";
+          return diff.headSha === headSha
+            ? { headSha, files: diff.files, error: null }
+            : { headSha, files: null, error: CHANGED_WHILE_READ };
         } catch (error) {
           if (!(error instanceof GitHubError) || error.kind === "auth") throw error;
-          filesError = error.message;
+          return { headSha, files: null, error: error.message };
         }
-      }
-      return work({ client, viewer, pr: live.pr, row, files, filesError });
+      };
+      return work({ client, viewer, pr: live.pr, row, head: () => (head ??= headFiles()) });
     });
   }
 
   /** The head and diff of the pull request when the page was last read, without asking GitHub. */
-  lastDiff(
-    owner: string,
-    name: string,
-    number: number,
-  ): { headSha: string; files: DiffFile[] | null } | null {
+  lastDiff(owner: string, name: string, number: number): HeadDiff | null {
     return this.#lastDiff.get(liveKey(owner, name, number)) ?? null;
   }
 
@@ -269,6 +268,7 @@ export class PullRequestDetails {
     this.#owner = client;
     this.#live.clear();
     this.#diffs.clear();
+    this.#lastDiff.clear();
   }
 
   async #fetch(
@@ -328,6 +328,18 @@ function remember<T>(map: Map<string, Promise<T>>, key: string, value: Promise<T
     if (map.size <= max) break;
     map.delete(oldest);
   }
+}
+
+/** The stored diff of a triage of this head, when the shown triage is of it. */
+export function triagedFiles(db: Db, pullRequestId: number, headSha: string): DiffFile[] | null {
+  const shown = shownTriage(db, pullRequestId, headSha);
+  if (shown?.headSha !== headSha) return null;
+  const diff = db
+    .select({ content: diffs.content })
+    .from(diffs)
+    .where(and(eq(diffs.id, shown.diffId), eq(diffs.pullRequestId, pullRequestId)))
+    .get();
+  return diff ? parseDiff(diff.content).files : null;
 }
 
 function lastReviewed(db: Db, pullRequestId: number, userLogin: string): string | null {

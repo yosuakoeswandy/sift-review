@@ -15,9 +15,10 @@ import {
   lineKey,
   useCommentState,
   useComments,
+  type CommentState,
   type FormTarget,
 } from "@/lib/comments";
-import { rangeText } from "@/lib/pr-view";
+import { threadPlace } from "@/lib/pr-view";
 import { cn } from "@/lib/utils";
 
 const BOX =
@@ -36,7 +37,6 @@ export interface FormButton {
 export function CommentForm({
   target,
   label,
-  base,
   single,
   review,
   className,
@@ -45,8 +45,6 @@ export function CommentForm({
   target: FormTarget;
   /** What the comment is on, for the text box's name. */
   label: string;
-  /** The pull request on GitHub, for links in the preview. */
-  base: string;
   /** Sends it at once. */
   single?: FormButton;
   /** Adds it to the review. */
@@ -69,21 +67,13 @@ export function CommentForm({
 
   const button = (how: "single" | "review", spec: FormButton, main: boolean) => {
     const reason = spec.unavailable ?? (empty ? "Write something first" : null);
-    const { className: extra, ...props } = {
-      className: "",
-      ...actionProps(
-        reason === null && !busy ? () => actions.send(target, how) : undefined,
-        reason ?? "Sending…",
-      ),
-    };
+    const props = actionProps(
+      reason === null && !busy ? () => actions.send(target, how) : undefined,
+      reason ?? "Sending…",
+      "h-8",
+    );
     return (
-      <Button
-        type="button"
-        size="sm"
-        variant={main ? "default" : "outline"}
-        className={cn("h-8", extra)}
-        {...props}
-      >
+      <Button type="button" size="sm" variant={main ? "default" : "outline"} {...props}>
         {spec.label}
       </Button>
     );
@@ -115,7 +105,7 @@ export function CommentForm({
           {empty ? (
             <p className="m-0 text-[13px] text-muted-foreground">Nothing to preview.</p>
           ) : (
-            <Markdown text={text} base={base} />
+            <Markdown text={text} base={comments.base} />
           )}
         </div>
       ) : (
@@ -171,7 +161,7 @@ export function DraftCard({ draft, base }: { draft: DraftComment; base: string }
   );
   const deleting = useCommentState((state) => state.busy.has(deleteKey(draft.id)));
   const error = useCommentState((state) => state.errors.get(deleteKey(draft.id)) ?? null);
-  const place = rangeText(draft.side, draft.startLine ?? draft.line, draft.line);
+  const place = threadPlace(draft) ?? "";
   return (
     <article
       aria-label={`Your pending comment on ${draft.path}, ${place}`}
@@ -215,7 +205,6 @@ export function DraftCard({ draft, base }: { draft: DraftComment; base: string }
         <CommentForm
           target={{ kind: "draft", draftId: draft.id }}
           label={`your pending comment on ${place}`}
-          base={base}
           single={{ label: "Save" }}
         />
       ) : (
@@ -243,17 +232,14 @@ export function LineComments({
   base: string;
 }) {
   const comments = useComments();
-  const forms = useCommentState((state) => state.forms);
-  const sides: [DiffSide, number | null][] = [
-    ["RIGHT", line.newLine],
-    ["LEFT", line.kind === "del" ? line.oldLine : null],
-  ];
-  const open = sides.flatMap(([side, number]) => {
-    const target = number === null ? undefined : forms.get(lineKey(path, side, number));
-    return target?.kind === "line" ? [target] : [];
-  });
+  // Each line looks up only its own forms, so typing elsewhere leaves it alone.
+  const formAt = (side: DiffSide, number: number | null) => (state: CommentState) =>
+    number === null ? undefined : state.forms.get(lineKey(path, side, number));
+  const right = useCommentState(formAt("RIGHT", line.newLine));
+  const left = useCommentState(formAt("LEFT", line.kind === "del" ? line.oldLine : null));
+  const open = [right, left].filter((target) => target?.kind === "line");
   if (open.length === 0 && !drafts?.length) return null;
-  const single = comments?.limits.single ?? null;
+  const single = comments?.limits.pending ?? null;
   return (
     <>
       {drafts?.map((draft) => (
@@ -261,7 +247,7 @@ export function LineComments({
       ))}
       {open.map((target) => {
         const { place } = target;
-        const where = `${path}, ${rangeText(place.side, place.startLine ?? place.line, place.line)}`;
+        const where = `${path}, ${threadPlace(place) ?? ""}`;
         return (
           <div key={formKey(target)} className={BOX}>
             <p className="m-0 border-b px-2.5 py-1.5 text-[13px] text-muted-foreground">
@@ -271,7 +257,6 @@ export function LineComments({
             <CommentForm
               target={target}
               label={where}
-              base={base}
               single={
                 target.moving === null
                   ? { label: "Add single comment", unavailable: single }
@@ -297,16 +282,15 @@ export function FileCommentButton({
 }) {
   const comments = useComments();
   const open = useCommentState((state) => state.forms.has(formKey({ kind: "file", path })));
-  const reason = unavailable ?? comments?.limits.single ?? null;
+  const reason = unavailable ?? comments?.limits.pending ?? null;
   const handler =
     comments && reason === null ? () => comments.actions.open({ kind: "file", path }) : undefined;
-  const { className, ...props } = { className: "", ...actionProps(handler, reason ?? undefined) };
+  const props = actionProps(handler, reason ?? undefined, "size-7");
   return (
     <Button
       type="button"
       variant="ghost"
       size="icon"
-      className={cn("size-7", className)}
       aria-label={`Comment on ${path}`}
       aria-expanded={open}
       title={handler ? `Comment on ${path} as a whole` : props.title}
@@ -318,7 +302,7 @@ export function FileCommentButton({
 }
 
 /** The form of a comment on a file as a whole, under the file's header. */
-export function FileCommentForm({ path, base }: { path: string; base: string }) {
+export function FileCommentForm({ path }: { path: string }) {
   const open = useCommentState((state) => state.forms.has(formKey({ kind: "file", path })));
   const limits = useComments()?.limits;
   if (!open) return null;
@@ -331,15 +315,14 @@ export function FileCommentForm({ path, base }: { path: string; base: string }) 
       <CommentForm
         target={{ kind: "file", path }}
         label={`${path} as a whole`}
-        base={base}
-        single={{ label: "Comment", unavailable: limits?.single ?? null }}
+        single={{ label: "Comment", unavailable: limits?.pending ?? null }}
       />
     </div>
   );
 }
 
 /** The box for a comment on the pull request as a whole, at the end of the conversation. */
-export function NewComment({ base }: { base: string }) {
+export function NewComment() {
   const comments = useComments();
   if (!comments) return null;
   return (
@@ -347,7 +330,6 @@ export function NewComment({ base }: { base: string }) {
       <CommentForm
         target={{ kind: "overview" }}
         label="the pull request"
-        base={base}
         single={{ label: "Comment" }}
         autoFocus={false}
       />

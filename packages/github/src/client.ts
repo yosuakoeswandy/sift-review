@@ -239,11 +239,16 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
     return rest(first, (after) => listPage<T>(pr, list, after));
   }
 
-  /** A mutation. What GitHub refuses is said in words that fit a write. */
-  async function write<T>(mutation: string, variables: Record<string, unknown>): Promise<T> {
-    return graphql<T>(mutation, variables).catch((error: unknown) => {
+  /** A request of a write. What GitHub refuses is said in words that fit a write. */
+  function refused<T>(request: Promise<T>): Promise<T> {
+    return request.catch((error: unknown) => {
       throw writeRefusal(error);
     });
+  }
+
+  /** A mutation, or a query a write needs. */
+  function write<T>(mutation: string, variables: Record<string, unknown>): Promise<T> {
+    return refused(graphql<T>(mutation, variables));
   }
 
   async function threadCounts(pr: q.GqlPullRequestRow): Promise<q.GqlThreadCount[]> {
@@ -498,8 +503,8 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
                   start_side: place.side,
                 }),
             };
-      const response = await octokit
-        .request("POST /repos/{owner}/{repo}/pulls/{pull_number}/comments", {
+      const response = await refused(
+        octokit.request("POST /repos/{owner}/{repo}/pulls/{pull_number}/comments", {
           owner: pr.owner,
           repo: pr.name,
           pull_number: pr.number,
@@ -507,39 +512,36 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
           path: place.path,
           body,
           ...at,
-        })
-        .catch((error: unknown) => {
-          throw writeRefusal(error);
-        });
+        }),
+      );
       return response.data.node_id;
     },
 
     async replyToThread(threadId, body) {
       // GitHub replies to a comment of the thread, named by its number.
-      const data = await graphql<{
+      const data = await write<{
         node: {
           comments: { nodes: ({ databaseId: number | null } | null)[] | null } | null;
           pullRequest: { number: number; repository: { name: string; owner: { login: string } } };
         } | null;
-      }>(q.THREAD_FOR_REPLY, { id: threadId }).catch((error: unknown) => {
-        throw writeRefusal(error);
-      });
+      }>(q.THREAD_FOR_REPLY, { id: threadId });
       const thread = data.node;
       const first = present(thread?.comments?.nodes)[0]?.databaseId;
       if (!thread || !first)
         throw new GitHubError("not-found", "GitHub has no such thread any more.");
       const { pullRequest } = thread;
-      await octokit
-        .request("POST /repos/{owner}/{repo}/pulls/{pull_number}/comments/{comment_id}/replies", {
-          owner: pullRequest.repository.owner.login,
-          repo: pullRequest.repository.name,
-          pull_number: pullRequest.number,
-          comment_id: first,
-          body,
-        })
-        .catch((error: unknown) => {
-          throw writeRefusal(error);
-        });
+      await refused(
+        octokit.request(
+          "POST /repos/{owner}/{repo}/pulls/{pull_number}/comments/{comment_id}/replies",
+          {
+            owner: pullRequest.repository.owner.login,
+            repo: pullRequest.repository.name,
+            pull_number: pullRequest.number,
+            comment_id: first,
+            body,
+          },
+        ),
+      );
     },
 
     async setThreadResolved(threadId, resolved) {

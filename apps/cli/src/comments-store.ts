@@ -4,7 +4,7 @@
 import type { DraftComment, LinePlace } from "@sift/api-types";
 import type { DiffFile } from "@sift/diff";
 import { and, eq, inArray } from "drizzle-orm";
-import { commentLines, keptLines, sameLines } from "./comment-lines.ts";
+import { commentLines, keptLines, sameLines, singleLineStart } from "./comment-lines.ts";
 import type { Db } from "./db/open.ts";
 import { draftComments } from "./db/schema.ts";
 
@@ -25,7 +25,8 @@ export function fits(row: DraftRow, head: HeadDiff): boolean {
   return head.files !== null && sameLines(commentLines(head.files, row), row.lines);
 }
 
-function rowsOf(db: Db, pullRequestId: number, userLogin: string): DraftRow[] {
+/** This person's drafts as stored, oldest first, to send with a review. */
+export function draftRows(db: Db, pullRequestId: number, userLogin: string): DraftRow[] {
   return db
     .select()
     .from(draftComments)
@@ -43,7 +44,7 @@ export function draftsOf(
   userLogin: string,
   head: HeadDiff,
 ): DraftComment[] {
-  return rowsOf(db, pullRequestId, userLogin).map((row) => ({
+  return draftRows(db, pullRequestId, userLogin).map((row) => ({
     id: row.id,
     path: row.path,
     side: row.side,
@@ -57,9 +58,6 @@ export function draftsOf(
     updatedAt: row.updatedAt.toISOString(),
   }));
 }
-
-/** This person's drafts as stored, to send with a review. */
-export const draftRows = rowsOf;
 
 /** A place's lines in the diff, as stored with a draft; null when the diff does not show them. */
 export function placeLines(files: readonly DiffFile[], place: LinePlace) {
@@ -143,6 +141,4 @@ export function deleteDrafts(db: Db, ids: readonly number[]): void {
   if (ids.length > 0) db.delete(draftComments).where(inArray(draftComments.id, ids)).run();
 }
 
-/** A range of one line is one line. */
-const startOf = (place: LinePlace) =>
-  place.startLine !== null && place.startLine < place.line ? place.startLine : null;
+const startOf = (place: LinePlace) => singleLineStart(place.startLine, place.line);

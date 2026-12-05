@@ -70,16 +70,18 @@ export function ThreadBody({ thread, base }: { thread: ReviewThread; base: strin
   const replying = useCommentState((state) => state.forms.has(formKey(target)));
   const resolving = useCommentState((state) => state.busy.has(resolveKey(thread.id)));
   const resolveError = useCommentState((state) => state.errors.get(resolveKey(thread.id)) ?? null);
-  const single = comments?.limits.single ?? null;
+  const single = comments?.limits.pending ?? null;
   const reply = actionProps(
     comments && single === null ? () => comments.actions.open(target) : undefined,
     single ?? undefined,
+    "h-8 min-w-0 flex-[1_1_200px] cursor-text rounded-md border border-input bg-background px-3 text-left text-[13px] text-muted-foreground disabled:opacity-60",
   );
   const resolve = actionProps(
     comments && !resolving
       ? () => comments.actions.setResolved(thread.id, !thread.isResolved)
       : undefined,
     resolving ? "Sending…" : undefined,
+    "h-8",
   );
   return (
     <div className="flex flex-col gap-3 p-3">
@@ -93,29 +95,15 @@ export function ThreadBody({ thread, base }: { thread: ReviewThread; base: strin
         <CommentForm
           target={target}
           label={`a reply in the thread on ${thread.path}`}
-          base={base}
           single={{ label: "Reply", unavailable: single }}
           className="-mx-2.5 rounded-md border p-2.5"
         />
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className={cn(
-              "h-8 min-w-0 flex-[1_1_200px] cursor-text rounded-md border border-input bg-background px-3 text-left text-[13px] text-muted-foreground disabled:opacity-60",
-              reply.className,
-            )}
-            {...reply}
-          >
+          <button type="button" {...reply}>
             Reply…
           </button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className={cn("h-8", resolve.className)}
-            {...resolve}
-          >
+          <Button type="button" variant="outline" size="sm" {...resolve}>
             {thread.isResolved ? "Unresolve" : "Resolve"}
           </Button>
         </div>

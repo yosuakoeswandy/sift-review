@@ -26,7 +26,7 @@ import {
 import type { PrParams } from "@/components/pull-request/files-link";
 import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
-import { NOT_CURRENT, useLineCommenting, useSelectedLines } from "@/lib/comments";
+import { useLineCommenting, useSelectedLines } from "@/lib/comments";
 import type { FileView } from "@/lib/files-view";
 import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
 
@@ -153,7 +153,7 @@ export const FileCard = memo(function FileCard({
         </div>
         <StatusTag status={file.status} />
         <CopyButton text={path} label="Copy file path" />
-        <FileCommentButton path={path} unavailable={commentable ? null : NOT_CURRENT} />
+        <FileCommentButton path={path} unavailable={commenting.unavailable ?? null} />
         <LineCounts additions={file.additions} deletions={file.deletions} />
         <ViewedCheckbox
           viewed={viewed}
@@ -169,7 +169,7 @@ export const FileCard = memo(function FileCard({
           <WriteError>The viewed mark was not changed. {viewedError}</WriteError>
         )}
       </div>
-      <FileCommentForm path={path} base={base} />
+      <FileCommentForm path={path} />
       {open && (
         <div className="border-t">
           {looseThreads.length > 0 && (

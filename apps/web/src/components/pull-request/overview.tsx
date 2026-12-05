@@ -268,7 +268,7 @@ function Comments({
           <ThreadCard key={item.id} thread={item.thread} base={pr.url} params={params} />
         ),
       )}
-      <NewComment base={pr.url} />
+      <NewComment />
     </section>
   );
 }

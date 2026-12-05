@@ -408,7 +408,7 @@ function ThreadLink({
 /** The comment that opens a thread on the decision's primary anchor. */
 function DiscussForm({ view }: { view: DecisionView }) {
   const anchor = view.anchors[0];
-  const base = useComments()?.base ?? "";
+  const pending = useComments()?.limits.pending ?? null;
   if (!anchor) return null;
   return (
     <div className="rounded-md border bg-background">
@@ -422,8 +422,7 @@ function DiscussForm({ view }: { view: DecisionView }) {
       <CommentForm
         target={{ kind: "discuss", decisionId: view.decision.id }}
         label={`decision ${view.number}, at ${anchor.name} ${anchor.linesText}`}
-        base={base}
-        single={{ label: "Start the thread" }}
+        single={{ label: "Start the thread", unavailable: pending }}
       />
     </div>
   );
@@ -536,9 +535,7 @@ function ActionButton({
   busy?: boolean;
   children: ReactNode;
 }) {
-  const { className, ...props } = busy
-    ? { className: "", disabled: true }
-    : { className: "", ...actionProps(onClick) };
+  const { className, ...props } = busy ? { className: "", disabled: true } : actionProps(onClick);
   return (
     <Button
       variant="outline"
@@ -569,7 +566,7 @@ function Choice({
 }) {
   const { className, ...props } = busy
     ? { className: "", disabled: true }
-    : { className: "", title, ...actionProps(onClick, unavailable) };
+    : { title, ...actionProps(onClick, unavailable) };
   return (
     <button
       type="button"

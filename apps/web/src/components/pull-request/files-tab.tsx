@@ -13,7 +13,7 @@ import { AttentionLabel } from "@/components/pull-request/file-parts";
 import { FileTree } from "@/components/pull-request/file-tree";
 import type { PrParams } from "@/components/pull-request/files-link";
 import { useArrival, useJump } from "@/components/pull-request/jump";
-import { ReviewButton } from "@/components/pull-request/review-panel";
+import { PendingReviewNotice, ReviewButton } from "@/components/pull-request/review-panel";
 import { Walkthrough } from "@/components/pull-request/walkthrough";
 import { Button } from "@/components/ui/button";
 import { useCommentState, useComments, useShownDrafts } from "@/lib/comments";
@@ -154,20 +154,8 @@ function DiffNotices({ pr, shown }: { pr: PrDetail; shown: ShownDiff }) {
   return (
     <>
       <MovingNotice pr={pr} />
-      {pr.pendingReview && shown.threads && (
-        <Notice>
-          You have a review on GitHub that is not submitted yet. GitHub takes no other review,
-          comment on lines or reply from you until you submit or discard it there; comments you add
-          to the review here wait in Sift.{" "}
-          <a
-            href={pr.pendingReview.url}
-            target="_blank"
-            rel="noreferrer"
-            className="font-medium underline underline-offset-[3px]"
-          >
-            Your pending review on GitHub
-          </a>
-        </Notice>
+      {shown.threads && (
+        <PendingReviewNotice pr={pr} extra="Comments you add to the review here wait in Sift." />
       )}
       {notice && <ShownDiffNotice notice={notice} />}
       {!diff && notice?.kind !== "unavailable" && (

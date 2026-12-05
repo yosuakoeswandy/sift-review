@@ -19,7 +19,8 @@ interface Writes<T> {
   run: (key: string, value: T, write: () => Promise<void>) => void;
 }
 
-const without = <T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<string, T> => {
+/** The map without one key; the same map when it does not have it. */
+export const without = <K, V>(map: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> => {
   if (!map.has(key)) return map;
   const next = new Map(map);
   next.delete(key);
@@ -118,7 +119,7 @@ export const DISCUSS_STALE =
 export function useDecisionAnswering(
   pr: PrDetail,
   viewer: string | null,
-  comments: Comments | null = null,
+  comments: Comments | null,
 ): DecisionAnswering {
   const queryClient = useQueryClient();
   const { triage: prTriage, author } = pr;
@@ -183,17 +184,18 @@ export function useDecisionAnswering(
       const chosen = answer.reviewer?.response?.answer;
       const decision = prTriage.triage.decisions.find((one) => one.id === decisionId);
       const discussUnavailable =
-        prTriage.diff.headSha !== head.sha ? DISCUSS_STALE : (comments?.limits.single ?? undefined);
+        prTriage.diff.headSha !== head.sha
+          ? DISCUSS_STALE
+          : (comments?.limits.pending ?? undefined);
+      const onAgree = () => send(chosen === "agree" ? null : "agree");
+      if (chosen === "discuss") return { onAgree, onDiscuss: () => send(null) };
+      if (!comments || !decision || discussUnavailable !== undefined) {
+        return { onAgree, discussUnavailable };
+      }
+      const quoted = `> ${decision.title}\n\n`;
       return {
-        onAgree: () => send(chosen === "agree" ? null : "agree"),
-        ...(chosen === "discuss"
-          ? { onDiscuss: () => send(null) }
-          : comments && decision && discussUnavailable === undefined
-            ? {
-                onDiscuss: () =>
-                  comments.actions.open({ kind: "discuss", decisionId }, `> ${decision.title}\n\n`),
-              }
-            : { discussUnavailable }),
+        onAgree,
+        onDiscuss: () => comments.actions.open({ kind: "discuss", decisionId }, quoted),
       };
     },
     [answers, prTriage, viewer, role, run, repo, number, queryClient, comments, head.sha],

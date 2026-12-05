@@ -308,6 +308,18 @@ describe("a comment sent at once", () => {
     expect(draftRows()).toEqual([]);
   });
 
+  it("discards the draft it replaces once GitHub has it, and only then", async () => {
+    const { drafts } = await ok<DraftsResponse>(addDraft(pricing));
+    const id = drafts[0]?.id;
+    fake.github.commentError = new GitHubError("unavailable", "GitHub could not be reached.");
+    await refused(thread({ ...pricing, replacesDraft: id }), 502);
+    expect(draftRows()).toHaveLength(1);
+    fake.github.commentError = null;
+    const pr = await ok<PrDetail>(thread({ ...pricing, replacesDraft: id }));
+    expect(pr.drafts).toEqual([]);
+    expect(pr.threads).toHaveLength(1);
+  });
+
   it("goes on a file as a whole, and on a removed line", async () => {
     await ok(thread({ path: "docs/pricing.md", line: null, startLine: null, body: "File" }));
     const pr = await ok<PrDetail>(thread({ side: "LEFT", line: 19, startLine: null, body: "Old" }));

@@ -20,14 +20,34 @@ const EVENTS: { value: ReviewEvent; label: string; help: string }[] = [
   { value: "request-changes", label: "Request changes", help: "Feedback that must be addressed." },
 ];
 
+/** The person's pending review on GitHub, which stops what GitHub refuses meanwhile. */
+export function PendingReviewNotice({ pr, extra }: { pr: PrDetail; extra?: string }) {
+  const pending = useComments()?.limits.pending;
+  if (!pr.pendingReview || !pending) return null;
+  return (
+    <Notice>
+      {pending}
+      {extra && ` ${extra}`}{" "}
+      <a
+        href={pr.pendingReview.url}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1 font-medium underline underline-offset-[3px]"
+      >
+        Your pending review on GitHub
+        <ExternalLink aria-hidden="true" className="size-3" />
+      </a>
+    </Notice>
+  );
+}
+
 export function ReviewButton({ pr, params }: { pr: PrDetail; params: PrParams }) {
   const comments = useComments();
   const [open, setOpen] = useState(false);
   const pending = pr.drafts.length;
   if (!comments) {
-    const { className, ...props } = { className: "", ...actionProps(undefined) };
     return (
-      <Button size="sm" className={className} {...props}>
+      <Button size="sm" {...actionProps(undefined)}>
         Review changes
       </Button>
     );
@@ -77,7 +97,7 @@ function ReviewPanel({
   const outdated = pr.drafts.filter((draft) => draft.outdated);
   const ready = pr.drafts.length - outdated.length;
   const blocked =
-    limits.review ??
+    limits.pending ??
     (outdated.length > 0 ? "Move or discard the comments on lines that changed first." : null) ??
     (event !== "comment" ? limits.approve : null) ??
     (event !== "approve" && ready === 0 && text.trim() === ""
@@ -87,31 +107,15 @@ function ReviewPanel({
   const submit = async () => {
     if (await actions.submitReview(event)) onDone();
   };
-  const { className, ...props } = {
-    className: "",
-    ...actionProps(
-      blocked === null && !busy ? () => void submit() : undefined,
-      blocked ?? "Sending…",
-    ),
-  };
+  const props = actionProps(
+    blocked === null && !busy ? () => void submit() : undefined,
+    blocked ?? "Sending…",
+  );
 
   return (
     <>
       <h2 className="m-0 text-[15px] font-semibold tracking-[-0.01em]">Finish your review</h2>
-      {pr.pendingReview && (
-        <Notice>
-          {limits.review}{" "}
-          <a
-            href={pr.pendingReview.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 font-medium underline underline-offset-[3px]"
-          >
-            Your pending review on GitHub
-            <ExternalLink aria-hidden="true" className="size-3" />
-          </a>
-        </Notice>
-      )}
+      <PendingReviewNotice pr={pr} />
       <p className="m-0 text-[13px] text-muted-foreground">
         {ready === 0
           ? "No comments on lines in this review."
@@ -163,7 +167,7 @@ function ReviewPanel({
             {blocked}
           </span>
         )}
-        <Button type="button" size="sm" className={className} {...props}>
+        <Button type="button" size="sm" {...props}>
           Submit review
         </Button>
       </div>

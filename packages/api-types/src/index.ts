@@ -447,6 +447,8 @@ export interface ThreadInput {
   startLine: number | null;
   body: string;
   headSha: string;
+  /** A draft of the person's that this comment replaces, discarded once GitHub has it. */
+  replacesDraft?: number | null;
 }
 
 /**

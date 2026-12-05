@@ -25,7 +25,7 @@ import {
 import { api, ApiRequestError } from "@/lib/api";
 import { isAuthor } from "@/lib/pr-view";
 import { inboxQuery, pullRequestKey } from "@/lib/queries";
-import { replacePage } from "@/lib/review-writes";
+import { replacePage, without } from "@/lib/review-writes";
 
 /** Where a form is and what it sends. */
 export type FormTarget =
@@ -145,22 +145,17 @@ function restore(storageKey: string | null): Partial<CommentState> {
 }
 
 const with_ = <K, V>(map: ReadonlyMap<K, V>, key: K, value: V) => new Map(map).set(key, value);
-const without = <K, V>(map: ReadonlyMap<K, V>, key: K) => {
-  if (!map.has(key)) return map;
-  const next = new Map(map);
-  next.delete(key);
-  return next;
-};
 
 // ---------------------------------------------------------------------------
 // What the page can do
 
 /** Why the person cannot write somewhere, in words they can act on; null when they can. */
 export interface CommentLimits {
-  /** For comments sent at once, replies and Discuss. */
-  single: string | null;
-  /** For submitting the review. */
-  review: string | null;
+  /**
+   * While the person has a pending review on GitHub: GitHub then takes no
+   * comment sent at once, reply, Discuss or review from them.
+   */
+  pending: string | null;
   /** For approving or requesting changes. */
   approve: string | null;
 }
@@ -396,11 +391,15 @@ export function useCommentsOf(pr: PrDetail, viewer: string | null): Comments {
                       });
                 await drafts(answer.drafts);
               } else {
-                await page(await api.addThread(repo, number, { ...target.place, body, headSha }));
-                // Sent at once, it is no longer a draft that waits to be moved.
-                if (target.moving !== null) {
-                  await drafts((await api.deleteDraft(repo, number, target.moving)).drafts);
-                }
+                // Sent at once, a draft being moved is discarded with it.
+                await page(
+                  await api.addThread(repo, number, {
+                    ...target.place,
+                    body,
+                    headSha,
+                    replacesDraft: target.moving,
+                  }),
+                );
               }
               break;
             case "file":
@@ -466,7 +465,7 @@ export function useCommentsOf(pr: PrDetail, viewer: string | null): Comments {
     const own = isAuthor({ author: pr.author }, viewer)
       ? "GitHub does not let you approve or request changes on your own pull request."
       : null;
-    return { single: pending, review: pending, approve: own };
+    return { pending, approve: own };
   }, [pr.pendingReview, pr.author, viewer]);
 
   const base = pr.url;
@@ -481,7 +480,7 @@ export const NOT_CURRENT =
   "Comments go on the current diff. Show it to comment: these lines may not be there any more.";
 
 /** What the add-comment buttons of one file do. */
-export function useLineCommenting(path: string, commentable: boolean): LineCommentingHandlers {
+export function useLineCommenting(path: string, commentable: boolean): LineCommenting {
   const comments = useComments();
   const actions = comments?.actions;
   return useMemo(() => {
@@ -496,29 +495,49 @@ export function useLineCommenting(path: string, commentable: boolean): LineComme
   }, [actions, commentable, path]);
 }
 
-export interface LineCommentingHandlers {
+/** What the add-comment buttons of a file's lines do. */
+export interface LineCommenting {
+  /**
+   * Open a comment on a line. `from` is where a drag started, on the same
+   * side; `extend` is a shift-click, which widens the comment opened last.
+   */
   onAdd?: (
     side: LinePlace["side"],
     line: number,
     how: { from: number | null; extend: boolean },
   ) => void;
+  /** Why comments cannot be added here; without it a missing `onAdd` says "not yet". */
   unavailable?: string;
 }
 
-/** The lines of a file that an open form of lines is about. */
+const NO_LINES: ReadonlySet<DiffLine> = new Set();
+
+/**
+ * The lines of a file that an open form of lines is about. A file draws
+ * again only when its own forms change, not when another file's do.
+ */
 export function useSelectedLines(file: DiffFile | null | undefined): ReadonlySet<DiffLine> {
-  const forms = useCommentState((state) => state.forms);
-  return useMemo(() => {
-    const lines = new Set<DiffLine>();
-    if (!file) return lines;
-    for (const target of forms.values()) {
-      if (target.kind !== "line" || target.place.path !== file.path) continue;
+  const path = file?.path;
+  // A string, so that the store's other changes leave it equal.
+  const places = useCommentState((state) => {
+    let out = "";
+    for (const target of state.forms.values()) {
+      if (target.kind !== "line" || target.place.path !== path) continue;
       const { side, line, startLine } = target.place;
-      const range = resolveRange(file, side, startLine ?? line, line);
+      out += `${side}:${startLine ?? line}:${line};`;
+    }
+    return out;
+  });
+  return useMemo(() => {
+    if (!file || places === "") return NO_LINES;
+    const lines = new Set<DiffLine>();
+    for (const place of places.split(";").filter(Boolean)) {
+      const [side, start, end] = place.split(":") as [LinePlace["side"], string, string];
+      const range = resolveRange(file, side, Number(start), Number(end));
       if (range.ok) for (const one of range.lines) lines.add(one);
     }
     return lines;
-  }, [file, forms]);
+  }, [file, places]);
 }
 
 const NO_DRAFTS: readonly DraftComment[] = [];

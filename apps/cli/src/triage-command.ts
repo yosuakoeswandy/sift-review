@@ -9,6 +9,7 @@ import { openStore } from "./db/open.ts";
 import { GitHubAccess } from "./github-access.ts";
 import { dataPaths, resolveDataDir } from "./paths.ts";
 import { runTriage, type Progress, type TriageDeps, type TriageTarget } from "./triage/run.ts";
+import { plural } from "./words.ts";
 
 export const TRIAGE_HELP = `Usage: sift triage <pull request> [options]
 
@@ -63,8 +64,6 @@ function duration(ms: number): string {
   const s = seconds % 60;
   return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
 }
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Prints progress: a line per phase, and while the agent works a line that keeps time. */
 class Reporter {

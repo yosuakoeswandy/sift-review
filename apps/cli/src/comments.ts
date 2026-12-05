@@ -7,7 +7,6 @@ import type {
   DraftComment,
   DraftCommentEdit,
   DraftCommentInput,
-  LinePlace,
   PrDetail,
   ReviewInput,
   ThreadInput,
@@ -26,8 +25,12 @@ import {
 } from "./comments-store.ts";
 import type { Store } from "./db/open.ts";
 import type { pullRequests } from "./db/schema.ts";
-import type { CurrentPullRequest, PullRequestDetails } from "./pull-request-detail.ts";
-import { readTriage } from "./triage-read.ts";
+import {
+  triagedFiles,
+  type CurrentPullRequest,
+  type HeadFiles,
+  type PullRequestDetails,
+} from "./pull-request-detail.ts";
 import {
   decisionOf,
   markReviewed,
@@ -35,9 +38,7 @@ import {
   storeDiscussion,
   triageToChange,
 } from "./review-marks.ts";
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+import { plural, sameName } from "./words.ts";
 
 const EVENTS = {
   comment: "COMMENT",
@@ -67,14 +68,14 @@ function sameHead(current: CurrentPullRequest, headSha: string): void {
 }
 
 /** The diff of the head, which a comment on lines needs. */
-function filesOf(current: CurrentPullRequest) {
-  if (current.files === null) {
+function filesOf(head: HeadFiles) {
+  if (head.files === null) {
     throw new RefusedError(
       502,
-      `The diff could not be read, so Sift cannot check the lines. ${current.filesError ?? ""}`.trim(),
+      `The diff could not be read, so Sift cannot check the lines. ${head.error ?? ""}`.trim(),
     );
   }
-  return current.files;
+  return head.files;
 }
 
 function notInDiff(place: { path: string }): never {
@@ -101,7 +102,8 @@ export class Comments {
     const { owner, name, number } = target;
     return this.#details.current(owner, name, number, false, async (current) => {
       sameHead(current, input.headSha);
-      const lines = placeLines(filesOf(current), input);
+      const head = await current.head();
+      const lines = placeLines(filesOf(head), input);
       if (lines === null) notInDiff(input);
       const { db } = this.#store;
       const login = current.viewer.login;
@@ -113,10 +115,7 @@ export class Comments {
         body: input.body,
         lines,
       });
-      return draftsOf(db, current.row.id, login, {
-        headSha: current.row.headSha,
-        files: current.files,
-      });
+      return draftsOf(db, current.row.id, login, head);
     });
   }
 
@@ -140,16 +139,11 @@ export class Comments {
     const { owner, name, number } = target;
     return this.#details.current(owner, name, number, false, async (current) => {
       sameHead(current, place.headSha);
-      const lines = placeLines(filesOf(current), place);
+      const head = await current.head();
+      const lines = placeLines(filesOf(head), place);
       if (lines === null) notInDiff(place);
-      updateDraft(db, id, {
-        body: edit.body,
-        moved: { place: placeOf(place), headSha: place.headSha, lines },
-      });
-      return draftsOf(db, pullRequestId, login, {
-        headSha: current.row.headSha,
-        files: current.files,
-      });
+      updateDraft(db, id, { body: edit.body, moved: { place, headSha: place.headSha, lines } });
+      return draftsOf(db, pullRequestId, login, head);
     });
   }
 
@@ -167,34 +161,50 @@ export class Comments {
   #drafts(target: PullTarget, pr: StoredPullRequest, login: string): DraftComment[] {
     const { db } = this.#store;
     const known = this.#details.lastDiff(target.owner, target.name, target.number);
-    const triage = known ? null : readTriage(db, pr.id, pr.headSha, login);
-    const files = triage?.diff.headSha === pr.headSha ? triage.diff.files : null;
-    return draftsOf(db, pr.id, login, known ?? { headSha: pr.headSha, files });
+    const head = known ?? { headSha: pr.headSha, files: triagedFiles(db, pr.id, pr.headSha) };
+    return draftsOf(db, pr.id, login, head);
   }
 
   // -------------------------------------------------------------------------
   // Sent to GitHub at once
 
-  /** A comment on lines, or on a file as a whole, sent as a thread of its own. */
-  async addThread(target: PullTarget, input: ThreadInput): Promise<PrDetail> {
+  /**
+   * Make a write to GitHub with the pull request as GitHub has it, then
+   * answer with the page read again.
+   */
+  async #write(
+    target: PullTarget,
+    fresh: boolean,
+    work: (current: CurrentPullRequest) => Promise<void>,
+  ): Promise<PrDetail> {
     const { owner, name, number } = target;
-    const before = await this.#details.current(owner, name, number, false, async (current) => {
-      sameHead(current, input.headSha);
-      if (commentLines(filesOf(current), input) === null) notInDiff(input);
-      const { line, startLine } = input;
-      await current.client.addThread(
-        { owner, name, number, headSha: input.headSha },
-        {
-          path: input.path,
-          side: input.side,
-          line,
-          startLine: line !== null && startLine !== null && startLine < line ? startLine : null,
-        },
-        input.body,
-      );
+    const before = await this.#details.current(owner, name, number, fresh, async (current) => {
+      await work(current);
       return current.pr;
     });
     return this.#details.afterWrite(owner, name, number, before);
+  }
+
+  /**
+   * A comment on lines, or on a file as a whole, sent as a thread of its own.
+   * A draft it replaces, one being moved, is discarded once GitHub has it.
+   */
+  async addThread(target: PullTarget, input: ThreadInput): Promise<PrDetail> {
+    const { owner, name, number } = target;
+    return this.#write(target, false, async (current) => {
+      sameHead(current, input.headSha);
+      if (commentLines(filesOf(await current.head()), input) === null) notInDiff(input);
+      const { path, side, line, startLine, body, replacesDraft } = input;
+      await current.client.addThread(
+        { owner, name, number, headSha: input.headSha },
+        { path, side, line, startLine },
+        body,
+      );
+      if (replacesDraft !== undefined && replacesDraft !== null) {
+        const draft = draftOf(this.#store.db, current.row.id, current.viewer.login, replacesDraft);
+        if (draft) deleteDrafts(this.#store.db, [draft.id]);
+      }
+    });
   }
 
   async reply(target: PullTarget, threadId: string, body: string): Promise<PrDetail> {
@@ -209,31 +219,25 @@ export class Comments {
     );
   }
 
-  async #onThread(
+  #onThread(
     target: PullTarget,
     threadId: string,
     write: (current: CurrentPullRequest) => Promise<void>,
   ): Promise<PrDetail> {
-    const { owner, name, number } = target;
-    const before = await this.#details.current(owner, name, number, false, async (current) => {
+    return this.#write(target, false, async (current) => {
       // Only threads of this pull request, so a route cannot reach another one.
       if (!current.pr.threads.some((thread) => thread.id === threadId)) {
         throw new RefusedError(404, "This pull request has no such thread. Reload the page.");
       }
       await write(current);
-      return current.pr;
     });
-    return this.#details.afterWrite(owner, name, number, before);
   }
 
   /** A comment on the pull request as a whole. */
   async addComment(target: PullTarget, body: string): Promise<PrDetail> {
-    const { owner, name, number } = target;
-    const before = await this.#details.current(owner, name, number, false, async (current) => {
-      await current.client.addComment(current.pr.snapshot.nodeId, body);
-      return current.pr;
-    });
-    return this.#details.afterWrite(owner, name, number, before);
+    return this.#write(target, false, (current) =>
+      current.client.addComment(current.pr.snapshot.nodeId, body),
+    );
   }
 
   /**
@@ -250,7 +254,7 @@ export class Comments {
     const { db } = this.#store;
     const sent = await this.#details.current(owner, name, number, false, async (current) => {
       const { row, viewer, pr } = current;
-      if (same(row.author.login, viewer.login)) {
+      if (sameName(row.author.login, viewer.login)) {
         throw new RefusedError(
           403,
           "You opened this pull request; reviewers discuss its decisions.",
@@ -273,7 +277,7 @@ export class Comments {
           path: anchor.path,
           side: anchor.side,
           line: anchor.endLine,
-          startLine: anchor.startLine < anchor.endLine ? anchor.startLine : null,
+          startLine: anchor.startLine,
         },
         body,
       );
@@ -316,13 +320,12 @@ export class Comments {
    * nothing lands on a line the person did not see.
    */
   async submitReview(target: PullTarget, input: ReviewInput): Promise<PrDetail> {
-    const { owner, name, number } = target;
     const { db } = this.#store;
-    const before = await this.#details.current(owner, name, number, true, async (current) => {
+    return this.#write(target, true, async (current) => {
       const { pr, row, viewer } = current;
       if (pr.pendingReview) throw writeProblem("pending-review");
       sameHead(current, input.headSha);
-      if (input.event !== "comment" && same(row.author.login, viewer.login)) {
+      if (input.event !== "comment" && sameName(row.author.login, viewer.login)) {
         throw writeProblem("own-pull-request");
       }
       const rows = draftRows(db, row.id, viewer.login);
@@ -330,7 +333,9 @@ export class Comments {
       if (input.event !== "approve" && rows.length === 0 && input.body.trim() === "") {
         throw new RefusedError(400, "Write what you think, or add comments to the review first.");
       }
-      const head = { headSha: row.headSha, files: current.files };
+      // Drafts of the head fit as they are; the diff is only read for older ones.
+      const older = rows.some((one) => one.headSha !== row.headSha);
+      const head = older ? await current.head() : { headSha: row.headSha, files: null };
       const moved = rows.filter((one) => !fits(one, head));
       if (moved.length > 0) {
         throw new RefusedError(
@@ -359,12 +364,6 @@ export class Comments {
         rows.map((one) => one.id),
       );
       markReviewed(db, row.id, viewer.login, row.headSha);
-      return pr;
     });
-    return this.#details.afterWrite(owner, name, number, before);
   }
-}
-
-function placeOf({ path, side, line, startLine }: LinePlace): LinePlace {
-  return { path, side, line, startLine };
 }

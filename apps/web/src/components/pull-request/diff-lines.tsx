@@ -4,6 +4,7 @@ import type { DiffHunk, DiffLine, DiffSide } from "@sift/api-types";
 import type { CSSProperties, ReactNode } from "react";
 import { useRef } from "react";
 import { actionProps } from "@/components/pull-request/not-yet";
+import type { LineCommenting } from "@/lib/comments";
 import { isTargetLine, splitRows, type FocusBand, type LineNotes } from "@/lib/files-view";
 import type { FilesTarget } from "@/lib/pr-view";
 import { cn } from "@/lib/utils";
@@ -36,15 +37,7 @@ export interface DiffRowsProps {
   selected?: ReadonlySet<DiffLine>;
 }
 
-export interface LineCommenting {
-  /**
-   * Open a comment on a line. `from` is where a drag started, on the same
-   * side; `extend` is a shift-click, which widens the comment opened last.
-   */
-  onAdd?: (side: DiffSide, line: number, how: { from: number | null; extend: boolean }) => void;
-  /** Why comments cannot be added here; without it a missing `onAdd` says "not yet". */
-  unavailable?: string;
-}
+export type { LineCommenting };
 
 /** Scrolls sideways in its own box; never widens the page. */
 export function DiffBox({
@@ -260,13 +253,8 @@ function AddComment({
   const number = side === "LEFT" ? line.oldLine : line.newLine;
   const button = useRef<HTMLButtonElement>(null);
   if (number === null) return null;
-  const { className, ...props } = {
-    className: "",
-    ...actionProps(
-      onAdd && (() => onAdd(side, number, { from: null, extend: false })),
-      unavailable,
-    ),
-  };
+  // The handlers below open the form; without `onAdd` the button is disabled and says why.
+  const off = onAdd ? null : actionProps(undefined, unavailable);
   // A drag from here to another line of the same side and the same box makes a range.
   const startDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (!onAdd || event.button !== 0) return;
@@ -300,16 +288,12 @@ function AddComment({
       ref={button}
       type="button"
       aria-label={`Add a comment on ${side === "LEFT" ? "old line" : "line"} ${number}`}
-      title={
-        onAdd
-          ? "Comment on this line. Drag, or shift-click another line, for several."
-          : props.title
-      }
+      title={off?.title ?? "Comment on this line. Drag, or shift-click another line, for several."}
+      disabled={off?.disabled}
       className={cn(
         "absolute inset-0 grid size-5 cursor-pointer place-items-center rounded-[5px] bg-info p-0 text-white opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100 disabled:bg-muted-foreground",
-        className,
+        off?.className,
       )}
-      {...props}
       onPointerDown={startDrag}
       onClick={(event) => {
         // A pointer is handled when it is let go; this is the keyboard's click.

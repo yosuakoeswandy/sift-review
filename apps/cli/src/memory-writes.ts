@@ -10,6 +10,8 @@ import {
   type GitHubClient,
   type PullRequestFull,
 } from "@sift/github";
+import { singleLineStart } from "./comment-lines.ts";
+import { sameName } from "./words.ts";
 
 export type CommentWrites = Pick<
   GitHubClient,
@@ -20,17 +22,15 @@ export interface MemoryWritesOptions {
   /** Every pull request there is. Changed in place. */
   pulls: () => PullRequestFull[];
   viewer: () => UserRef;
-  /** Whether the lines of a comment are in the pull request's diff; all are, without it. */
-  inDiff?: (pr: PullRequestFull, place: CommentPlace) => boolean;
+  /** Whether the lines of a comment are in the pull request's diff. */
+  inDiff: (pr: PullRequestFull, place: CommentPlace) => boolean;
   now?: () => Date;
 }
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function memoryWrites({
   pulls,
   viewer,
-  inDiff = () => true,
+  inDiff,
   now = () => new Date(),
 }: MemoryWritesOptions): CommentWrites {
   let next = 0;
@@ -74,8 +74,7 @@ export function memoryWrites({
       path: place.path,
       side: place.side,
       line: place.line,
-      startLine:
-        place.startLine !== null && place.startLine !== place.line ? place.startLine : null,
+      startLine: place.line === null ? null : singleLineStart(place.startLine, place.line),
       isResolved: false,
       isOutdated: false,
       comments: [comment(pr, body)],
@@ -91,8 +90,8 @@ export function memoryWrites({
       const pr = pulls().find(
         ({ snapshot }) =>
           snapshot.number === head.number &&
-          same(snapshot.repo.owner, head.owner) &&
-          same(snapshot.repo.name, head.name),
+          sameName(snapshot.repo.owner, head.owner) &&
+          sameName(snapshot.repo.name, head.name),
       );
       if (!pr) throw new GitHubError("not-found", "Not found on GitHub.", { status: 404 });
       noPending(pr);
@@ -123,7 +122,7 @@ export function memoryWrites({
       const pr = byId(pullRequestId);
       noPending(pr);
       const me = viewer();
-      if (review.event !== "COMMENT" && same(pr.snapshot.author.login, me.login)) {
+      if (review.event !== "COMMENT" && sameName(pr.snapshot.author.login, me.login)) {
         throw writeProblem("own-pull-request", { status: 422 });
       }
       // All or nothing, as GitHub does it.
@@ -137,7 +136,7 @@ export function memoryWrites({
       } as const;
       if (review.body.trim()) pr.comments.push(comment(pr, review.body, state[review.event]));
       const reviews = pr.snapshot.reviews;
-      const others = (users: UserRef[]) => users.filter((user) => !same(user.login, me.login));
+      const others = (users: UserRef[]) => users.filter((user) => !sameName(user.login, me.login));
       reviews.requestedReviewers = others(reviews.requestedReviewers);
       if (review.event !== "COMMENT") {
         reviews.approvedBy = others(reviews.approvedBy);

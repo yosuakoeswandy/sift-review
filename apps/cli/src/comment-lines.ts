@@ -3,23 +3,17 @@
 
 import type { DiffFile, DiffLine } from "@sift/diff";
 import { resolveRange } from "@sift/diff";
+import type { CommentPlace } from "@sift/github";
 
-export interface CommentLinesPlace {
-  path: string;
-  side: "LEFT" | "RIGHT";
-  /** Null for a comment on the file as a whole. */
-  line: number | null;
-  startLine: number | null;
-}
+/** The first line of a range as GitHub takes it: null for a range of one line. */
+export const singleLineStart = (startLine: number | null, line: number): number | null =>
+  startLine !== null && startLine < line ? startLine : null;
 
 /**
  * The lines of the diff that a comment covers: an empty list for a comment
  * on a file of the diff as a whole. Null when the diff does not show them.
  */
-export function commentLines(
-  files: readonly DiffFile[],
-  place: CommentLinesPlace,
-): DiffLine[] | null {
+export function commentLines(files: readonly DiffFile[], place: CommentPlace): DiffLine[] | null {
   const file = files.find((one) => one.path === place.path);
   if (!file) return null;
   if (place.line === null) return [];

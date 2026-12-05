@@ -13,6 +13,7 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "./db/open.ts";
 import { decisionResponses, type pullRequests, reviewMarks, type triages } from "./db/schema.ts";
 import { marksOf, responsesFor, shownTriage } from "./triage-read.ts";
+import { sameName } from "./words.ts";
 
 type PullRequestRow = typeof pullRequests.$inferSelect;
 type TriageRow = typeof triages.$inferSelect;
@@ -34,8 +35,6 @@ export class RefusedError extends Error {
     this.code = code;
   }
 }
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** The triage a change is for. It has to be the one the page shows, or the ids may mean something else. */
 export function triageToChange(db: Db, pr: PullRequestRow, triageId: number): TriageRow {
@@ -69,7 +68,7 @@ export function setResponse(
   const triage = triageToChange(db, pr, change.triageId);
   const decision = decisionOf(triage, decisionId);
 
-  const isAuthor = same(pr.author.login, login);
+  const isAuthor = sameName(pr.author.login, login);
   if (isAuthor && input.role !== "author") {
     throw new RefusedError(
       403,
