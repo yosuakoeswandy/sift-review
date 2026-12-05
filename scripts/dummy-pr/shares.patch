@@ -1,0 +1,518 @@
+From 464aa2e19d721911330c9e322b3349e9a666ad2b Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:51:21 +0700
+Subject: [PATCH 1/3] Split amounts by weights
+
+---
+ src/money.ts       | 34 ++++++++++++++++++++++++++++++----
+ test/money.test.ts | 33 ++++++++++++++++++++++++++++++++-
+ 2 files changed, 62 insertions(+), 5 deletions(-)
+
+diff --git a/src/money.ts b/src/money.ts
+index aa64c50..ff62c15 100644
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -19,9 +19,35 @@ export function formatAmount(cents: number, currency: string): string {
+  * left over go to the first parts, one each.
+  */
+ export function splitEvenly(total: number, parts: number): number[] {
+-  if (!Number.isInteger(total) || total < 0) throw new Error(`bad total ${total}`);
+   if (!Number.isInteger(parts) || parts < 1) throw new Error(`bad number of parts ${parts}`);
+-  const base = Math.floor(total / parts);
+-  const left = total - base * parts;
+-  return Array.from({ length: parts }, (_, i) => base + (i < left ? 1 : 0));
++  return splitByWeights(
++    total,
++    Array.from({ length: parts }, () => 1),
++  );
++}
++
++/**
++ * Splits a total in proportion to whole-number weights, adding up to it
++ * exactly. Each part first gets its share rounded down; the cents left over go
++ * one each to the parts that lost the most to rounding, and to earlier parts
++ * when that is a tie. With equal weights this is the same as splitEvenly.
++ */
++export function splitByWeights(total: number, weights: number[]): number[] {
++  if (!Number.isInteger(total) || total < 0) throw new Error(`bad total ${total}`);
++  if (weights.length === 0 || weights.some((w) => !Number.isInteger(w) || w < 1)) {
++    throw new Error(`bad weights ${weights.join(",")}`);
++  }
++  const sum = weights.reduce((a, b) => a + b, 0);
++  const parts = weights.map((weight) => Math.floor((total * weight) / sum));
++  // Compare remainders as integers: (total * weight) mod sum.
++  const order = weights
++    .map((weight, i) => ({ i, remainder: (total * weight) % sum }))
++    .sort((a, b) => b.remainder - a.remainder || a.i - b.i);
++  let left = total - parts.reduce((a, b) => a + b, 0);
++  for (const { i } of order) {
++    if (left === 0) break;
++    parts[i]! += 1;
++    left -= 1;
++  }
++  return parts;
+ }
+diff --git a/test/money.test.ts b/test/money.test.ts
+index 067e9a5..4209057 100644
+--- a/test/money.test.ts
++++ b/test/money.test.ts
+@@ -1,6 +1,6 @@
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { formatAmount, parseAmount, splitEvenly } from "../src/money.ts";
++import { formatAmount, parseAmount, splitByWeights, splitEvenly } from "../src/money.ts";
+ 
+ test("parseAmount reads whole and decimal amounts", () => {
+   assert.equal(parseAmount("12"), 1200);
+@@ -23,3 +23,34 @@ test("splitEvenly gives the leftover cents to the first parts", () => {
+   assert.deepEqual(splitEvenly(2, 3), [1, 1, 0]);
+   assert.deepEqual(splitEvenly(900, 3), [300, 300, 300]);
+ });
++
++test("splitByWeights splits in proportion", () => {
++  assert.deepEqual(splitByWeights(1000, [2, 1, 1]), [500, 250, 250]);
++  assert.deepEqual(splitByWeights(1000, [1, 2]), [333, 667]);
++});
++
++test("splitByWeights gives leftover cents to the largest remainders", () => {
++  // 100 * [1, 1, 1] / 3 leaves 1 cent; 101 * [2, 3] / 5 leaves remainders 2 and 3.
++  assert.deepEqual(splitByWeights(100, [1, 1, 1]), [34, 33, 33]);
++  assert.deepEqual(splitByWeights(101, [2, 3]), [40, 61]);
++});
++
++test("splitByWeights always adds up to the total", () => {
++  for (const total of [0, 1, 7, 999, 123457]) {
++    for (const weights of [[1], [1, 1], [3, 1, 2], [5, 7, 11, 13]]) {
++      const parts = splitByWeights(total, weights);
++      assert.equal(
++        parts.reduce((a, b) => a + b, 0),
++        total,
++        `${total} by ${weights}`,
++      );
++    }
++  }
++});
++
++test("splitByWeights refuses zero, negative and fractional weights", () => {
++  assert.throws(() => splitByWeights(100, [1, 0]));
++  assert.throws(() => splitByWeights(100, [1, -1]));
++  assert.throws(() => splitByWeights(100, [1.5, 1]));
++  assert.throws(() => splitByWeights(100, []));
++});
+-- 
+2.47.1
+
+
+From 94e7da91f0f2065bba480808ca682d0a0aca7fa2 Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:51:21 +0700
+Subject: [PATCH 2/3] Let an expense be split by shares
+
+---
+ src/db.ts             |  3 +++
+ src/store.ts          | 34 +++++++++++++++++++++++-----------
+ src/validate.ts       | 39 +++++++++++++++++++++++++++++----------
+ test/api.test.ts      | 38 ++++++++++++++++++++++++++++++++++++++
+ test/balances.test.ts | 40 ++++++++++++++++++++++++++++++++++++----
+ 5 files changed, 129 insertions(+), 25 deletions(-)
+
+diff --git a/src/db.ts b/src/db.ts
+index 0a95381..96bb1dd 100644
+--- a/src/db.ts
++++ b/src/db.ts
+@@ -28,6 +28,9 @@ const MIGRATIONS = [
+      amount INTEGER NOT NULL CHECK (amount >= 0),
+      PRIMARY KEY (expense_id, member_id)
+    )`,
++  // How many shares of the expense a participant takes. Rows from before this
++  // migration were even splits, so 1 is right for them.
++  `ALTER TABLE expense_shares ADD COLUMN weight INTEGER NOT NULL DEFAULT 1 CHECK (weight > 0)`,
+ ];
+ 
+ export function openDb(path = ":memory:"): DatabaseSync {
+diff --git a/src/store.ts b/src/store.ts
+index 8afc05d..32f76ac 100644
+--- a/src/store.ts
++++ b/src/store.ts
+@@ -1,6 +1,6 @@
+ import type { DatabaseSync } from "node:sqlite";
+ import { transaction } from "./db.ts";
+-import { splitEvenly } from "./money.ts";
++import { splitByWeights } from "./money.ts";
+ 
+ export interface Member {
+   id: number;
+@@ -13,8 +13,8 @@ export interface Expense {
+   description: string;
+   amount: number;
+   createdAt: string;
+-  /** What each participant owes for this expense, in cents. */
+-  shares: { memberId: number; amount: number }[];
++  /** What each participant owes for this expense, in cents, and how many shares they took. */
++  shares: { memberId: number; amount: number; weight: number }[];
+ }
+ 
+ export interface Group {
+@@ -54,7 +54,7 @@ export function getGroup(db: DatabaseSync, id: number): Group | null {
+     )
+     .all(id) as unknown as Omit<Expense, "shares">[];
+   const shares = db.prepare(
+-    "SELECT member_id AS memberId, amount FROM expense_shares WHERE expense_id = ? ORDER BY member_id",
++    "SELECT member_id AS memberId, amount, weight FROM expense_shares WHERE expense_id = ? ORDER BY member_id",
+   );
+   const expenses = rows.map((row) => ({
+     ...row,
+@@ -63,25 +63,37 @@ export function getGroup(db: DatabaseSync, id: number): Group | null {
+   return { ...group, members, expenses };
+ }
+ 
++export interface Participant {
++  memberId: number;
++  /** Shares of the expense this member takes; 1 each is an even split. */
++  weight: number;
++}
++
+ /**
+- * Adds an expense split evenly between `participants`. Participants are put
+- * in member order first, so the leftover cents always go to the same people.
++ * Adds an expense split between `participants` in proportion to their
++ * weights. Participants are put in member order first, so the leftover cents
++ * always go to the same people.
+  */
+ export function addExpense(
+   db: DatabaseSync,
+   groupId: number,
+-  input: { paidBy: number; description: string; amount: number; participants: number[] },
++  input: { paidBy: number; description: string; amount: number; participants: Participant[] },
+ ): number {
+-  const participants = [...new Set(input.participants)].sort((a, b) => a - b);
+-  const amounts = splitEvenly(input.amount, participants.length);
++  const participants = [...input.participants].sort((a, b) => a.memberId - b.memberId);
++  const amounts = splitByWeights(
++    input.amount,
++    participants.map((p) => p.weight),
++  );
+   return transaction(db, () => {
+     const { lastInsertRowid } = db
+       .prepare("INSERT INTO expenses (group_id, paid_by, description, amount) VALUES (?, ?, ?, ?)")
+       .run(groupId, input.paidBy, input.description, input.amount);
+     const insertShare = db.prepare(
+-      "INSERT INTO expense_shares (expense_id, member_id, amount) VALUES (?, ?, ?)",
++      "INSERT INTO expense_shares (expense_id, member_id, amount, weight) VALUES (?, ?, ?, ?)",
++    );
++    participants.forEach((p, i) =>
++      insertShare.run(lastInsertRowid, p.memberId, amounts[i]!, p.weight),
+     );
+-    participants.forEach((memberId, i) => insertShare.run(lastInsertRowid, memberId, amounts[i]!));
+     return Number(lastInsertRowid);
+   });
+ }
+diff --git a/src/validate.ts b/src/validate.ts
+index ea539e5..ce61024 100644
+--- a/src/validate.ts
++++ b/src/validate.ts
+@@ -1,5 +1,8 @@
+ import { parseAmount } from "./money.ts";
+-import type { Group } from "./store.ts";
++import type { Group, Participant } from "./store.ts";
++
++/** The most shares one participant can take in one expense. */
++export const MAX_WEIGHT = 100;
+ 
+ export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+ 
+@@ -41,7 +44,12 @@ export function newGroup(
+ export function newExpense(
+   body: unknown,
+   group: Group,
+-): Result<{ paidBy: number; description: string; amount: number; participants: number[] }> {
++): Result<{
++  paidBy: number;
++  description: string;
++  amount: number;
++  participants: Participant[];
++}> {
+   if (!isObject(body)) return fail("expected a JSON object");
+   const memberIds = new Set(group.members.map((m) => m.id));
+   if (typeof body.paidBy !== "number" || !memberIds.has(body.paidBy)) {
+@@ -54,18 +62,29 @@ export function newExpense(
+   if (!Array.isArray(body.participants) || body.participants.length === 0) {
+     return fail("choose at least one participant");
+   }
+-  for (const id of body.participants) {
+-    if (typeof id !== "number" || !memberIds.has(id)) {
++  // A participant is a member id (one share) or { memberId, weight }.
++  const participants: Participant[] = [];
++  for (const raw of body.participants) {
++    const entry = typeof raw === "number" ? { memberId: raw, weight: 1 } : raw;
++    if (!isObject(entry) || typeof entry.memberId !== "number" || !memberIds.has(entry.memberId)) {
+       return fail("every participant must be a member of the group");
+     }
++    const weight = entry.weight;
++    if (
++      typeof weight !== "number" ||
++      !Number.isInteger(weight) ||
++      weight < 1 ||
++      weight > MAX_WEIGHT
++    ) {
++      return fail(`a participant's shares must be a whole number from 1 to ${MAX_WEIGHT}`);
++    }
++    if (participants.some((p) => p.memberId === entry.memberId)) {
++      return fail("a member is listed twice as a participant");
++    }
++    participants.push({ memberId: entry.memberId, weight });
+   }
+   return {
+     ok: true,
+-    value: {
+-      paidBy: body.paidBy,
+-      description: description.value,
+-      amount,
+-      participants: body.participants as number[],
+-    },
++    value: { paidBy: body.paidBy, description: description.value, amount, participants },
+   };
+ }
+diff --git a/test/api.test.ts b/test/api.test.ts
+index 4ca9fad..dd8ffcd 100644
+--- a/test/api.test.ts
++++ b/test/api.test.ts
+@@ -71,3 +71,41 @@ test("refuses a group with one member", async () => {
+   });
+   assert.equal(res.status, 400);
+ });
++
++test("splits an expense by shares", async () => {
++  const { body: group } = await call("POST", "/api/groups", {
++    name: "House",
++    currency: "EUR",
++    members: ["Max", "Nia", "Oz"],
++  });
++  const [max, nia, oz] = group.members.map((m: { id: number }) => m.id);
++  const res = await call("POST", `/api/groups/${group.id}/expenses`, {
++    paidBy: max,
++    description: "Rent",
++    amount: "1000",
++    participants: [{ memberId: max, weight: 2 }, nia, { memberId: oz, weight: 1 }],
++  });
++  assert.equal(res.status, 201);
++  assert.deepEqual(res.body.expenses[0].shares, [
++    { memberId: max, amount: 50000, weight: 2 },
++    { memberId: nia, amount: 25000, weight: 1 },
++    { memberId: oz, amount: 25000, weight: 1 },
++  ]);
++});
++
++test("refuses a share of zero", async () => {
++  const { body: group } = await call("POST", "/api/groups", {
++    name: "Zero",
++    currency: "EUR",
++    members: ["Pia", "Quin"],
++  });
++  const [pia, quin] = group.members.map((m: { id: number }) => m.id);
++  const res = await call("POST", `/api/groups/${group.id}/expenses`, {
++    paidBy: pia,
++    description: "Lunch",
++    amount: "10",
++    participants: [pia, { memberId: quin, weight: 0 }],
++  });
++  assert.equal(res.status, 400);
++  assert.match(res.body.error, /shares/);
++});
+diff --git a/test/balances.test.ts b/test/balances.test.ts
+index 5310fe3..f676819 100644
+--- a/test/balances.test.ts
++++ b/test/balances.test.ts
+@@ -4,6 +4,9 @@ import { balances, suggestTransfers } from "../src/balances.ts";
+ import { openDb } from "../src/db.ts";
+ import { addExpense, createGroup, getGroup } from "../src/store.ts";
+ 
++/** An even share. */
++const one = (memberId: number) => ({ memberId, weight: 1 });
++
+ function trip() {
+   const db = openDb();
+   const id = createGroup(db, { name: "Trip", currency: "EUR", members: ["Ana", "Ben", "Cy"] });
+@@ -17,9 +20,14 @@ test("balances add up to zero", () => {
+     paidBy: ana,
+     description: "Dinner",
+     amount: 1000,
+-    participants: [ana, ben, cy],
++    participants: [ana, ben, cy].map(one),
++  });
++  addExpense(db, id, {
++    paidBy: ben,
++    description: "Taxi",
++    amount: 300,
++    participants: [ben, cy].map(one),
+   });
+-  addExpense(db, id, { paidBy: ben, description: "Taxi", amount: 300, participants: [ben, cy] });
+   const list = balances(getGroup(db, id)!);
+   assert.deepEqual(list, [
+     { memberId: ana, amount: 666 },
+@@ -38,9 +46,14 @@ test("suggestTransfers settles everyone", () => {
+     paidBy: ana,
+     description: "Dinner",
+     amount: 1000,
+-    participants: [ana, ben, cy],
++    participants: [ana, ben, cy].map(one),
++  });
++  addExpense(db, id, {
++    paidBy: ben,
++    description: "Taxi",
++    amount: 300,
++    participants: [ben, cy].map(one),
+   });
+-  addExpense(db, id, { paidBy: ben, description: "Taxi", amount: 300, participants: [ben, cy] });
+   assert.deepEqual(suggestTransfers(balances(getGroup(db, id)!)), [
+     { from: cy, to: ana, amount: 483 },
+     { from: ben, to: ana, amount: 183 },
+@@ -51,3 +64,22 @@ test("a settled group needs no transfers", () => {
+   const { db, id } = trip();
+   assert.deepEqual(suggestTransfers(balances(getGroup(db, id)!)), []);
+ });
++
++test("a weighted expense moves balances in proportion", () => {
++  const { db, id, ana, ben, cy } = trip();
++  addExpense(db, id, {
++    paidBy: ana,
++    description: "Cabin",
++    amount: 1000,
++    participants: [
++      { memberId: ana, weight: 1 },
++      { memberId: ben, weight: 2 },
++      { memberId: cy, weight: 2 },
++    ],
++  });
++  assert.deepEqual(balances(getGroup(db, id)!), [
++    { memberId: ana, amount: 800 },
++    { memberId: ben, amount: -400 },
++    { memberId: cy, amount: -400 },
++  ]);
++});
+-- 
+2.47.1
+
+
+From 7534eafcaa7e4cd7792d45987c69a5d8e2d8d78f Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:51:22 +0700
+Subject: [PATCH 3/3] Choose shares per participant in the expense form
+
+---
+ CLAUDE.md        |  2 +-
+ README.md        |  2 +-
+ public/app.js    | 26 ++++++++++++++++++++++----
+ public/style.css | 10 ++++++++++
+ 4 files changed, 34 insertions(+), 6 deletions(-)
+
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 7672e7e..4951e51 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -1,7 +1,7 @@
+ # Tab
+ 
+ - Money is always an integer number of cents. Convert only at the edges (`parseAmount`, `formatAmount`).
+-- A split must add up exactly to the expense: the cents left over by rounding go to the first participants in member order.
++- A split must add up exactly to the expense. `splitByWeights` rounds every share down and gives the cents left over to the largest remainders, earlier participants in member order first.
+ - Schema changes are new entries at the end of `MIGRATIONS` in `src/db.ts`. Never edit an entry that has shipped.
+ - Every route validates its body in `src/validate.ts` and answers errors as `{ "error": "..." }` with status 400 or 404.
+ - Node runs the TypeScript directly: relative imports end in `.ts`, no enums.
+diff --git a/README.md b/README.md
+index 24a6601..299f068 100644
+--- a/README.md
++++ b/README.md
+@@ -3,7 +3,7 @@
+ Track shared expenses in a group (a trip, a flat, a dinner club) and see who owes whom.
+ 
+ - Create a group with its members and a currency.
+-- Add expenses: who paid, how much, and who shared it. Each expense is split evenly.
++- Add expenses: who paid, how much, and who shared it. Each expense is split evenly, or by shares (two shares pays twice as much as one).
+ - See each member's balance and the fewest transfers that would settle the group.
+ 
+ ## Running
+diff --git a/public/app.js b/public/app.js
+index 8e84417..f88b926 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -89,13 +89,22 @@ function expenseForm(group, onSaved) {
+     el(
+       "fieldset",
+       { className: "checks" },
+-      el("legend", {}, "Shared by"),
++      el("legend", {}, "Shared by (and how many shares each)"),
+       ...group.members.map((m) =>
+         el(
+           "label",
+-          {},
++          { className: "share" },
+           el("input", { type: "checkbox", name: "participants", value: m.id, checked: true }),
+           m.name,
++          el("input", {
++            type: "number",
++            name: `weight-${m.id}`,
++            value: 1,
++            min: 1,
++            max: 100,
++            step: 1,
++            ariaLabel: `Shares for ${m.name}`,
++          }),
+         ),
+       ),
+     ),
+@@ -111,7 +120,10 @@ function expenseForm(group, onSaved) {
+           description: data.get("description"),
+           amount: data.get("amount"),
+           paidBy: Number(data.get("paidBy")),
+-          participants: data.getAll("participants").map(Number),
++          participants: data.getAll("participants").map((id) => ({
++            memberId: Number(id),
++            weight: Number(data.get(`weight-${id}`)),
++          })),
+         }),
+       );
+     } catch (e) {
+@@ -121,6 +133,12 @@ function expenseForm(group, onSaved) {
+   return form;
+ }
+ 
++/** ", split 2:1:1" when the shares were not all equal; otherwise nothing. */
++function splitNote(expense) {
++  const weights = expense.shares.map((s) => s.weight);
++  return weights.every((w) => w === weights[0]) ? "" : `, split ${weights.join(":")}`;
++}
++
+ function groupPage(group) {
+   const name = (id) => group.members.find((m) => m.id === id)?.name ?? "?";
+   const fmt = (cents) => money(cents, group.currency);
+@@ -170,7 +188,7 @@ function groupPage(group) {
+                 "span",
+                 {},
+                 `${e.description} `,
+-                el("span", { className: "muted" }, `paid by ${name(e.paidBy)}`),
++                el("span", { className: "muted" }, `paid by ${name(e.paidBy)}${splitNote(e)}`),
+               ),
+               el("span", {}, fmt(e.amount)),
+             ),
+diff --git a/public/style.css b/public/style.css
+index dd11967..146c57f 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -87,3 +87,13 @@ li {
+   flex-wrap: wrap;
+   gap: 0.75rem;
+ }
++
++.share {
++  display: flex;
++  align-items: center;
++  gap: 0.35rem;
++}
++
++.share input[type="number"] {
++  width: 3.5rem;
++}
+-- 
+2.47.1
+
