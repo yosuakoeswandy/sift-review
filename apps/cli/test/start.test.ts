@@ -85,7 +85,7 @@ describe("start", () => {
     expect(health).toEqual({
       status: "ok",
       version: VERSION,
-      database: { status: "ok", path: running.paths.databaseFile, migrations: 2, error: null },
+      database: { status: "ok", path: running.paths.databaseFile, migrations: 1, error: null },
     });
     expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
@@ -165,7 +165,7 @@ describe("start", () => {
     expect(readFileSync(second.paths.configFile, "utf8")).toBe(edited);
     expect(second.store.db.select().from(schema.repos).all()).toHaveLength(1);
     const health = (await (await fetch(`${second.url}/api/health`)).json()) as HealthResponse;
-    expect(health.database.migrations).toBe(2);
+    expect(health.database.migrations).toBe(1);
   });
 
   it("refreshes the inbox by itself when told to poll", async () => {

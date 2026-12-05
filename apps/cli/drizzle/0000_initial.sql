@@ -36,6 +36,7 @@ CREATE TABLE `draft_comments` (
 	`start_line` integer,
 	`body` text NOT NULL,
 	`in_reply_to_thread_id` text,
+	`lines` text DEFAULT '[]' NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`pull_request_id`) REFERENCES `pull_requests`(`id`) ON UPDATE no action ON DELETE cascade
