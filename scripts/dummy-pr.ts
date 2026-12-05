@@ -196,8 +196,8 @@ function close(repo: string, dryRun: boolean): void {
       console.log(`Would close #${pr.number} (${pr.headRefName})`);
       continue;
     }
+    // gh reports the closed pull request and the deleted branch itself.
     run("gh", ["pr", "close", String(pr.number), "--repo", repo, "--delete-branch"]);
-    console.log(`Closed #${pr.number} and deleted ${pr.headRefName}`);
   }
 }
 
