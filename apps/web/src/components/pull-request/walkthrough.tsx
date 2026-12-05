@@ -11,6 +11,7 @@ import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
 import { useArrival, useJump } from "@/components/pull-request/jump";
 import { WalkthroughOutline } from "@/components/pull-request/walkthrough-outline";
 import { StepCard, type StepContext } from "@/components/pull-request/walkthrough-step";
+import { useShownDrafts } from "@/lib/comments";
 import { fileViews, threadsElsewhere } from "@/lib/files-view";
 import { plural } from "@/lib/format";
 import type { Viewed } from "@/lib/review-writes";
@@ -53,9 +54,10 @@ export function Walkthrough({
 }) {
   const threads = isCurrent ? pr.threads : NO_THREADS;
   const choice: DiffChoice = isCurrent ? "current" : "triaged";
+  const drafts = useShownDrafts(pr, isCurrent);
   const files = useMemo(
-    () => fileViews(diff, triage, decisions, threads),
-    [diff, triage, decisions, threads],
+    () => fileViews(diff, triage, decisions, threads, drafts),
+    [diff, triage, decisions, threads, drafts],
   );
   const walk = useMemo(() => walkthroughView(triage, files, decisions), [triage, files, decisions]);
   const homeless = useMemo(

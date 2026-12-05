@@ -4,6 +4,11 @@ import type { DiffLine } from "@sift/api-types";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { memo } from "react";
 import { ThreadCard, ThreadOnLine } from "@/components/pull-request/comment";
+import {
+  FileCommentButton,
+  FileCommentForm,
+  LineComments,
+} from "@/components/pull-request/comment-form";
 import { CopyButton } from "@/components/pull-request/copy-button";
 import { DecisionOnLines } from "@/components/pull-request/decision-card";
 import {
@@ -21,6 +26,7 @@ import {
 import type { PrParams } from "@/components/pull-request/files-link";
 import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
+import { NOT_CURRENT, useLineCommenting, useSelectedLines } from "@/lib/comments";
 import type { FileView } from "@/lib/files-view";
 import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
 
@@ -77,6 +83,8 @@ export const FileCard = memo(function FileCard({
   const id = fileId(index);
   const Chevron = open ? ChevronDown : ChevronRight;
   const toggleLabel = `${open ? "Collapse" : "Expand"} ${path}`;
+  const commenting = useLineCommenting(path, commentable);
+  const selected = useSelectedLines(file);
 
   const below = (line: DiffLine) => (
     <>
@@ -99,6 +107,7 @@ export const FileCard = memo(function FileCard({
       {notes.threads.get(line)?.map((thread) => (
         <ThreadOnLine key={thread.id} thread={thread} base={base} />
       ))}
+      <LineComments path={path} line={line} drafts={notes.drafts.get(line)} base={base} />
     </>
   );
 
@@ -144,6 +153,7 @@ export const FileCard = memo(function FileCard({
         </div>
         <StatusTag status={file.status} />
         <CopyButton text={path} label="Copy file path" />
+        <FileCommentButton path={path} unavailable={commentable ? null : NOT_CURRENT} />
         <LineCounts additions={file.additions} deletions={file.deletions} />
         <ViewedCheckbox
           viewed={viewed}
@@ -159,6 +169,7 @@ export const FileCard = memo(function FileCard({
           <WriteError>The viewed mark was not changed. {viewedError}</WriteError>
         )}
       </div>
+      <FileCommentForm path={path} base={base} />
       {open && (
         <div className="border-t">
           {looseThreads.length > 0 && (
@@ -188,7 +199,8 @@ export const FileCard = memo(function FileCard({
                     notes={notes}
                     target={target}
                     below={below}
-                    comments={commentable ? {} : undefined}
+                    comments={commenting}
+                    selected={selected}
                   />
                 </div>
               ))}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { PrDetail, SessionResponse } from "@sift/api-types";
+import type { DraftComment, PrDetail, SessionResponse } from "@sift/api-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -10,6 +10,7 @@ import { routeTree } from "../src/router";
 import {
   answer,
   commentOf,
+  HEAD,
   prOf,
   runOf,
   sampleTriage,
@@ -41,6 +42,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  // Open comment forms are kept for the tab's session.
+  sessionStorage.clear();
 });
 
 /** Answers a request that changes something. */
@@ -57,7 +60,8 @@ async function open(pr: PrDetail, viewer = "dnovak", query = "", write?: Write) 
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     if (init?.method && init.method !== "GET") {
       if (!write) throw new Error(`Unexpected ${init.method} ${path}`);
-      return Promise.resolve(write(path, JSON.parse(String(init.body)) as unknown));
+      const body = init.body === undefined ? undefined : (JSON.parse(String(init.body)) as unknown);
+      return Promise.resolve(write(path, body));
     }
     return Promise.resolve(Response.json(path === "/api/session" ? session : pr));
   });
@@ -70,6 +74,21 @@ async function open(pr: PrDetail, viewer = "dnovak", query = "", write?: Write) 
   );
   await screen.findByRole("heading", { level: 1 });
   await screen.findByRole("img", { name: new RegExp(`Signed in as ${viewer}`) });
+}
+
+/** On a diff that is not the head's, every control that comments is disabled and says why. */
+function expectNoComments() {
+  const buttons = [
+    ...screen.queryAllByRole<HTMLButtonElement>("button", { name: /^Add a comment on/ }),
+    ...screen.queryAllByRole<HTMLButtonElement>("button", { name: /^Comment on / }),
+  ];
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const button of buttons) {
+    expect([button.disabled, button.title]).toEqual([
+      true,
+      expect.stringMatching(/^Comments go on the current diff/),
+    ]);
+  }
 }
 
 const NASTY = '<script>alert("x")</script> **bold** [link](https://example.com) <b>b</b>';
@@ -170,13 +189,13 @@ describe("the walkthrough", () => {
     expect(document.querySelector('a[href="https://example.com"]')).toBeNull();
   });
 
-  it("has the controls that comment and discuss disabled, and ticks the steps that were viewed", async () => {
+  it("has the controls that comment and discuss, and ticks the steps that were viewed", async () => {
     const triage = triageOf(undefined, { viewedSteps: ["s2"] });
     const threads = [threadOf([commentOf("lena-b", "2026-11-24T10:00:00Z")])];
     await walk(prOf({ triage, threads }));
-    for (const name of ["Review changes", "Reply…", "Discuss", /^Add a comment on/]) {
+    for (const name of [/^Review changes/, "Reply…", "Resolve", "Discuss", /^Add a comment on/]) {
       for (const button of screen.getAllByRole<HTMLButtonElement>("button", { name })) {
-        expect([button.disabled, button.title]).toEqual([true, "Not available in Sift yet"]);
+        expect(button.disabled).toBe(false);
       }
     }
     for (const button of screen.getAllByRole<HTMLButtonElement>("button", { name: "Agree" })) {
@@ -219,7 +238,7 @@ describe("the walkthrough", () => {
     await walk(stalePr({ threads }), "&diff=triaged");
     screen.getByText(/This is not the current code/);
     expect([all("[data-step]"), all("[data-thread]")]).toEqual([10, 0]);
-    expect(all("button[aria-label^='Add a comment']")).toBe(0);
+    expectNoComments();
   });
 
   it("says how much is missing when the walkthrough is not complete, and keeps working", async () => {
@@ -267,13 +286,18 @@ describe("Files changed", () => {
     screen.getByRole("button", { name: "Collapse locales/fr.json" });
   });
 
-  it("has the controls that comment and discuss disabled", async () => {
+  it("has the controls that comment and discuss", async () => {
     await files(prOf({ threads: [threadOf([commentOf("lena-b", "2026-11-24T10:00:00Z")])] }));
-    for (const name of ["Review changes", "Reply…", "Discuss", /^Add a comment on/]) {
+    for (const name of [
+      /^Review changes/,
+      "Reply…",
+      "Resolve",
+      "Discuss",
+      /^Add a comment on/,
+      /^Comment on /,
+    ]) {
       const found = screen.getAllByRole<HTMLButtonElement>("button", { name });
-      for (const button of found) {
-        expect([button.disabled, button.title]).toEqual([true, "Not available in Sift yet"]);
-      }
+      for (const button of found) expect(button.disabled).toBe(false);
     }
   });
 
@@ -304,7 +328,8 @@ describe("Files changed", () => {
   it("draws threads only on the diff of the current head", async () => {
     const threads = [threadOf([commentOf("lena-b", "2026-11-24T10:00:00Z")])];
     await files(stalePr({ threads }), "&diff=triaged");
-    expect([all("[data-thread]"), all("button[aria-label^='Add a comment']")]).toEqual([0, 0]);
+    expect(all("[data-thread]")).toBe(0);
+    expectNoComments();
     await userEvent.click(screen.getByRole("link", { name: "Show the current diff" }));
     await waitFor(() => expect(all("[data-thread]")).toBe(1));
   });
@@ -445,7 +470,10 @@ describe("a decision card", () => {
     expect([agree.getAttribute("aria-pressed"), agree.disabled]).toEqual(["true", false]);
     expect(agree.title).toBe("Press again to withdraw your answer");
     const discuss = card.getByRole<HTMLButtonElement>("button", { name: "Discuss" });
-    expect([discuss.disabled, discuss.title]).toEqual([true, "Not available in Sift yet"]);
+    expect([discuss.disabled, discuss.title]).toEqual([
+      false,
+      "Open a thread on the decision's lines",
+    ]);
     expect(card.getByRole("link", { name: "totals.ts · line 55" }).getAttribute("href")).toBe(
       "/acme/shop/pull/88?tab=files#R55:src/orders/totals.ts",
     );
@@ -495,7 +523,7 @@ describe("a decision card", () => {
     );
     for (const name of ["Agree", "Discuss", "Confirm intended"]) {
       const button = screen.getByRole<HTMLButtonElement>("button", { name });
-      expect([button.disabled, button.title]).toEqual([false, ""]);
+      expect(button.disabled).toBe(false);
       await userEvent.click(button);
     }
     expect(called).toEqual(["agree", "discuss", "confirm"]);
@@ -547,7 +575,7 @@ describe("the states without a triage", () => {
 });
 
 describe("the conversation", () => {
-  it("opens unresolved threads, closes resolved ones, and takes no reply yet", async () => {
+  it("opens unresolved threads, closes resolved ones, and takes replies", async () => {
     const comment = (body: string, hour: string) =>
       commentOf("lena-b", `2026-11-24T${hour}:00:00Z`, { body });
     await open(
@@ -567,7 +595,7 @@ describe("the conversation", () => {
     // An outdated thread has no line to go to.
     expect(within(threads[2] as HTMLElement).queryByRole("link", { name: /totals/ })).toBeNull();
     for (const reply of screen.getAllByRole<HTMLButtonElement>("button", { name: "Reply…" })) {
-      expect(reply.disabled).toBe(true);
+      expect(reply.disabled).toBe(false);
     }
     await userEvent.click(screen.getByRole("button", { name: /^Show the thread/ }));
     screen.getByText("closed one");
@@ -698,5 +726,353 @@ describe("what the person changes", () => {
     await userEvent.click(await screen.findByRole("checkbox", { name: "Viewed step 2" }));
     await screen.findByText("0 of 7 steps viewed");
     screen.getByRole("button", { name: "Collapse step 2" });
+  });
+});
+
+describe("comments", () => {
+  const files = (pr: PrDetail, write?: Write, viewer = "dnovak") =>
+    open(pr, viewer, "?tab=files&view=files", write);
+  const totals = () =>
+    within(
+      document.querySelector<HTMLElement>('[data-file="src/orders/totals.ts"]') as HTMLElement,
+    );
+  const draftOf = (over: Partial<DraftComment> = {}): DraftComment => ({
+    id: 1,
+    path: "src/orders/totals.ts",
+    side: "RIGHT",
+    line: 39,
+    startLine: null,
+    body: "Is >= right?",
+    headSha: HEAD,
+    inReplyToThreadId: null,
+    outdated: false,
+    createdAt: "2026-11-25T10:00:00Z",
+    updatedAt: "2026-11-25T10:00:00Z",
+    ...over,
+  });
+  const sent: [string, unknown][] = [];
+  beforeEach(() => void (sent.length = 0));
+  /** A server that takes each write and answers with this. */
+  const answers =
+    (answer: (path: string, body: unknown) => unknown): Write =>
+    (path, body) => {
+      sent.push([path, body]);
+      return Response.json(answer(path, body));
+    };
+
+  it("adds a comment on a range of lines to the review, chosen with a shift-click", async () => {
+    const draft = draftOf({ startLine: 37, line: 39, body: "Why here?" });
+    await files(
+      prOf(),
+      answers(() => ({ drafts: [draft] })),
+    );
+    // One session, so that the shift key is held during the second click.
+    const user = userEvent.setup();
+    await user.click(totals().getByRole("button", { name: "Add a comment on line 37" }));
+    await user.keyboard("{Shift>}");
+    await user.click(totals().getByRole("button", { name: "Add a comment on line 39" }));
+    await user.keyboard("{/Shift}");
+    const form = totals().getByRole("group", { name: "src/orders/totals.ts, lines 37–39" });
+    expect(document.querySelectorAll("[data-selected]")).toHaveLength(3);
+    await userEvent.type(within(form).getByRole("textbox"), "Why here?");
+    await userEvent.click(within(form).getByRole("button", { name: "Add to review" }));
+    expect(sent).toEqual([
+      [
+        "/api/repos/acme/shop/pulls/88/drafts",
+        {
+          path: "src/orders/totals.ts",
+          side: "RIGHT",
+          line: 39,
+          startLine: 37,
+          body: "Why here?",
+          headSha: HEAD,
+        },
+      ],
+    ]);
+    const pending = await totals().findByRole("article", { name: /^Your pending comment/ });
+    within(pending).getByText("Pending");
+    within(pending).getByText("Why here?");
+    expect(totals().queryByRole("group", { name: /lines 37–39/ })).toBeNull();
+    expect(document.querySelectorAll("[data-selected]")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: /^Review changes/ }).textContent).toBe(
+      "Review changes, 1 pending",
+    );
+  });
+
+  it("sends a single comment on a removed line at once", async () => {
+    await files(
+      untriagedPr(),
+      answers(() => prOf()),
+    );
+    const invoice = within(
+      document.querySelector<HTMLElement>(
+        '[data-file="src/invoices/renderInvoice.ts"]',
+      ) as HTMLElement,
+    );
+    await userEvent.click(invoice.getByRole("button", { name: "Add a comment on old line 19" }));
+    const form = invoice.getByRole("group", { name: /renderInvoice.ts, old line 19/ });
+    await userEvent.type(within(form).getByRole("textbox"), "Used elsewhere?");
+    await userEvent.click(within(form).getByRole("button", { name: "Add single comment" }));
+    expect(sent[0]).toEqual([
+      "/api/repos/acme/shop/pulls/88/threads",
+      expect.objectContaining({ side: "LEFT", line: 19, startLine: null, body: "Used elsewhere?" }),
+    ]);
+  });
+
+  it("keeps the text when sending fails, and through a reload", async () => {
+    await files(prOf(), () =>
+      Response.json(
+        { error: "GitHub could not be reached.", code: "github-unavailable" },
+        { status: 502 },
+      ),
+    );
+    await userEvent.click(totals().getByRole("button", { name: "Add a comment on line 39" }));
+    const box = () => totals().getByRole<HTMLTextAreaElement>("textbox", { name: /line 39/ });
+    await userEvent.type(box(), "Keep me");
+    await userEvent.click(totals().getByRole("button", { name: "Add to review" }));
+    await totals().findByText(/Not sent\. GitHub could not be reached\. Your text is kept\./);
+    expect(box().value).toBe("Keep me");
+
+    cleanup();
+    await files(prOf());
+    expect(box().value).toBe("Keep me");
+  });
+
+  it("comments on a file as a whole", async () => {
+    await files(
+      prOf(),
+      answers(() => prOf()),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Comment on src/orders/totals.ts" }));
+    const form = screen.getByRole("group", { name: "src/orders/totals.ts as a whole" });
+    await userEvent.type(within(form).getByRole("textbox"), "Split this file?");
+    await userEvent.click(within(form).getByRole("button", { name: "Comment" }));
+    expect(sent[0]?.[1]).toEqual(
+      expect.objectContaining({
+        path: "src/orders/totals.ts",
+        line: null,
+        body: "Split this file?",
+      }),
+    );
+  });
+
+  it("edits and deletes a pending comment in place", async () => {
+    const draft = draftOf();
+    await files(
+      prOf({ drafts: [draft] }),
+      answers((_path, body) => ({ drafts: body ? [{ ...draft, body: "Edited" }] : [] })),
+    );
+    const pending = () => totals().getByRole("article", { name: /^Your pending comment/ });
+    await userEvent.click(within(pending()).getByRole("button", { name: "Edit" }));
+    const box = within(pending()).getByRole<HTMLTextAreaElement>("textbox");
+    expect(box.value).toBe("Is >= right?");
+    await userEvent.clear(box);
+    await userEvent.type(box, "Edited");
+    await userEvent.click(within(pending()).getByRole("button", { name: "Save" }));
+    await within(pending()).findByText("Edited");
+    await userEvent.click(within(pending()).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(totals().queryByRole("article", { name: /^Your pending comment/ })).toBeNull(),
+    );
+    expect(sent.map(([path]) => path)).toEqual([
+      "/api/repos/acme/shop/pulls/88/drafts/1",
+      "/api/repos/acme/shop/pulls/88/drafts/1",
+    ]);
+  });
+
+  it("replies in a thread and resolves it", async () => {
+    const thread = threadOf([commentOf("lena-b", "2026-11-24T10:00:00Z", { body: "Why?" })]);
+    const replied = {
+      ...thread,
+      comments: [
+        ...thread.comments,
+        commentOf("dnovak", "2026-11-25T10:00:00Z", { body: "Because." }),
+      ],
+    };
+    await open(
+      prOf({ threads: [thread] }),
+      "dnovak",
+      "",
+      answers((path) =>
+        prOf({
+          threads: [path.endsWith("/resolved") ? { ...replied, isResolved: true } : replied],
+        }),
+      ),
+    );
+    const card = within(screen.getByRole("article", { name: /^Review thread on/ }));
+    await userEvent.click(card.getByRole("button", { name: "Reply…" }));
+    await userEvent.type(card.getByRole("textbox"), "Because.");
+    await userEvent.click(card.getByRole("button", { name: "Reply" }));
+    await card.findByText("Because.");
+    expect(card.queryByRole("textbox")).toBeNull();
+    await userEvent.click(card.getByRole("button", { name: "Resolve" }));
+    await card.findByRole("button", { name: "Unresolve" });
+    expect(sent).toEqual([
+      [
+        "/api/repos/acme/shop/pulls/88/threads/T_C_2026-11-24T10%3A00%3A00Z/replies",
+        { body: "Because." },
+      ],
+      [
+        "/api/repos/acme/shop/pulls/88/threads/T_C_2026-11-24T10%3A00%3A00Z/resolved",
+        { resolved: true },
+      ],
+    ]);
+  });
+
+  it("comments on the pull request from Overview", async () => {
+    await open(
+      prOf(),
+      "dnovak",
+      "",
+      answers(() => prOf()),
+    );
+    const box = screen.getByRole("textbox", { name: "Comment on the pull request" });
+    // Always there, so it does not take the keyboard.
+    expect(document.activeElement).not.toBe(box);
+    await userEvent.type(box, "Thanks!");
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+    expect(sent).toEqual([["/api/repos/acme/shop/pulls/88/comments", { body: "Thanks!" }]]);
+  });
+
+  it("submits the review with a verdict", async () => {
+    await files(
+      prOf({ drafts: [draftOf()] }),
+      answers(() => prOf()),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^Review changes/ }));
+    const panel = within(screen.getByRole("dialog", { name: "Finish your review" }));
+    panel.getByText("1 comment on lines will be sent with it.");
+    await userEvent.type(panel.getByRole("textbox", { name: "Review summary" }), "Looks right.");
+    await userEvent.click(panel.getByRole("radio", { name: /^Approve/ }));
+    await userEvent.click(panel.getByRole("button", { name: "Submit review" }));
+    expect(sent).toEqual([
+      [
+        "/api/repos/acme/shop/pulls/88/reviews",
+        { event: "approve", body: "Looks right.", headSha: HEAD },
+      ],
+    ]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("cannot approve one's own pull request, and says why", async () => {
+    await files(prOf(), undefined, "mira-k");
+    await userEvent.click(screen.getByRole("button", { name: /^Review changes/ }));
+    const panel = within(screen.getByRole("dialog", { name: "Finish your review" }));
+    for (const name of [/^Approve/, /^Request changes/]) {
+      const radio = panel.getByRole<HTMLInputElement>("radio", { name });
+      expect(radio.disabled).toBe(true);
+      expect(radio.closest("label")?.textContent).toMatch(/does not let you approve/);
+    }
+    expect(panel.getByRole<HTMLButtonElement>("button", { name: "Submit review" }).disabled).toBe(
+      true,
+    );
+  });
+
+  it("lists comments whose lines changed, and moves one to a new line", async () => {
+    const outdated = draftOf({ id: 7, line: 44, body: "Old place", outdated: true });
+    await files(
+      prOf({ drafts: [outdated, draftOf({ id: 8, outdated: false })] }),
+      answers(() => ({ drafts: [{ ...outdated, line: 41, outdated: false }] })),
+    );
+    // Not on a line: its lines changed.
+    expect(document.querySelectorAll("[data-draft]")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: /^Review changes/ }));
+    const panel = within(screen.getByRole("dialog", { name: "Finish your review" }));
+    panel.getByText(/New commits changed the lines of 1 comment/);
+    expect(panel.getByRole<HTMLButtonElement>("button", { name: "Submit review" }).disabled).toBe(
+      true,
+    );
+    await userEvent.click(panel.getByRole("link", { name: "Move" }));
+    screen.getByText(/Press \+ beside the line your comment on/);
+    await userEvent.click(totals().getByRole("button", { name: "Add a comment on line 41" }));
+    const form = totals().getByRole("group", { name: "src/orders/totals.ts, line 41" });
+    expect(within(form).getByRole<HTMLTextAreaElement>("textbox").value).toBe("Old place");
+    expect(within(form).queryByRole("button", { name: "Add single comment" })).toBeNull();
+    await userEvent.click(within(form).getByRole("button", { name: "Move here" }));
+    expect(sent).toEqual([
+      [
+        "/api/repos/acme/shop/pulls/88/drafts/7",
+        {
+          body: "Old place",
+          place: {
+            path: "src/orders/totals.ts",
+            side: "RIGHT",
+            line: 41,
+            startLine: null,
+            headSha: HEAD,
+          },
+        },
+      ],
+    ]);
+  });
+
+  it("says when a review is pending on GitHub, and still takes comments for the review", async () => {
+    const url = "https://github.com/acme/shop/pull/88#pullrequestreview-1";
+    await files(
+      prOf({
+        pendingReview: { url },
+        threads: [threadOf([commentOf("lena-b", "2026-11-24T10:00:00Z")])],
+      }),
+    );
+    const notice = screen.getByText(/You have a review on GitHub that is not submitted yet/);
+    expect(within(notice).getByRole("link").getAttribute("href")).toBe(url);
+    const reply = screen.getAllByRole<HTMLButtonElement>("button", { name: "Reply…" })[0];
+    expect(reply?.disabled).toBe(true);
+    await userEvent.click(totals().getByRole("button", { name: "Add a comment on line 41" }));
+    const form = within(totals().getByRole("group", { name: "src/orders/totals.ts, line 41" }));
+    await userEvent.type(form.getByRole("textbox"), "Later");
+    expect(
+      form.getByRole<HTMLButtonElement>("button", { name: "Add single comment" }).disabled,
+    ).toBe(true);
+    expect(form.getByRole<HTMLButtonElement>("button", { name: "Add to review" }).disabled).toBe(
+      false,
+    );
+  });
+});
+
+describe("Discuss", () => {
+  it("opens a thread on the decision with its title quoted, and links the answer to it", async () => {
+    const thread = threadOf([commentOf("dnovak", "2026-11-25T10:00:00Z")], {
+      id: "T_new",
+      line: 55,
+    });
+    const sent: [string, unknown][] = [];
+    await open(prOf(), "dnovak", "", (path, body) => {
+      sent.push([path, body]);
+      return Response.json(
+        prOf({
+          threads: [thread],
+          triage: triageOf(undefined, {
+            responses: [answer({ answer: "discuss", githubThreadId: "T_new" })],
+          }),
+        }),
+      );
+    });
+    const card = within(screen.getByRole("article", { name: /^Decision 1 of 6/ }));
+    await userEvent.click(card.getByRole("button", { name: "Discuss" }));
+    const box = card.getByRole<HTMLTextAreaElement>("textbox");
+    const title = sampleTriage().decisions[0]?.title ?? "";
+    expect(box.value).toBe(`> ${title}\n\n`);
+    await userEvent.type(box, "Why the subtotal?");
+    await userEvent.click(card.getByRole("button", { name: "Start the thread" }));
+    expect(sent).toEqual([
+      [
+        "/api/repos/acme/shop/pulls/88/triage/7/decisions/d1/discuss",
+        { body: `> ${title}\n\nWhy the subtotal?` },
+      ],
+    ]);
+    const link = await card.findByRole("link", { name: "Thread, 1 comment" });
+    expect(link.getAttribute("href")).toBe("/acme/shop/pull/88?tab=files#R55:src/orders/totals.ts");
+    card.getByText("You want to discuss this");
+  });
+
+  it("is not offered on a decision of an older commit, and says why", async () => {
+    await open(stalePr());
+    const card = within(screen.getByRole("article", { name: /^Decision 1 of 6/ }));
+    const discuss = card.getByRole<HTMLButtonElement>("button", { name: "Discuss" });
+    expect([discuss.disabled, discuss.title]).toEqual([
+      true,
+      expect.stringMatching(/older commit/),
+    ]);
   });
 });

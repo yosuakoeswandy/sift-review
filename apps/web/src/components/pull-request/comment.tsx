@@ -5,9 +5,13 @@ import { ChevronDown, ChevronRight, MessageSquare } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Avatar } from "@/components/avatar";
 import { Markdown } from "@/components/markdown";
+import { CommentForm } from "@/components/pull-request/comment-form";
 import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
 import { actionProps } from "@/components/pull-request/not-yet";
+import { WriteError } from "@/components/problem";
 import { BADGE } from "@/components/signals";
+import { Button } from "@/components/ui/button";
+import { formKey, resolveKey, useCommentState, useComments } from "@/lib/comments";
 import { plural, relativeTime } from "@/lib/format";
 import { threadPlace } from "@/lib/pr-view";
 import { cn } from "@/lib/utils";
@@ -59,17 +63,24 @@ export function CommentCard({ comment, base }: { comment: PrComment; base: strin
   );
 }
 
-/** The comments of a review thread and the place to reply. */
-export function ThreadBody({
-  thread,
-  base,
-  onReply,
-}: {
-  thread: ReviewThread;
-  base: string;
-  onReply?: () => void;
-}) {
-  const { className, ...reply } = { className: "", ...actionProps(onReply) };
+/** The comments of a review thread, the place to reply, and resolving it. */
+export function ThreadBody({ thread, base }: { thread: ReviewThread; base: string }) {
+  const comments = useComments();
+  const target = { kind: "reply", threadId: thread.id } as const;
+  const replying = useCommentState((state) => state.forms.has(formKey(target)));
+  const resolving = useCommentState((state) => state.busy.has(resolveKey(thread.id)));
+  const resolveError = useCommentState((state) => state.errors.get(resolveKey(thread.id)) ?? null);
+  const single = comments?.limits.single ?? null;
+  const reply = actionProps(
+    comments && single === null ? () => comments.actions.open(target) : undefined,
+    single ?? undefined,
+  );
+  const resolve = actionProps(
+    comments && !resolving
+      ? () => comments.actions.setResolved(thread.id, !thread.isResolved)
+      : undefined,
+    resolving ? "Sending…" : undefined,
+  );
   return (
     <div className="flex flex-col gap-3 p-3">
       {thread.comments.map((comment) => (
@@ -78,16 +89,42 @@ export function ThreadBody({
           <Markdown text={comment.body} base={base} className="pl-6" />
         </div>
       ))}
-      <button
-        type="button"
-        className={cn(
-          "h-8 rounded-md border border-input bg-background px-3 text-left text-[13px] text-muted-foreground disabled:opacity-60",
-          className,
-        )}
-        {...reply}
-      >
-        Reply…
-      </button>
+      {replying ? (
+        <CommentForm
+          target={target}
+          label={`a reply in the thread on ${thread.path}`}
+          base={base}
+          single={{ label: "Reply", unavailable: single }}
+          className="-mx-2.5 rounded-md border p-2.5"
+        />
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={cn(
+              "h-8 min-w-0 flex-[1_1_200px] cursor-text rounded-md border border-input bg-background px-3 text-left text-[13px] text-muted-foreground disabled:opacity-60",
+              reply.className,
+            )}
+            {...reply}
+          >
+            Reply…
+          </button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={cn("h-8", resolve.className)}
+            {...resolve}
+          >
+            {thread.isResolved ? "Unresolve" : "Resolve"}
+          </Button>
+        </div>
+      )}
+      {resolveError !== null && (
+        <WriteError>
+          The thread was not {thread.isResolved ? "unresolved" : "resolved"}. {resolveError}
+        </WriteError>
+      )}
     </div>
   );
 }

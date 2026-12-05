@@ -2,6 +2,11 @@ import type {
   ApiError,
   ApiErrorCode,
   DecisionResponseInput,
+  DraftCommentEdit,
+  DraftCommentInput,
+  DraftsResponse,
+  ReviewInput,
+  ThreadInput,
   DecisionResponsesResponse,
   HealthResponse,
   InboxFilters,
@@ -124,6 +129,40 @@ export const api = {
   /** Tick a file as viewed on GitHub, or untick it. Answers with the page read again. */
   setFileViewed: (repo: RepoRef, number: number, path: string, viewed: boolean) =>
     json<PrDetail>("PUT", `${repoPath(repo)}/pulls/${number}/files/viewed`, { path, viewed }),
+  /** Add a comment to the person's review. Stored in Sift until the review is submitted. */
+  addDraft: (repo: RepoRef, number: number, input: DraftCommentInput) =>
+    json<DraftsResponse>("POST", `${repoPath(repo)}/pulls/${number}/drafts`, input),
+  editDraft: (repo: RepoRef, number: number, id: number, edit: DraftCommentEdit) =>
+    json<DraftsResponse>("PATCH", `${repoPath(repo)}/pulls/${number}/drafts/${id}`, edit),
+  deleteDraft: (repo: RepoRef, number: number, id: number) =>
+    json<DraftsResponse>("DELETE", `${repoPath(repo)}/pulls/${number}/drafts/${id}`),
+  /** A comment on lines or on a file, sent to GitHub at once. Answers with the page read again. */
+  addThread: (repo: RepoRef, number: number, input: ThreadInput) =>
+    json<PrDetail>("POST", `${repoPath(repo)}/pulls/${number}/threads`, input),
+  reply: (repo: RepoRef, number: number, threadId: string, body: string) =>
+    json<PrDetail>(
+      "POST",
+      `${repoPath(repo)}/pulls/${number}/threads/${encodeURIComponent(threadId)}/replies`,
+      { body },
+    ),
+  setResolved: (repo: RepoRef, number: number, threadId: string, resolved: boolean) =>
+    json<PrDetail>(
+      "PUT",
+      `${repoPath(repo)}/pulls/${number}/threads/${encodeURIComponent(threadId)}/resolved`,
+      { resolved },
+    ),
+  /** A comment on the pull request as a whole. */
+  addComment: (repo: RepoRef, number: number, body: string) =>
+    json<PrDetail>("POST", `${repoPath(repo)}/pulls/${number}/comments`, { body }),
+  /** Open a thread on a decision's primary anchor; the person's answer becomes "discuss". */
+  discuss: (repo: RepoRef, number: number, triageId: number, decisionId: string, body: string) =>
+    json<PrDetail>(
+      "POST",
+      `${repoPath(repo)}/pulls/${number}/triage/${triageId}/decisions/${encodeURIComponent(decisionId)}/discuss`,
+      { body },
+    ),
+  submitReview: (repo: RepoRef, number: number, input: ReviewInput) =>
+    json<PrDetail>("POST", `${repoPath(repo)}/pulls/${number}/reviews`, input),
   triageQueue: () => json<TriageQueueResponse>("GET", "/api/triage/queue"),
   /** @param fresh check the agent tool again instead of using the last check */
   settings: (fresh = false) =>

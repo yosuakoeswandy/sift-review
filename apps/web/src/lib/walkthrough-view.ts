@@ -395,6 +395,7 @@ function notesOf(view: FileView | null, lines: readonly DiffLine[]): LineNotes {
     focusStart,
     cards: new Map(),
     threads: pick(view?.notes.threads),
+    drafts: pick(view?.notes.drafts),
   };
 }
 

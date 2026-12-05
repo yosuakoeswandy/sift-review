@@ -13,9 +13,10 @@ import { AttentionLabel } from "@/components/pull-request/file-parts";
 import { FileTree } from "@/components/pull-request/file-tree";
 import type { PrParams } from "@/components/pull-request/files-link";
 import { useArrival, useJump } from "@/components/pull-request/jump";
-import { actionProps } from "@/components/pull-request/not-yet";
+import { ReviewButton } from "@/components/pull-request/review-panel";
 import { Walkthrough } from "@/components/pull-request/walkthrough";
 import { Button } from "@/components/ui/button";
+import { useCommentState, useComments, useShownDrafts } from "@/lib/comments";
 import { cardOrder, fileStartsOpen, fileViews, threadsElsewhere } from "@/lib/files-view";
 import { plural, shortSha } from "@/lib/format";
 import { filesView, type FilesViewName } from "@/lib/pr-search";
@@ -111,7 +112,7 @@ export function FilesTab({ pr, params }: { pr: PrDetail; params: PrParams }) {
               // Decisions are of the triaged diff.
               decisions={shown.triage ? decisions : NO_DECISIONS}
             />
-            <ReviewButton />
+            <ReviewButton pr={pr} params={params} />
           </div>
           {view === "walkthrough" && shown.triage ? (
             <Walkthrough
@@ -152,6 +153,22 @@ function DiffNotices({ pr, shown }: { pr: PrDetail; shown: ShownDiff }) {
   const partial = diff?.partial;
   return (
     <>
+      <MovingNotice pr={pr} />
+      {pr.pendingReview && shown.threads && (
+        <Notice>
+          You have a review on GitHub that is not submitted yet. GitHub takes no other review,
+          comment on lines or reply from you until you submit or discard it there; comments you add
+          to the review here wait in Sift.{" "}
+          <a
+            href={pr.pendingReview.url}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium underline underline-offset-[3px]"
+          >
+            Your pending review on GitHub
+          </a>
+        </Notice>
+      )}
       {notice && <ShownDiffNotice notice={notice} />}
       {!diff && notice?.kind !== "unavailable" && (
         <Notice>{pr.liveDiffError ?? "The diff is not available."}</Notice>
@@ -165,6 +182,34 @@ function DiffNotices({ pr, shown }: { pr: PrDetail; shown: ShownDiff }) {
         </Notice>
       )}
     </>
+  );
+}
+
+/** While a comment is being moved: where it was, and how to stop. */
+function MovingNotice({ pr }: { pr: PrDetail }) {
+  const comments = useComments();
+  const moving = useCommentState((state) => state.moving);
+  const draft = pr.drafts.find((one) => one.id === moving);
+  if (!comments || !draft) return null;
+  return (
+    <p
+      role="status"
+      className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-info/45 bg-card px-3 py-2 text-[13px]"
+    >
+      <span className="min-w-0 flex-[1_1_300px] [overflow-wrap:anywhere]">
+        Press + beside the line your comment on{" "}
+        <span className="font-mono text-xs">{draft.path}</span> belongs on now. It said: “
+        {draft.body.length > 80 ? `${draft.body.slice(0, 80)}…` : draft.body}”
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-7"
+        onClick={() => comments.actions.startMove(null)}
+      >
+        Stop moving
+      </Button>
+    </p>
   );
 }
 
@@ -312,15 +357,6 @@ function Counts({ viewed, decisions }: { viewed: string; decisions: readonly Dec
   );
 }
 
-function ReviewButton({ onClick }: { onClick?: () => void }) {
-  const { className, ...props } = { className: "", ...actionProps(onClick) };
-  return (
-    <Button size="sm" className={className} {...props}>
-      Review changes
-    </Button>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // The files
 
@@ -348,9 +384,10 @@ function ByFile({
   const { triage } = shown;
   const choice = shown.notice?.kind === "not-current" ? "triaged" : "current";
   const threads = shown.threads ? pr.threads : NO_THREADS;
+  const drafts = useShownDrafts(pr, shown.threads);
   const views = useMemo(
-    () => fileViews(diff, triage, decisions, threads),
-    [diff, triage, decisions, threads],
+    () => fileViews(diff, triage, decisions, threads, drafts),
+    [diff, triage, decisions, threads, drafts],
   );
   const cards = useMemo(() => cardOrder(views), [views]);
   const cardPositions = useMemo(

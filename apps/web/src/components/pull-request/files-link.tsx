@@ -26,6 +26,7 @@ export function FilesLink({
   replace,
   className,
   title,
+  onClick,
   children,
 }: {
   params: PrParams;
@@ -38,6 +39,7 @@ export function FilesLink({
   replace?: boolean;
   className?: string;
   title?: string;
+  onClick?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -56,6 +58,7 @@ export function FilesLink({
       replace={replace}
       className={className}
       title={title}
+      onClick={onClick}
     >
       {children}
     </Link>
