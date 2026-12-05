@@ -19,7 +19,8 @@
     "dev": "pnpm --parallel --filter @sift/cli --filter @sift/web run dev",
     "sift": "node apps/cli/bin/sift.js",
     "sift-validate": "node packages/validator/bin/sift-validate.js",
-    "sift-annotate": "node packages/validator/bin/sift-annotate.js"
+    "sift-annotate": "node packages/validator/bin/sift-annotate.js",
+    "dummy-pr": "node scripts/dummy-pr.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

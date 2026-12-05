@@ -43,6 +43,7 @@ export default defineConfig(
       "apps/cli/src/main.ts",
       "apps/cli/src/triage-command.ts",
       "packages/validator/src/cli.ts",
+      "scripts/**/*.ts",
     ],
     rules: { "no-console": "off" },
   },
