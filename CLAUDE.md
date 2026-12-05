@@ -44,7 +44,7 @@ Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything 
 | `pnpm sift --no-poll` | Without refreshing from GitHub in the background |
 | `pnpm dev` | Server with reload plus the Vite dev server on http://localhost:5173; data in `local/dev-data` |
 | `pnpm sift triage <pull request>` | Run the triage agent on one pull request (`owner/name#123` or its GitHub address) and store the result. Spends the person's agent subscription. `--provider`, `--model`, `--data-dir` |
-| `pnpm dummy-pr` | Open a throwaway draft pull request against this repository on GitHub, to try Sift end to end. `--dry-run` makes the change locally and pushes nothing; `--close` closes every open one and deletes its branch |
+| `pnpm dummy-pr` | Open a throwaway draft pull request in your private sandbox repository (`<login>/sift-sandbox`, a copy of Sift's source; `--repo` or `SIFT_SANDBOX_REPO` for another), to try Sift end to end. `--dry-run` makes the change locally and pushes nothing; `--close` closes every open one and deletes its branch |
 | `pnpm sift-validate <triage.json> <pr.diff>` | Validate a triage against its diff |
 | `pnpm sift-annotate <pr.diff> [path]` | Print the diff with the line numbers the validator uses |
 | `pnpm --filter @sift/cli db:generate` | Write a migration into `apps/cli/drizzle` after editing `apps/cli/src/db/schema.ts` |
