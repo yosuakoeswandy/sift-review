@@ -352,6 +352,7 @@ export class Comments {
         })),
       };
       await current.client.submitReview(pr.snapshot.nodeId, review);
+      // Only once GitHub took the review: one it refused keeps its drafts.
       deleteDrafts(
         db,
         rows.map((one) => one.id),
