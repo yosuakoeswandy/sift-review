@@ -61,6 +61,34 @@ export interface PullRequestFull {
   threads: ReviewThread[];
   /** Paths the viewer ticked as viewed. */
   viewedFiles: string[];
+  /** The viewer's own unsubmitted review, started on GitHub. */
+  pendingReview: { url: string } | null;
+}
+
+/** Where a comment goes: lines of one side, or with `line` null the file as a whole. */
+export interface CommentPlace {
+  path: string;
+  side: "LEFT" | "RIGHT";
+  line: number | null;
+  /** The first line when it covers several, on the same side; otherwise null. */
+  startLine: number | null;
+}
+
+/** A comment of a review: always on lines. */
+export interface ReviewThreadInput {
+  path: string;
+  side: "LEFT" | "RIGHT";
+  line: number;
+  startLine: number | null;
+  body: string;
+}
+
+export interface ReviewSubmission {
+  /** The head commit the comments' lines refer to. */
+  commitOid: string;
+  event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
+  body: string;
+  threads: ReviewThreadInput[];
 }
 
 export interface PullRequestDiff extends DiffText {
@@ -98,6 +126,18 @@ export interface GitHubClient {
    * @param pullRequestId the pull request's node id
    */
   setFileViewed(pullRequestId: string, path: string, viewed: boolean): Promise<void>;
+  /**
+   * A comment on lines, or on a file, sent at once as a new thread.
+   * @returns the new thread's node id
+   */
+  addThread(pullRequestId: string, place: CommentPlace, body: string): Promise<string>;
+  /** A reply in a thread, sent at once. */
+  replyToThread(threadId: string, body: string): Promise<void>;
+  setThreadResolved(threadId: string, resolved: boolean): Promise<void>;
+  /** A comment on the pull request as a whole. */
+  addComment(pullRequestId: string, body: string): Promise<void>;
+  /** Create a review with its comments and submit it, in one request. */
+  submitReview(pullRequestId: string, review: ReviewSubmission): Promise<void>;
 }
 
 export interface ClientOptions {
@@ -187,6 +227,13 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
 
   function all<T>(pr: { id: string }, list: q.PagedList, first: q.Connection<T> | null) {
     return rest(first, (after) => listPage<T>(pr, list, after));
+  }
+
+  /** A mutation. What GitHub refuses is said in words that fit a write. */
+  async function write<T>(mutation: string, variables: Record<string, unknown>): Promise<T> {
+    return graphql<T>(mutation, variables).catch((error: unknown) => {
+      throw writeRefusal(error);
+    });
   }
 
   async function threadCounts(pr: q.GqlPullRequestRow): Promise<q.GqlThreadCount[]> {
@@ -411,6 +458,7 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
         viewedFiles: files
           .filter((file) => file.viewerViewedState === "VIEWED")
           .map((file) => file.path),
+        pendingReview: present(pr.pendingReview?.nodes)[0] ?? null,
       };
     },
 
@@ -424,6 +472,84 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
       );
       if (!data.result?.pullRequest) {
         throw new GitHubError("unavailable", "GitHub did not say whether the file is viewed.");
+      }
+    },
+
+    async addThread(pullRequestId, place, body) {
+      const onLines = place.line !== null;
+      const variables = {
+        pullRequestId,
+        path: place.path,
+        body,
+        subjectType: onLines ? "LINE" : "FILE",
+        line: place.line,
+        side: onLines ? place.side : null,
+        startLine: onLines ? place.startLine : null,
+        startSide: onLines && place.startLine !== null ? place.side : null,
+      };
+      const data = await write<{ result: { thread: { id: string } | null } | null }>(
+        q.ADD_THREAD,
+        variables,
+      );
+      const id = data.result?.thread?.id;
+      if (!id) throw new GitHubError("unavailable", "GitHub did not say whether it took the comment.");
+      return id;
+    },
+
+    async replyToThread(threadId, body) {
+      const data = await write<{ result: { comment: { id: string } | null } | null }>(q.REPLY, {
+        threadId,
+        body,
+      });
+      if (!data.result?.comment) {
+        throw new GitHubError("unavailable", "GitHub did not say whether it took the reply.");
+      }
+    },
+
+    async setThreadResolved(threadId, resolved) {
+      const data = await write<{ result: { thread: { isResolved: boolean } | null } | null }>(
+        resolved ? q.RESOLVE_THREAD : q.UNRESOLVE_THREAD,
+        { threadId },
+      );
+      if (data.result?.thread?.isResolved !== resolved) {
+        throw new GitHubError("unavailable", "GitHub did not say whether the thread is resolved.");
+      }
+    },
+
+    async addComment(pullRequestId, body) {
+      const data = await write<{ result: { commentEdge: unknown } | null }>(q.ADD_COMMENT, {
+        subjectId: pullRequestId,
+        body,
+      });
+      if (!data.result?.commentEdge) {
+        throw new GitHubError("unavailable", "GitHub did not say whether it took the comment.");
+      }
+    },
+
+    async submitReview(pullRequestId, review) {
+      const data = await write<{ result: { pullRequestReview: { state: string } | null } | null }>(
+        q.SUBMIT_REVIEW,
+        {
+          pullRequestId,
+          commitOID: review.commitOid,
+          event: review.event,
+          body: review.body,
+          threads: review.threads.map((thread) => ({
+            path: thread.path,
+            line: thread.line,
+            side: thread.side,
+            ...(thread.startLine !== null && {
+              startLine: thread.startLine,
+              startSide: thread.side,
+            }),
+            body: thread.body,
+          })),
+        },
+      );
+      const state = data.result?.pullRequestReview?.state;
+      // Anything but a submitted review would be left on GitHub, unseen.
+      if (!state || state === "PENDING") {
+        throw new GitHubError("unavailable", "GitHub did not say whether it took the review.");
       }
     },
 
@@ -467,6 +593,50 @@ function viewedRefusal(error: unknown): GitHubError {
       "a fine-grained token needs Pull requests: read and write on this repository.",
     { status: problem.status },
   );
+}
+
+/** What a person needs to know when GitHub refuses a comment or a review. */
+export function writeRefusal(error: unknown): GitHubError {
+  const problem = toGitHubError(error);
+  const { message, status } = problem;
+  if (problem.kind === "forbidden") {
+    return new GitHubError(
+      "forbidden",
+      "GitHub did not let your token comment or review. A classic token needs the repo scope " +
+        "(public_repo is enough for public repositories; with gh, run `gh auth refresh -s repo`); " +
+        "a fine-grained token needs Pull requests: read and write on this repository.",
+      { status },
+    );
+  }
+  // GitHub says these in its own words only; it gives them no error type of their own.
+  if (/pending review/i.test(message)) {
+    return new GitHubError(
+      "pending-review",
+      "You have a review on GitHub that is not submitted yet, and GitHub allows one. Submit or " +
+        "discard it on GitHub first.",
+      { status },
+    );
+  }
+  if (/own pull request/i.test(message)) {
+    return new GitHubError(
+      "own-pull-request",
+      "GitHub does not let you approve or request changes on your own pull request.",
+      { status },
+    );
+  }
+  if (
+    /could not be resolved|part of the (pull request|diff)|diff hunk|line must|is outside|invalid line/i.test(
+      message,
+    )
+  ) {
+    return new GitHubError(
+      "line-not-in-diff",
+      "These lines are not part of the pull request's diff any more. Reload the page to see the " +
+        `current diff. (GitHub: ${message})`,
+      { status },
+    );
+  }
+  return problem;
 }
 
 function repositoryNotFound(owner: string, name: string): GitHubError {

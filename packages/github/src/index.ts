@@ -1,12 +1,16 @@
 export {
   createGitHubClient,
   type ClientOptions,
+  type CommentPlace,
   type GitHubClient,
   type InvolvedPullRequests,
   type PullRequestDiff,
   type PullRequestFull,
   type PullRequestSnapshot,
   type RepoIdentity,
+  type ReviewSubmission,
+  type ReviewThreadInput,
+  writeRefusal,
 } from "./client.ts";
 export { diffFromFiles, type DiffText, type RestFile } from "./diff-text.ts";
 export { GitHubError, toGitHubError, type GitHubErrorKind } from "./errors.ts";

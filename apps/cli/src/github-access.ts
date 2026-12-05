@@ -111,6 +111,9 @@ const STATUS = {
   "not-found": 404,
   "rate-limited": 429,
   unavailable: 502,
+  "line-not-in-diff": 409,
+  "own-pull-request": 403,
+  "pending-review": 409,
 } as const;
 
 export function githubStatus(error: GitHubError) {

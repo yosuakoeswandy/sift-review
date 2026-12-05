@@ -7,7 +7,13 @@ export type GitHubErrorKind =
   | "not-found"
   | "rate-limited"
   /** GitHub cannot be reached or has a problem of its own. */
-  | "unavailable";
+  | "unavailable"
+  /** A comment's lines are not part of the pull request's diff (any more). */
+  | "line-not-in-diff"
+  /** Approving, or requesting changes on, one's own pull request. */
+  | "own-pull-request"
+  /** The person already has an unsubmitted review of the pull request. */
+  | "pending-review";
 
 /** A GitHub problem, in words a person can act on. The message never contains the token. */
 export class GitHubError extends Error {

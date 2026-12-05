@@ -384,20 +384,99 @@ export interface ReviewThread {
   comments: PrComment[];
 }
 
-/** A review comment written in Sift and not yet submitted to GitHub. */
-export interface DraftComment {
-  id: number;
+/**
+ * Lines of one side of a file, as GitHub places a review comment: `side` and
+ * the line numbers follow the triage's anchors. A RIGHT range includes the
+ * removed lines between its lines. `startLine` is null for one line.
+ */
+export interface LinePlace {
   path: string;
   side: "LEFT" | "RIGHT";
   line: number;
   startLine: number | null;
+}
+
+/** A review comment written in Sift and not yet submitted to GitHub. */
+export interface DraftComment extends LinePlace {
+  id: number;
   body: string;
   /** The commit the line numbers refer to. */
   headSha: string;
-  /** Set when the draft is a reply in an existing thread. */
+  /** Set when the draft is a reply in an existing thread. Sift does not write these yet. */
   inReplyToThreadId: string | null;
+  /**
+   * True when the pull request moved on since the draft was written and its
+   * lines are not the same in the current diff. It is not sent until it is
+   * moved to a line of the current diff or discarded.
+   */
+  outdated: boolean;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
+}
+
+/** Body of POST /api/repos/:owner/:name/pulls/:number/drafts, which adds a comment to the review. */
+export interface DraftCommentInput extends LinePlace {
+  /** Markdown. */
+  body: string;
+  /** The head commit of the diff the person wrote it on. Refused when it is not the current one. */
+  headSha: string;
+}
+
+/**
+ * Body of PATCH /api/repos/:owner/:name/pulls/:number/drafts/:id: new text,
+ * and a new place when the draft is moved.
+ */
+export interface DraftCommentEdit {
+  body: string;
+  place: (LinePlace & { headSha: string }) | null;
+}
+
+/** The answer to a change of a draft: this person's drafts on the pull request, as stored. */
+export interface DraftsResponse {
+  drafts: DraftComment[];
+}
+
+/**
+ * Body of POST /api/repos/:owner/:name/pulls/:number/threads, a comment sent
+ * to GitHub at once. With `line` null it is on the file as a whole.
+ */
+export interface ThreadInput {
+  path: string;
+  side: "LEFT" | "RIGHT";
+  line: number | null;
+  startLine: number | null;
+  body: string;
+  headSha: string;
+}
+
+/**
+ * Body of POST …/threads/:threadId/replies (a reply sent at once), of
+ * POST …/comments (a comment on the pull request as a whole), and of
+ * POST …/triage/:triageId/decisions/:decisionId/discuss (a thread on the
+ * decision's primary anchor, which also stores a "discuss" answer).
+ */
+export interface CommentInput {
+  body: string;
+}
+
+/** Body of PUT …/threads/:threadId/resolved. */
+export interface ResolveInput {
+  resolved: boolean;
+}
+
+/** What a review says about the pull request as a whole. */
+export type ReviewEvent = "comment" | "approve" | "request-changes";
+
+/**
+ * Body of POST /api/repos/:owner/:name/pulls/:number/reviews, which submits
+ * the review with every draft. Answers with the `PrDetail` read again.
+ */
+export interface ReviewInput {
+  event: ReviewEvent;
+  /** Markdown; may be empty when there are drafts or the event is not "comment". */
+  body: string;
+  /** The head commit of the page the person reviewed. Refused when the pull request moved on since. */
+  headSha: string;
 }
 
 /**
@@ -472,6 +551,11 @@ export interface PrDetail {
    * clears a mark when the file changes in a later push.
    */
   viewedFiles: string[];
+  /**
+   * The person's unsubmitted review on GitHub, started there. GitHub allows
+   * one per person, so Sift cannot submit a review while it exists.
+   */
+  pendingReview: { url: string } | null;
   /** The last commit the person reviewed in Sift; null if none. */
   lastReviewedSha: string | null;
   triageState: TriageState;
@@ -571,6 +655,16 @@ export interface SessionResponse {
 }
 
 export type ApiErrorCode =
+  /** The pull request has a newer head than the page that sent the request. Read it again. */
+  | "head-moved"
+  /** A draft's lines changed in the current diff; it has to be moved or discarded first. */
+  | "drafts-outdated"
+  /** The lines of a comment are not in the pull request's diff (any more). */
+  | "github-line-not-in-diff"
+  /** GitHub does not let anyone approve, or request changes on, their own pull request. */
+  | "github-own-pull-request"
+  /** The person has an unsubmitted review on GitHub, and GitHub allows one. */
+  | "github-pending-review"
   /** No token, or GitHub does not accept it. */
   | "github-auth"
   /** The token may not read this, for example because it lacks a scope or an SSO approval. */
@@ -585,6 +679,6 @@ export type ApiErrorCode =
 export interface ApiError {
   /** In words a person can act on. */
   error: string;
-  /** Set when the cause is GitHub. */
+  /** Set when the cause is GitHub, or when the page should read the pull request again. */
   code?: ApiErrorCode;
 }
