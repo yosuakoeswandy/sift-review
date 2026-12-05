@@ -1,6 +1,8 @@
 import type {
   ApiError,
   ApiErrorCode,
+  DecisionResponseInput,
+  DecisionResponsesResponse,
   HealthResponse,
   InboxFilters,
   InboxPreferences,
@@ -13,6 +15,7 @@ import type {
   SettingsResponse,
   TriageQueueResponse,
   TriageState,
+  ViewedStepsResponse,
 } from "@sift/api-types";
 
 /** A response from the local server that was not a success. */
@@ -92,6 +95,35 @@ export const api = {
     json<TriageState>("POST", `${repoPath(repo)}/pulls/${number}/triage`),
   cancelTriage: (repo: RepoRef, number: number) =>
     json<TriageState>("DELETE", `${repoPath(repo)}/pulls/${number}/triage`),
+  /** Set or withdraw the person's answer to a decision of one triage. Stored in Sift only. */
+  setDecisionResponse: (
+    repo: RepoRef,
+    number: number,
+    triageId: number,
+    decisionId: string,
+    input: DecisionResponseInput,
+  ) =>
+    json<DecisionResponsesResponse>(
+      "PUT",
+      `${repoPath(repo)}/pulls/${number}/triage/${triageId}/decisions/${encodeURIComponent(decisionId)}`,
+      input,
+    ),
+  /** Mark a walkthrough step of one triage as viewed, or unmark it. Stored in Sift only. */
+  setStepViewed: (
+    repo: RepoRef,
+    number: number,
+    triageId: number,
+    stepId: string,
+    viewed: boolean,
+  ) =>
+    json<ViewedStepsResponse>(
+      "PUT",
+      `${repoPath(repo)}/pulls/${number}/triage/${triageId}/steps/${encodeURIComponent(stepId)}`,
+      { viewed },
+    ),
+  /** Tick a file as viewed on GitHub, or untick it. Answers with the page read again. */
+  setFileViewed: (repo: RepoRef, number: number, path: string, viewed: boolean) =>
+    json<PrDetail>("PUT", `${repoPath(repo)}/pulls/${number}/files/viewed`, { path, viewed }),
   triageQueue: () => json<TriageQueueResponse>("GET", "/api/triage/queue"),
   /** @param fresh check the agent tool again instead of using the last check */
   settings: (fresh = false) =>

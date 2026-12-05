@@ -400,6 +400,13 @@ export function createSampleClient(): GitHubClient {
     snapshots: async (wanted) =>
       pulls.map((pr) => pr.snapshot).filter((snapshot) => wanted.includes(snapshot.nodeId)),
     pullRequest: async (owner, name, number) => find(owner, name, number),
+    // Kept in memory, so the whole page can be tried without GitHub.
+    setFileViewed: async (pullRequestId, path, viewed) => {
+      const pr = pulls.find((one) => one.snapshot.nodeId === pullRequestId);
+      if (!pr) throw new GitHubError("not-found", "The sample has no such pull request.");
+      const others = pr.viewedFiles.filter((one) => one !== path);
+      pr.viewedFiles = viewed ? [...others, path] : others;
+    },
     diff: async (owner, name, number) => {
       const { headSha } = find(owner, name, number).snapshot;
       return {

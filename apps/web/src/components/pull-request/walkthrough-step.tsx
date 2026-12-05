@@ -24,6 +24,7 @@ import {
 import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
 import { StepLink } from "@/components/pull-request/step-link";
 import { StepNumber } from "@/components/pull-request/walkthrough-outline";
+import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { plural } from "@/lib/format";
 import { baseName, type DiffChoice, type FilesTarget } from "@/lib/pr-view";
@@ -69,6 +70,8 @@ export function StepCard({
   open,
   onOpen,
   viewed = false,
+  onViewed,
+  viewedError = null,
   openSlices,
   onOpenSlice,
   target,
@@ -79,6 +82,10 @@ export function StepCard({
   open: boolean;
   onOpen: (id: string, open: boolean) => void;
   viewed?: boolean;
+  /** Marks the step as viewed or unmarks it; absent when that is not possible. */
+  onViewed?: (id: string, viewed: boolean) => void;
+  /** Why the last change of the mark failed. */
+  viewedError?: string | null;
 }) {
   const id = stepId(step.id);
   const name = isStep(step) ? `step ${step.number}` : step.title;
@@ -127,9 +134,16 @@ export function StepCard({
             </span>
             <LineCounts additions={step.additions} deletions={step.deletions} />
             {isStep(step) && (
-              <ViewedCheckbox viewed={viewed} label={`Viewed step ${step.number}`} />
+              <ViewedCheckbox
+                viewed={viewed}
+                label={`Viewed step ${step.number}`}
+                onChange={onViewed && ((value) => onViewed(step.id, value))}
+              />
             )}
           </div>
+          {viewedError !== null && (
+            <WriteError>The viewed mark was not changed. {viewedError}</WriteError>
+          )}
         </div>
         {open &&
           step.slices.map((slice) => (

@@ -221,8 +221,14 @@ export const decisionResponses = sqliteTable(
     pullRequestId: integer("pull_request_id")
       .notNull()
       .references(() => pullRequests.id, { onDelete: "cascade" }),
-    /** The head commit the answer was given at. Decision ids are only unique within one triage. */
+    /** The head commit the answer was given at. */
     headSha: text("head_sha").notNull(),
+    /**
+     * The triage the answer was given for. Decision ids are only unique within
+     * one triage, and a head can be triaged again. Not a foreign key: a new
+     * triage replaces the row of the old one, and its answers are kept.
+     */
+    triageId: integer("triage_id"),
     decisionId: text("decision_id").notNull(),
     role: text("role").$type<DecisionRole>().notNull(),
     answer: text("answer").$type<DecisionAnswer>().notNull(),
@@ -235,7 +241,7 @@ export const decisionResponses = sqliteTable(
   (table) => [
     uniqueIndex("decision_responses_unique").on(
       table.pullRequestId,
-      table.headSha,
+      table.triageId,
       table.decisionId,
       table.role,
       table.userLogin,
@@ -253,8 +259,8 @@ export const reviewMarks = sqliteTable(
       .references(() => pullRequests.id, { onDelete: "cascade" }),
     userLogin: text("user_login").notNull(),
     lastReviewedSha: text("last_reviewed_sha"),
-    /** The head commit of the triage whose steps `viewedSteps` names. */
-    viewedStepsSha: text("viewed_steps_sha"),
+    /** The triage whose steps `viewedSteps` names. Not a foreign key, as with answers. */
+    viewedStepsTriageId: integer("viewed_steps_triage_id"),
     viewedSteps: text("viewed_steps", { mode: "json" })
       .$type<string[]>()
       .notNull()

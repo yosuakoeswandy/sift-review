@@ -6,10 +6,10 @@ import { parseDiff } from "@sift/diff";
 import { GitHubError, type GitHubClient, type PullRequestFull } from "@sift/github";
 import { and, eq } from "drizzle-orm";
 import type { Db, Store } from "./db/open.ts";
-import { draftComments, reviewMarks } from "./db/schema.ts";
+import { draftComments } from "./db/schema.ts";
 import type { GitHubAccess } from "./github-access.ts";
 import { saveSnapshot } from "./pull-request-store.ts";
-import { readTriage, triageState } from "./triage-read.ts";
+import { marksOf, readTriage, triageState } from "./triage-read.ts";
 import type { TriageQueue } from "./triage/queue.ts";
 
 /** How long an answer from GitHub is reused. Tabs of one page load within it. */
@@ -59,11 +59,7 @@ export class PullRequestDetails {
    */
   async read(owner: string, name: string, number: number, fresh = false): Promise<PrDetail> {
     return this.#access.use(async ({ client, viewer }) => {
-      if (this.#owner !== client) {
-        this.#owner = client;
-        this.#live.clear();
-        this.#diffs.clear();
-      }
+      this.#forClient(client);
       let live = await this.#fetch(client, owner, name, number, fresh);
       let row = saveSnapshot(this.#store.db, live.pr.snapshot, new Date(live.at));
       const { db } = this.#store;
@@ -135,6 +131,53 @@ export class PullRequestDetails {
     });
   }
 
+  /**
+   * Tick a file as viewed on GitHub, or untick it.
+   * @returns the page's data, read again from GitHub, so it shows what GitHub now holds
+   */
+  async setFileViewed(
+    owner: string,
+    name: string,
+    number: number,
+    path: string,
+    viewed: boolean,
+  ): Promise<PrDetail> {
+    const before = await this.#access.use(async ({ client }) => {
+      this.#forClient(client);
+      // A cached answer is good enough for the pull request's node id.
+      const live = await this.#fetch(client, owner, name, number, false);
+      await client.setFileViewed(live.pr.snapshot.nodeId, path, viewed);
+      return live;
+    });
+    // GitHub holds the mark now, whatever a read right after it says.
+    const marked = (files: string[]) => [
+      ...files.filter((one) => one !== path),
+      ...(viewed ? [path] : []),
+    ];
+    let page: PrDetail;
+    try {
+      page = await this.read(owner, name, number, true);
+    } catch {
+      // The mark was made, so this must not fail: answer from what was read before it.
+      const key = liveKey(owner, name, number);
+      if (!this.#live.has(key)) {
+        const pr = { ...before.pr, viewedFiles: marked(before.pr.viewedFiles) };
+        // As if just read, so that the read below takes it whatever time the write took.
+        remember(this.#live, key, Promise.resolve({ pr, at: this.#now() }), MAX_CACHED);
+      }
+      page = await this.read(owner, name, number);
+    }
+    return { ...page, viewedFiles: marked(page.viewedFiles) };
+  }
+
+  /** Forget what another account read. */
+  #forClient(client: GitHubClient): void {
+    if (this.#owner === client) return;
+    this.#owner = client;
+    this.#live.clear();
+    this.#diffs.clear();
+  }
+
   async #fetch(
     client: GitHubClient,
     owner: string,
@@ -142,7 +185,7 @@ export class PullRequestDetails {
     number: number,
     fresh: boolean,
   ): Promise<Live> {
-    const key = `${owner}/${name}#${number}`.toLowerCase();
+    const key = liveKey(owner, name, number);
     const cached = this.#live.get(key);
     if (cached && !fresh) {
       const live = await cached.catch(() => null);
@@ -177,6 +220,9 @@ export class PullRequestDetails {
     return diff;
   }
 }
+
+const liveKey = (owner: string, name: string, number: number) =>
+  `${owner}/${name}#${number}`.toLowerCase();
 
 /** Keep a promise unless it fails, dropping the oldest entry over `max`. */
 function remember<T>(map: Map<string, Promise<T>>, key: string, value: Promise<T>, max: number) {
@@ -215,10 +261,5 @@ function drafts(db: Db, pullRequestId: number, userLogin: string): DraftComment[
 }
 
 function lastReviewed(db: Db, pullRequestId: number, userLogin: string): string | null {
-  const row = db
-    .select()
-    .from(reviewMarks)
-    .where(and(eq(reviewMarks.pullRequestId, pullRequestId), eq(reviewMarks.userLogin, userLogin)))
-    .get();
-  return row?.lastReviewedSha ?? null;
+  return marksOf(db, pullRequestId, userLogin)?.lastReviewedSha ?? null;
 }

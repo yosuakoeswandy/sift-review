@@ -92,6 +92,12 @@ export interface GitHubClient {
   snapshots(nodeIds: string[]): Promise<PullRequestSnapshot[]>;
   pullRequest(owner: string, name: string, number: number): Promise<PullRequestFull>;
   diff(owner: string, name: string, number: number): Promise<PullRequestDiff>;
+  /**
+   * Tick a file of a pull request as viewed for the token's user, or untick
+   * it, with GitHub's own mark, so that it also shows on github.com.
+   * @param pullRequestId the pull request's node id
+   */
+  setFileViewed(pullRequestId: string, path: string, viewed: boolean): Promise<void>;
 }
 
 export interface ClientOptions {
@@ -408,6 +414,19 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
       };
     },
 
+    async setFileViewed(pullRequestId, path, viewed) {
+      const data = await graphql<{
+        result: { pullRequest: { id: string } | null } | null;
+      }>(viewed ? q.MARK_FILE_VIEWED : q.UNMARK_FILE_VIEWED, { pullRequestId, path }).catch(
+        (error: unknown) => {
+          throw viewedRefusal(error);
+        },
+      );
+      if (!data.result?.pullRequest) {
+        throw new GitHubError("unavailable", "GitHub did not say whether the file is viewed.");
+      }
+    },
+
     async diff(owner, name, number) {
       // The diff does not say which commit it is of, so ask before and after.
       let before = await heads(owner, name, number);
@@ -435,6 +454,19 @@ function noop(): void {
 function orNotFound(error: unknown, replacement: GitHubError): GitHubError {
   const problem = toGitHubError(error);
   return problem.kind === "not-found" ? replacement : problem;
+}
+
+/** What a person needs to know when GitHub refuses to change a file's viewed mark. */
+function viewedRefusal(error: unknown): GitHubError {
+  const problem = toGitHubError(error);
+  if (problem.kind !== "forbidden") return problem;
+  return new GitHubError(
+    "forbidden",
+    "GitHub did not let your token mark files as viewed. A classic token needs the repo scope " +
+      "(public_repo is enough for public repositories; with gh, run `gh auth refresh -s repo`); " +
+      "a fine-grained token needs Pull requests: read and write on this repository.",
+    { status: problem.status },
+  );
 }
 
 function repositoryNotFound(owner: string, name: string): GitHubError {

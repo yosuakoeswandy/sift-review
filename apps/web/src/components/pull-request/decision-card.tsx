@@ -16,9 +16,11 @@ import { DiffLines } from "@/components/pull-request/diff-lines";
 import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
 import { actionProps } from "@/components/pull-request/not-yet";
 import { Button } from "@/components/ui/button";
+import { WriteError } from "@/components/problem";
 import { shortSha } from "@/lib/format";
 import type { FilesViewName } from "@/lib/pr-search";
-import type { AnchorView, DecisionView, DiffChoice } from "@/lib/pr-view";
+import type { AnchorView, AnswerView, DecisionView, DiffChoice } from "@/lib/pr-view";
+import { useDecisionAnswers, type DecisionHandlers } from "@/lib/review-writes";
 import { cn } from "@/lib/utils";
 
 const KINDS: Record<DecisionView["decision"]["kind"], string> = {
@@ -36,24 +38,15 @@ const IMPACTS: Record<DecisionView["decision"]["impact"], string> = {
   low: "Low impact",
 };
 
-/** What the person can do. A missing handler leaves its control disabled. */
-export interface DecisionHandlers {
-  onAgree?: () => void;
-  onDiscuss?: () => void;
-  onConfirm?: () => void;
-}
-
 export function DecisionCard({
   view,
   params,
   diff,
-  handlers = {},
 }: {
   view: DecisionView;
   params: PrParams;
   /** The diff that the anchors are of. */
   diff: DiffChoice;
-  handlers?: DecisionHandlers;
 }) {
   const { decision, number, total, anchors } = view;
   const headingId = useId();
@@ -104,7 +97,7 @@ export function DecisionCard({
             />
           ))}
         </div>
-        <DecisionResponses view={view} handlers={handlers} />
+        <AnswersOf view={view} />
       </div>
       {anchors.map(
         (anchor, index) =>
@@ -215,7 +208,6 @@ export function DecisionOnLines({
   diff,
   onPrevious,
   onNext,
-  handlers = {},
 }: {
   view: DecisionView;
   /** To scroll to. */
@@ -229,7 +221,6 @@ export function DecisionOnLines({
   /** Absent at the first and the last card. */
   onPrevious?: () => void;
   onNext?: () => void;
-  handlers?: DecisionHandlers;
 }) {
   const { decision, number, total } = view;
   const headingId = useId();
@@ -288,7 +279,7 @@ export function DecisionOnLines({
           ))}
         </p>
       )}
-      <DecisionResponses view={view} handlers={handlers} />
+      <AnswersOf view={view} />
     </article>
   );
 }
@@ -348,17 +339,45 @@ function AnsweredAt({ sha }: { sha: string }) {
   );
 }
 
-/** The author's and the reviewer's line. Reused wherever a decision is shown. */
-export function DecisionResponses({
-  view,
-  handlers,
-}: {
-  view: DecisionView;
-  handlers: DecisionHandlers;
-}) {
-  const { author, reviewer, number } = view;
+/** The person's answer to a decision of the page, from the page's answers. */
+function AnswersOf({ view }: { view: DecisionView }) {
+  const answering = useDecisionAnswers();
+  const id = view.decision.id;
+  const answer = answering.answers.get(id);
+  if (!answer) return null;
   return (
-    <div className="mt-1 flex flex-wrap gap-2">
+    <DecisionResponses
+      number={view.number}
+      answer={answer}
+      handlers={answering.handlersFor(id)}
+      error={answering.errorOf(id)}
+      busy={answering.busy(id)}
+    />
+  );
+}
+
+/**
+ * The author's and the reviewer's line. A control whose handler is missing is
+ * disabled and says so.
+ */
+export function DecisionResponses({
+  number,
+  answer: { author, reviewer },
+  handlers,
+  error = null,
+  busy = false,
+}: {
+  /** Of the decision, counted from 1. */
+  number: number;
+  answer: AnswerView;
+  handlers: DecisionHandlers;
+  /** Why the last change failed. */
+  error?: string | null;
+  /** True while a change is on its way: the controls wait for it. */
+  busy?: boolean;
+}) {
+  return (
+    <div className="mt-1 flex flex-wrap gap-2" aria-busy={busy || undefined}>
       <Response who="Author">
         {author.kind === "stated" ? (
           <Done>Stated in the description</Done>
@@ -368,9 +387,16 @@ export function DecisionResponses({
           <>
             <Done>Confirmed intended</Done>
             <AnsweredAt sha={author.response.headSha} />
+            {handlers.onUndoConfirm && (
+              <ActionButton onClick={handlers.onUndoConfirm} busy={busy}>
+                Undo
+              </ActionButton>
+            )}
           </>
         ) : (
-          <ActionButton onClick={handlers.onConfirm}>Confirm intended</ActionButton>
+          <ActionButton onClick={handlers.onConfirm} busy={busy}>
+            Confirm intended
+          </ActionButton>
         )}
       </Response>
       {reviewer && (
@@ -380,11 +406,24 @@ export function DecisionResponses({
             aria-label={`Your response to decision ${number}`}
             className="inline-flex rounded-lg bg-muted p-0.5"
           >
-            <Choice on={reviewer.response?.answer === "agree"} onClick={handlers.onAgree}>
+            <Choice
+              on={reviewer.response?.answer === "agree"}
+              onClick={handlers.onAgree}
+              busy={busy}
+              title={
+                reviewer.response?.answer === "agree" && handlers.onAgree
+                  ? "Press again to withdraw your answer"
+                  : undefined
+              }
+            >
               <Check aria-hidden="true" />
               Agree
             </Choice>
-            <Choice on={reviewer.response?.answer === "discuss"} onClick={handlers.onDiscuss}>
+            <Choice
+              on={reviewer.response?.answer === "discuss"}
+              onClick={handlers.onDiscuss}
+              busy={busy}
+            >
               <MessageSquare aria-hidden="true" />
               Discuss
             </Choice>
@@ -399,12 +438,24 @@ export function DecisionResponses({
           )}
         </Response>
       )}
+      {error !== null && <WriteError>Your answer was not saved. {error}</WriteError>}
     </div>
   );
 }
 
-function ActionButton({ onClick, children }: { onClick?: () => void; children: ReactNode }) {
-  const { className, ...props } = { className: "", ...actionProps(onClick) };
+function ActionButton({
+  onClick,
+  busy = false,
+  children,
+}: {
+  onClick?: () => void;
+  /** Waiting for a change: disabled without saying that it is not available. */
+  busy?: boolean;
+  children: ReactNode;
+}) {
+  const { className, ...props } = busy
+    ? { className: "", disabled: true }
+    : { className: "", ...actionProps(onClick) };
   return (
     <Button
       variant="outline"
@@ -420,13 +471,19 @@ function ActionButton({ onClick, children }: { onClick?: () => void; children: R
 function Choice({
   on,
   onClick,
+  busy = false,
+  title,
   children,
 }: {
   on: boolean;
   onClick?: () => void;
+  busy?: boolean;
+  title?: string;
   children: ReactNode;
 }) {
-  const { className, ...props } = { className: "", ...actionProps(onClick) };
+  const { className, ...props } = busy
+    ? { className: "", disabled: true }
+    : { className: "", title, ...actionProps(onClick) };
   return (
     <button
       type="button"

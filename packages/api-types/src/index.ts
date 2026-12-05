@@ -310,11 +310,40 @@ export interface DecisionResponse {
   answeredAt: IsoDateTime;
 }
 
-/** Body of the request that sets or clears one response. */
+/**
+ * Body of PUT /api/repos/:owner/:name/pulls/:number/triage/:triageId/decisions/:decisionId,
+ * which sets or withdraws one response. The author confirms decisions whose
+ * source is "code"; anyone else agrees. The server refuses any other answer.
+ */
 export interface DecisionResponseInput {
   role: DecisionRole;
   /** Null withdraws the answer. */
   answer: DecisionAnswer | null;
+}
+
+/** The answer to a change of a response: this person's responses for that triage, as stored. */
+export interface DecisionResponsesResponse {
+  responses: DecisionResponse[];
+}
+
+/** Body of PUT /api/repos/:owner/:name/pulls/:number/triage/:triageId/steps/:stepId. */
+export interface ViewedStepInput {
+  viewed: boolean;
+}
+
+/** The answer to marking a step: the ids of the steps of that triage this person marked as viewed. */
+export interface ViewedStepsResponse {
+  viewedSteps: string[];
+}
+
+/**
+ * Body of PUT /api/repos/:owner/:name/pulls/:number/files/viewed, which ticks
+ * a file as viewed on GitHub, or unticks it. Answers with the `PrDetail` read
+ * again from GitHub.
+ */
+export interface ViewedFileInput {
+  path: string;
+  viewed: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -390,6 +419,11 @@ export interface PrDiff {
 
 /** An accepted triage with everything needed to draw it. */
 export interface PrTriage {
+  /**
+   * Identifies this triage among all triages of the pull request, including
+   * a later one of the same head commit. Answers and viewed steps belong to it.
+   */
+  id: number;
   /** Agent-written strings inside are plain text; never render them as HTML or Markdown. */
   triage: Triage;
   /**
@@ -433,7 +467,10 @@ export interface PrDetail {
   comments: PrComment[];
   threads: ReviewThread[];
   drafts: DraftComment[];
-  /** Paths the person ticked as viewed on GitHub. */
+  /**
+   * Paths the person ticked as viewed on GitHub, as GitHub says now. GitHub
+   * clears a mark when the file changes in a later push.
+   */
   viewedFiles: string[];
   /** The last commit the person reviewed in Sift; null if none. */
   lastReviewedSha: string | null;

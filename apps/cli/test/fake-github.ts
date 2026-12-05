@@ -65,6 +65,10 @@ export class FakeGitHub implements GitHubClient {
   /** Replaces fields of what `pullRequest` returns. */
   fullOver: Partial<PullRequestFull> = {};
   calls: string[] = [];
+  /** Paths ticked as viewed, by pull request node id. Pull requests not in it have "x" ticked. */
+  viewed = new Map<string, Set<string>>();
+  /** Thrown when a file's viewed mark is changed, when set. */
+  writeError: GitHubError | null = null;
   /** When set, `snapshots` waits for it. */
   hold: Promise<void> | null = null;
 
@@ -123,9 +127,23 @@ export class FakeGitHub implements GitHubClient {
       commits: [],
       comments: [],
       threads: [],
-      viewedFiles: ["x"],
+      viewedFiles: [...this.#viewedOf(found.nodeId)],
       ...this.fullOver,
     };
+  }
+
+  #viewedOf(nodeId: string): Set<string> {
+    let paths = this.viewed.get(nodeId);
+    if (!paths) this.viewed.set(nodeId, (paths = new Set(["x"])));
+    return paths;
+  }
+
+  async setFileViewed(pullRequestId: string, path: string, viewed: boolean): Promise<void> {
+    this.#call(`setFileViewed ${pullRequestId} ${path} ${viewed}`);
+    if (this.writeError) throw this.writeError;
+    const paths = this.#viewedOf(pullRequestId);
+    if (viewed) paths.add(path);
+    else paths.delete(path);
   }
 
   async diff(_owner: string, _name: string, number: number): Promise<PullRequestDiff> {
@@ -186,5 +204,6 @@ function proxy(github: FakeGitHub): GitHubClient {
     snapshots: (ids) => github.snapshots(ids),
     pullRequest: (owner, name, number) => github.pullRequest(owner, name, number),
     diff: (owner, name, number) => github.diff(owner, name, number),
+    setFileViewed: (id, path, viewed) => github.setFileViewed(id, path, viewed),
   };
 }

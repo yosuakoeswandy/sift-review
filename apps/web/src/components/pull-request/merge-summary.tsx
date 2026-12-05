@@ -29,6 +29,7 @@ import {
   type Tone,
 } from "@/lib/pr-view";
 import { plural } from "@/lib/format";
+import { useDecisionAnswers } from "@/lib/review-writes";
 import { cn } from "@/lib/utils";
 
 const CIRCLES: Record<Tone, { Icon: typeof Check; style: string }> = {
@@ -64,6 +65,7 @@ export function MergeSummary({
 }) {
   const [open, setOpen] = useState<Section | null>(null);
   const panelId = useId();
+  const { answers } = useDecisionAnswers();
   const status = mergeStatus(pr);
   const { Icon, style } = CIRCLES[status.tone];
   const expands = (section: Section) => ({
@@ -90,7 +92,11 @@ export function MergeSummary({
         <SummaryCell label="Comments" cell={commentsCell(pr)} {...expands("comments")} />
         <SummaryCell label="Approvals" cell={approvalsCell(pr)} {...expands("approvals")} />
         {decisions.length > 0 && (
-          <SummaryCell label="Decisions" cell={decisionsCell(decisions)} onClick={onDecisions} />
+          <SummaryCell
+            label="Decisions"
+            cell={decisionsCell(decisions, answers)}
+            onClick={onDecisions}
+          />
         )}
       </div>
       {open && (

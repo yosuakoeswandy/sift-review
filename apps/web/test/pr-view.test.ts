@@ -3,6 +3,8 @@ import { parseDiff } from "@sift/diff";
 import { describe, expect, it } from "vitest";
 import {
   answeredCount,
+  answerViews,
+  type AnswerView,
   approvalsCell,
   attentionCounts,
   checksCell,
@@ -163,7 +165,7 @@ it("counts the files per attention level", () => {
 
 describe("decisions", () => {
   it("come in the triage's order, with their anchors resolved", () => {
-    const views = decisionViews(prOf(), "dnovak");
+    const views = decisionViews(prOf().triage);
     expect(views.map((v) => [v.number, v.total, v.decision.id])).toEqual(
       [1, 2, 3, 4, 5, 6].map((n) => [n, 6, `d${n}`]),
     );
@@ -197,7 +199,7 @@ describe("decisions", () => {
     const pr = prOf({
       triage: triageOf(triage, { diff: { headSha: HEAD, files, partial: null } }),
     });
-    const [view] = decisionViews(pr, "dnovak");
+    const [view] = decisionViews(pr.triage);
     expect(view?.anchors[0]).toMatchObject({ linesText: "old lines 1–2", side: "LEFT" });
     expect(view?.anchors[0]?.lines.map((l) => l.text)).toEqual(["one", "two"]);
   });
@@ -205,19 +207,20 @@ describe("decisions", () => {
   it("take their lines from the triaged diff, also when it is stale", () => {
     const pr = stalePr();
     if (pr.liveDiff) pr.liveDiff.files = [];
-    expect(decisionViews(pr, "dnovak")[0]?.anchors[0]?.lines).toHaveLength(2);
+    expect(decisionViews(pr.triage)[0]?.anchors[0]?.lines).toHaveLength(2);
   });
 
   it("are none without a triage", () => {
-    expect(decisionViews(untriagedPr(), "dnovak")).toEqual([]);
+    expect(decisionViews(untriagedPr().triage)).toEqual([]);
   });
 
   const states = (viewer: string | null, responses = [answer()]) =>
-    decisionViews(prOf({ triage: triageOf(undefined, { responses }) }), viewer);
+    answerViews(prOf({ triage: triageOf(undefined, { responses }) }), viewer);
+  const each = (answers: ReadonlyMap<string, AnswerView>) => [...answers.values()];
 
   it("for a reviewer: the source decides the author line, and they can respond", () => {
     const views = states("dnovak");
-    expect(views.map((v) => v.author.kind)).toEqual([
+    expect(each(views).map((v) => v.author.kind)).toEqual([
       "stated",
       "not-stated",
       "not-stated",
@@ -225,14 +228,14 @@ describe("decisions", () => {
       "not-stated",
       "stated",
     ]);
-    expect(views.map((v) => v.reviewer?.response?.answer)).toEqual(["agree", ...Array(5)]);
+    expect(each(views).map((v) => v.reviewer?.response?.answer)).toEqual(["agree", ...Array(5)]);
     expect(answeredCount(views)).toBe(1);
   });
 
   it("for the author: no reviewer line, and what the description lacks is theirs to confirm", () => {
     const confirmed = answer({ decisionId: "d2", role: "author", answer: "confirmed-intended" });
     const views = states("Mira-K", [confirmed]);
-    expect(views.map((v) => v.author.kind)).toEqual([
+    expect(each(views).map((v) => v.author.kind)).toEqual([
       "stated",
       "confirmed",
       "unconfirmed",
@@ -240,20 +243,20 @@ describe("decisions", () => {
       "unconfirmed",
       "stated",
     ]);
-    expect(views.every((v) => v.reviewer === null)).toBe(true);
+    expect(each(views).every((v) => v.reviewer === null)).toBe(true);
     // As the inbox counts: three stated and one confirmed.
     expect(answeredCount(views)).toBe(4);
   });
 
   it("offer nothing while it is not known who looks", () => {
-    expect(states(null).every((v) => v.reviewer === null && v.author.kind !== "unconfirmed")).toBe(
-      true,
-    );
+    expect(
+      each(states(null)).every((v) => v.reviewer === null && v.author.kind !== "unconfirmed"),
+    ).toBe(true);
   });
 
   it("have one part of the bar each", () => {
-    const views = states("dnovak", [answer(), answer({ decisionId: "d3", answer: "discuss" })]);
-    expect(decisionsCell(views)).toEqual({
+    const answers = states("dnovak", [answer(), answer({ decisionId: "d3", answer: "discuss" })]);
+    expect(decisionsCell(decisionViews(prOf().triage), answers)).toEqual({
       meta: "2 of 6 answered",
       bar: ["ok", "muted", "warn", "muted", "muted", "muted"].map((tone) => ({ tone, count: 1 })),
     });

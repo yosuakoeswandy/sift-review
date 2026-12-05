@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "80e499af-641e-40c9-920b-c6bc9deb7aeb",
+  "id": "364b3e4c-9426-4a68-8363-07848202fcac",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "decision_responses": {
@@ -26,6 +26,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "triage_id": {
+          "name": "triage_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "decision_id": {
@@ -83,7 +90,7 @@
           "name": "decision_responses_unique",
           "columns": [
             "pull_request_id",
-            "head_sha",
+            "triage_id",
             "decision_id",
             "role",
             "user_login"
@@ -727,9 +734,9 @@
           "notNull": false,
           "autoincrement": false
         },
-        "viewed_steps_sha": {
-          "name": "viewed_steps_sha",
-          "type": "text",
+        "viewed_steps_triage_id": {
+          "name": "viewed_steps_triage_id",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

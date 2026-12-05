@@ -100,15 +100,18 @@ export function ViewedCheckbox({
   viewed,
   label,
   onChange,
+  unavailable = NOT_YET,
 }: {
   viewed: boolean;
   /** Names what it ticks, for those who do not see where it is. */
   label: string;
   onChange?: (viewed: boolean) => void;
+  /** Why it cannot be changed, said when there is no handler. */
+  unavailable?: string;
 }) {
   return (
     <label
-      title={onChange ? undefined : NOT_YET}
+      title={onChange ? undefined : unavailable}
       className={cn(
         "inline-flex h-7 items-center gap-1.5 rounded-md border border-input bg-background px-2 text-[13px]",
         onChange ? "cursor-pointer" : "cursor-not-allowed text-muted-foreground",

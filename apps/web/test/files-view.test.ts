@@ -81,7 +81,7 @@ function sampleViews(triage: Triage = sampleTriage()): FileView[] {
   const pr = prOf({ triage: triageOf(triage) });
   const { diff } = shownDiff(pr);
   if (!diff) throw new Error("no diff");
-  return fileViews(diff, triage, decisionViews(pr, "dnovak"), []);
+  return fileViews(diff, triage, decisionViews(pr.triage), []);
 }
 
 const DIFF = `diff --git a/a.ts b/a.ts
@@ -113,7 +113,7 @@ function view(
   };
   const diff: PrDiff = { headSha: HEAD, files: parseDiff(DIFF).files, partial: null };
   const pr = prOf({ triage: triageOf(triage, { diff }) });
-  const [first] = fileViews(diff, triage, decisionViews(pr, "dnovak"), threads);
+  const [first] = fileViews(diff, triage, decisionViews(pr.triage), threads);
   if (!first) throw new Error("no file");
   return first;
 }

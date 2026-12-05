@@ -286,3 +286,20 @@ export const THREAD_COMMENTS_PAGE = `query ThreadCommentsPage($id: ID!, $after: 
     }
   }
 }`;
+
+/** GitHub's own "Viewed" mark of a file, for the token's user. */
+export const MARK_FILE_VIEWED = `
+  mutation MarkFileViewed($pullRequestId: ID!, $path: String!) {
+    result: markFileAsViewed(input: { pullRequestId: $pullRequestId, path: $path }) {
+      pullRequest { id }
+    }
+  }
+`;
+
+export const UNMARK_FILE_VIEWED = `
+  mutation UnmarkFileViewed($pullRequestId: ID!, $path: String!) {
+    result: unmarkFileAsViewed(input: { pullRequestId: $pullRequestId, path: $path }) {
+      pullRequest { id }
+    }
+  }
+`;
