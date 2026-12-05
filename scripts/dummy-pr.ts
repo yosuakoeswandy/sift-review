@@ -5,7 +5,7 @@
 //   pnpm dummy-pr [feature]       open a pull request for a feature (default settle-up)
 //   pnpm dummy-pr --list          list the features
 //   pnpm dummy-pr --dry-run       make the commits in a local clone, push nothing
-//   pnpm dummy-pr --close         close every open one and delete its branch
+//   pnpm dummy-pr --close         close every open one and delete its branch (--dry-run lists them)
 //   pnpm dummy-pr --repo o/name   use another sandbox repository
 //
 // The sandbox holds Tab, a small made-up app for shared group expenses, and
@@ -139,21 +139,30 @@ function open(repo: string, name: string, dryRun: boolean): void {
     if (!keep) rmSync(dir, { recursive: true, force: true });
   }
 
-  const url = run("gh", [
-    "pr",
-    "create",
-    "--repo",
-    repo,
-    "--draft",
-    "--base",
-    "main",
-    "--head",
-    branch,
-    "--title",
-    feature.title,
-    "--body",
-    feature.body + NOTE,
-  ]);
+  let url: string;
+  try {
+    url = run("gh", [
+      "pr",
+      "create",
+      "--repo",
+      repo,
+      "--draft",
+      "--base",
+      "main",
+      "--head",
+      branch,
+      "--title",
+      feature.title,
+      "--body",
+      feature.body + NOTE,
+    ]);
+  } catch (error) {
+    // --close only finds branches through open pull requests, so a branch
+    // left without one would never be cleaned up.
+    console.log(`Deleting ${branch} …`);
+    run("gh", ["api", "--silent", "-X", "DELETE", `repos/${repo}/git/refs/heads/${branch}`]);
+    throw error;
+  }
   const number = url.split("/").pop();
 
   console.log(`\nOpened ${url}`);
@@ -162,7 +171,7 @@ function open(repo: string, name: string, dryRun: boolean): void {
   console.log(`Close:    pnpm dummy-pr --close`);
 }
 
-function close(repo: string): void {
+function close(repo: string, dryRun: boolean): void {
   const prs = JSON.parse(
     run("gh", [
       "pr",
@@ -183,18 +192,30 @@ function close(repo: string): void {
     return;
   }
   for (const pr of dummies) {
+    if (dryRun) {
+      console.log(`Would close #${pr.number} (${pr.headRefName})`);
+      continue;
+    }
     run("gh", ["pr", "close", String(pr.number), "--repo", repo, "--delete-branch"]);
+    console.log(`Closed #${pr.number} and deleted ${pr.headRefName}`);
   }
 }
 
 const USAGE = `pnpm dummy-pr [feature]      open a draft pull request in the sandbox (default ${DEFAULT_FEATURE})
 pnpm dummy-pr --list         list the features
 pnpm dummy-pr --dry-run      make the commits in a local clone, push nothing
-pnpm dummy-pr --close        close every open one and delete its branch
+pnpm dummy-pr --close        close every open one and delete its branch (with --dry-run, only list them)
 pnpm dummy-pr --repo o/name  use another sandbox (or set SIFT_SANDBOX_REPO)`;
+
+const FLAGS = new Set(["--help", "-h", "--list", "--dry-run", "--close", "--repo"]);
 
 const args = process.argv.slice(2);
 try {
+  // A mistyped option such as --dryrun must not fall through to a real push.
+  const unknown = args.find(
+    (arg, i) => arg.startsWith("-") && !FLAGS.has(arg) && args[i - 1] !== "--repo",
+  );
+  if (unknown !== undefined) throw new Error(`unknown option ${unknown}; see --help`);
   const positional = args.filter((arg, i) => !arg.startsWith("--") && args[i - 1] !== "--repo");
   if (args.includes("--help") || args.includes("-h")) {
     console.log(USAGE);
@@ -203,7 +224,7 @@ try {
       console.log(`${name.padEnd(10)} ${feature.title}`);
     }
   } else if (args.includes("--close")) {
-    close(sandboxRepo(args));
+    close(sandboxRepo(args), args.includes("--dry-run"));
   } else {
     open(sandboxRepo(args), positional[0] ?? DEFAULT_FEATURE, args.includes("--dry-run"));
   }
