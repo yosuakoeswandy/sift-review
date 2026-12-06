@@ -105,6 +105,7 @@ describe("settings from the environment", () => {
       [{ SIFT_TRIAGE_AUTO: "maybe" }, "SIFT_TRIAGE_AUTO must be true or false"],
       [{ SIFT_TRIAGE_TIMEOUT_MINUTES: "0" }, "SIFT_TRIAGE_TIMEOUT_MINUTES must be a number"],
       [{ SIFT_SYNC_INTERVAL_MINUTES: "often" }, "SIFT_SYNC_INTERVAL_MINUTES must be a number"],
+      [{ SIFT_SYNC_INTERVAL_MINUTES: "0.5" }, "SIFT_SYNC_INTERVAL_MINUTES must be 0"],
       [{ GITHUB_TOKEN: " " }, "GITHUB_TOKEN is not set"],
       [{ ANTHROPIC_API_KEY: "" }, "ANTHROPIC_API_KEY is not set"],
     ];

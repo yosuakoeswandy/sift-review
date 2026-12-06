@@ -583,7 +583,18 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
         // What the API itself reported to Sift's key proxy, added up over the rounds.
         const earlier = (before?.raw?.api as ApiUsage | undefined) ?? emptyUsage();
         const api = addUsage(earlier, result.apiUsage);
-        state.usage = state.usage ? { ...state.usage, raw: { ...state.usage.raw, api } } : null;
+        state.usage = state.usage
+          ? { ...state.usage, raw: { ...state.usage.raw, api } }
+          : {
+              costUsd: null,
+              turns: null,
+              inputTokens: null,
+              outputTokens: null,
+              cacheReadTokens: null,
+              cacheWriteTokens: null,
+              planUtilization: null,
+              raw: { api },
+            };
       }
       if (result.denied.length > 0) {
         state.notes.push(`Round ${round}: the tool refused ${result.denied.join("; ")}`);

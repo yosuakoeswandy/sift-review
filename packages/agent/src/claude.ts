@@ -210,13 +210,14 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
   };
 }
 
-/** A failure of the key among the API's answers to a round, the last one first. */
+/**
+ * A failure of the key in the API's last error of a round. Earlier errors are
+ * not read: Claude Code retries a rate limit by itself, so one it got past
+ * says nothing about why the round ended.
+ */
 function keyFailureSeen(report: ProxyReport | null): AgentFailure | null {
-  for (const error of [...(report?.errors ?? [])].reverse()) {
-    const failure = keyFailure(error);
-    if (failure) return failure;
-  }
-  return null;
+  const last = report?.errors.at(-1);
+  return last ? keyFailure(last) : null;
 }
 
 function failed(

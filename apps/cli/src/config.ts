@@ -266,6 +266,11 @@ export function serverSettingsFromEnv(
 
   const timeoutMinutes = number("SIFT_TRIAGE_TIMEOUT_MINUTES", 20, 1, 1440, false);
   const interval = number("SIFT_SYNC_INTERVAL_MINUTES", 3, 0, 1440, false);
+  if (interval > 0 && interval < 1) {
+    problems.push(
+      `SIFT_SYNC_INTERVAL_MINUTES must be 0, for no background refresh, or at least 1 (got "${read("SIFT_SYNC_INTERVAL_MINUTES")}").`,
+    );
+  }
 
   const githubToken = read("GITHUB_TOKEN") ?? null;
   const apiKey = read("ANTHROPIC_API_KEY") ?? null;

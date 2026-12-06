@@ -29,8 +29,8 @@ interface Scenario {
   stderr?: string;
   /** Start a grandchild and wait to be stopped. */
   hang?: boolean;
-  /** Before printing, send a request to the API with the key and address it was given. */
-  callApi?: boolean;
+  /** Before printing, send requests to the API (one for true) with the key and address it was given. */
+  callApi?: boolean | number;
 }
 
 interface Call {
@@ -65,7 +65,7 @@ if (scenario.hang) {
   console.log(JSON.stringify({ type: "system", subtype: "init", model: "claude-opus-5-5", session_id: "s" }));
   setInterval(() => {}, 1000);
 } else {
-  if (scenario.callApi) {
+  for (let i = 0; i < Number(scenario.callApi ?? 0); i++) {
     const answer = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
       method: "POST",
       headers: { "x-api-key": process.env.ANTHROPIC_API_KEY, "content-type": "application/json" },
@@ -490,6 +490,30 @@ describe("with the deployment's API key", () => {
     expect(result.failure).toMatchObject({
       kind: "api-key",
       message: expect.stringMatching(/refused/),
+    });
+  });
+
+  it("does not blame the key for a rate limit the tool got past", async () => {
+    let calls = 0;
+    api.answer = () =>
+      calls++ === 0
+        ? apiError(429, "rate_limit_error")
+        : apiError(404, "not_found_error", "model: claude-nonexistent-9");
+    setScenario({ recording: "unknown-model.jsonl", callApi: 2, exit: 1 });
+    const result = await keyed()
+      .session(options({ model: "claude-nonexistent-9" }))
+      .send("Triage it.");
+    expect(api.seen).toHaveLength(2);
+    expect(result.failure).toMatchObject({ kind: "unknown-model" });
+  });
+
+  it("reads a rate limit that ends the round as a limit that passes, not a bad key", async () => {
+    api.answer = () => apiError(429, "rate_limit_error");
+    setScenario({ recording: "not-signed-in.jsonl", callApi: true, exit: 1 });
+    const result = await keyed().session(options()).send("Triage it.");
+    expect(result.failure).toMatchObject({
+      kind: "usage-limit",
+      message: expect.stringMatching(/rate limit/),
     });
   });
 

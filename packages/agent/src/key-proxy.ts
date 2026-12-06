@@ -145,13 +145,22 @@ export async function startKeyProxy(options: KeyProxyOptions): Promise<KeyProxy>
         answer.pipe(res);
       },
     );
+    let abandoned = false;
     forwarded.on("error", () => {
+      if (abandoned) return;
       errors.push({ status: 502, type: "proxy_error" });
       if (!res.headersSent) {
         reply(res, 502, "api_error", "Sift could not reach the Anthropic API.");
       } else {
         res.destroy();
       }
+    });
+    // The round ended, or the tool gave up on the request: stop the API's
+    // answer too, so that the key is not charged for output no one reads.
+    res.on("close", () => {
+      if (res.writableFinished) return;
+      abandoned = true;
+      forwarded.destroy();
     });
     req.pipe(forwarded);
   });
@@ -271,6 +280,7 @@ function countUsage(answer: IncomingMessage, done: (usage: ApiUsage) => void): v
       newline = pending.indexOf("\n");
     }
   });
+  let counting = true;
   answer.on("end", () => {
     if (streamed) line(pending.trim());
     else {
@@ -280,6 +290,13 @@ function countUsage(answer: IncomingMessage, done: (usage: ApiUsage) => void): v
         // Not JSON: nothing to count.
       }
     }
+    counting = false;
+    done(counted);
+  });
+  // A stream stopped part way still cost what its events reported so far.
+  answer.on("close", () => {
+    if (!counting) return;
+    counting = false;
     done(counted);
   });
 }

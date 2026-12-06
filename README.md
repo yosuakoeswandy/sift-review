@@ -33,7 +33,7 @@ docker run -d --name sift -p 127.0.0.1:7438:7438 -v sift-data:/data \
 
 Then open http://localhost:7438. The image runs as a user that is not root, keeps all its data in the `/data` volume, has a health check on `/api/health`, and stops a running triage when the container stops. It prints one JSON line per event, without code, tokens or keys.
 
-**Server mode has no sign-in.** Whoever can open the page acts with the token in `GITHUB_TOKEN`. So `SIFT_PUBLIC_URL` must be a loopback address and Sift refuses to start otherwise: publish the port on `127.0.0.1` only, as above, and reach it from another machine through an SSH tunnel (`ssh -L 7438:localhost:7438 host`), never through a public address. On a Mac, use a Docker volume for `/data`, not a folder of the Mac.
+**Server mode has no sign-in.** Whoever can open the page acts with the token in `GITHUB_TOKEN`. So `SIFT_PUBLIC_URL` must be a loopback address and Sift refuses to start otherwise. That check does not stop another machine that can reach the port, since any client can send `Host: localhost`: the real protection is to publish the port on `127.0.0.1` only, as above, and reach it from another machine through an SSH tunnel (`ssh -L 7438:localhost:7438 host`), never through a public address. On a Mac, use a Docker volume for `/data`, not a folder of the Mac.
 
 | Variable | Default | |
 |---|---|---|

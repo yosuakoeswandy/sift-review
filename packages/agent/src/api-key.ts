@@ -28,8 +28,9 @@ export function keyFailure(error: UpstreamError): AgentFailure | null {
   if (status === 403 || type === "permission_error") {
     return { kind: "api-key", message: KEY_SENTENCES.forbidden };
   }
+  // A limit that passes, like a subscription's, so not a fault of the key.
   if (status === 429 || type === "rate_limit_error") {
-    return { kind: "api-key", message: KEY_SENTENCES.rateLimited };
+    return { kind: "usage-limit", message: KEY_SENTENCES.rateLimited };
   }
   return null;
 }
@@ -62,7 +63,8 @@ export async function checkApiKey(
       message: "Sift could not reach the Anthropic API to check the key. Check the connection.",
     };
   }
-  if (answer.ok) return null;
+  // A rate limit comes after the key was accepted.
+  if (answer.ok || answer.status === 429) return null;
   let type: string | null = null;
   try {
     type = errorType(await answer.json());

@@ -372,6 +372,28 @@ describe("a run with the sample repository", () => {
     expect(repair).toContain(`pr.headSha must be "${HEAD}"`);
   });
 
+  it("keeps the API's token counts of a round whose tool reported none", async () => {
+    const api = {
+      requests: 2,
+      inputTokens: 5,
+      outputTokens: 7,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 20,
+    };
+    const { deps: d } = deps({
+      rounds: [
+        {
+          usage: null,
+          apiUsage: api,
+          failure: { kind: "agent-error", message: "Claude Code ended without a result." },
+        },
+      ],
+    });
+    const outcome = await runTriage(d, request);
+    expect(outcome).toMatchObject({ status: "failed", failure: { kind: "agent-error" } });
+    expect(runRow(outcome.runId)?.usage?.raw).toEqual({ api });
+  });
+
   it("stops at the time limit", async () => {
     config = { ...config, triage: { ...config.triage, timeoutMinutes: 0.01 } };
     const { deps: d } = deps({ rounds: [{ hang: true }] });

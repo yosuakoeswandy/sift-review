@@ -92,7 +92,7 @@ export type TriageFailureKind =
   | "not-installed"
   | "too-old"
   | "not-signed-in"
-  /** The deployment's API key was refused, is out of credit or is rate limited. */
+  /** The deployment's API key was refused or is out of credit. */
   | "api-key"
   | "usage-limit"
   | "unknown-model"

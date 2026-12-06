@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ApiUsage } from "./key-proxy.ts";
 import { stopFailure } from "./process.ts";
 import type {
   AgentCredential,
@@ -29,6 +30,10 @@ export interface FakeRound {
   hang?: boolean;
   /** Called when the round starts, before anything is written. */
   onStart?: (options: SessionOptions) => void | Promise<void>;
+  /** What the tool reports it used; a made-up count when undefined. */
+  usage?: Usage | null;
+  /** What a key proxy counted; none when undefined. */
+  apiUsage?: ApiUsage;
 }
 
 export interface FakeScript {
@@ -89,8 +94,9 @@ export function fakeProvider(script: FakeScript): FakeProvider {
           const done = (failure: AgentFailure | null): RoundResult => ({
             sessionId: id,
             model,
-            usage: { ...USAGE, costUsd: 0.01 * (index + 1) },
-            apiUsage: null,
+            usage:
+              round.usage !== undefined ? round.usage : { ...USAGE, costUsd: 0.01 * (index + 1) },
+            apiUsage: round.apiUsage ?? null,
             denied: [],
             durationMs: Date.now() - started,
             failure,
