@@ -562,6 +562,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       onEvent: (event) => progress({ phase: "event", event }),
     });
     let text = prompt;
+    let apiUsage: ApiUsage | null = null;
     for (let round = 0; round <= MAX_REPAIRS; round++) {
       const roundStart = Date.now();
       progress(
@@ -577,25 +578,10 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       const result: RoundResult = await session.send(text);
       state.model ??= result.model;
       // Claude Code reports the session's totals after each round.
-      const before = state.usage;
       state.usage = result.usage ?? state.usage;
-      if (result.apiUsage) {
-        // What the API itself reported to Sift's key proxy, added up over the rounds.
-        const earlier = (before?.raw?.api as ApiUsage | undefined) ?? emptyUsage();
-        const api = addUsage(earlier, result.apiUsage);
-        state.usage = state.usage
-          ? { ...state.usage, raw: { ...state.usage.raw, api } }
-          : {
-              costUsd: null,
-              turns: null,
-              inputTokens: null,
-              outputTokens: null,
-              cacheReadTokens: null,
-              cacheWriteTokens: null,
-              planUtilization: null,
-              raw: { api },
-            };
-      }
+      // What the API itself reported to Sift's key proxy is added up over the rounds.
+      if (result.apiUsage) apiUsage = addUsage(apiUsage ?? emptyUsage(), result.apiUsage);
+      if (apiUsage) state.usage = withApiUsage(state.usage, apiUsage);
       if (result.denied.length > 0) {
         state.notes.push(`Round ${round}: the tool refused ${result.denied.join("; ")}`);
       }
@@ -662,6 +648,21 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     }
     await pruneRuns(deps).catch(ignore);
   }
+}
+
+/** The tool's usage with the API's own token counts in `raw.api`. */
+function withApiUsage(usage: Usage | null, api: ApiUsage): Usage {
+  const base: Usage = usage ?? {
+    costUsd: null,
+    turns: null,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    planUtilization: null,
+    raw: null,
+  };
+  return { ...base, raw: { ...base.raw, api } };
 }
 
 function gitFailure(error: GitError, target: TriageTarget): AgentFailure {

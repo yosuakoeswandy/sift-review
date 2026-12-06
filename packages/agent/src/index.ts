@@ -14,17 +14,8 @@ export {
   type CopilotOptions,
 } from "./copilot.ts";
 export { fakeProvider, type FakeProvider, type FakeRound, type FakeScript } from "./fake.ts";
-export { checkApiKey, keyFailure, KEY_SENTENCES, type KeyCheckOptions } from "./api-key.ts";
-export {
-  addUsage,
-  ANTHROPIC_API,
-  emptyUsage,
-  startKeyProxy,
-  type ApiUsage,
-  type KeyProxy,
-  type ProxyReport,
-  type UpstreamError,
-} from "./key-proxy.ts";
+export { checkApiKey, keyFailure } from "./api-key.ts";
+export { addUsage, emptyUsage, startKeyProxy, type ApiUsage, type KeyProxy } from "./key-proxy.ts";
 export { compareVersions, minimalEnv } from "./process.ts";
 export type {
   AgentCredential,

@@ -15,6 +15,7 @@ import {
 } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { AddressInfo } from "node:net";
+import { StringDecoder } from "node:string_decoder";
 
 /** Where Claude Code sends its requests when nothing else is set. */
 export const ANTHROPIC_API = "https://api.anthropic.com";
@@ -253,7 +254,8 @@ function countUsage(answer: IncomingMessage, done: (usage: ApiUsage) => void): v
     if (write !== null) counted.cacheWriteTokens = write;
   };
   const line = (text: string) => {
-    if (!text.startsWith("data:")) return;
+    // Only message_start and message_delta carry counts; skip parsing the rest.
+    if (!text.startsWith("data:") || !text.includes('"message_')) return;
     try {
       const event = JSON.parse(text.slice(5).trim()) as {
         type?: string;
@@ -266,19 +268,23 @@ function countUsage(answer: IncomingMessage, done: (usage: ApiUsage) => void): v
       // Not an event of the stream.
     }
   };
-  answer.setEncoding("utf8");
-  answer.on("data", (chunk: string) => {
+  // Decoded here only, so the bytes piped on to the tool are passed untouched.
+  const decoder = new StringDecoder("utf8");
+  answer.on("data", (bytes: Buffer) => {
+    const chunk = decoder.write(bytes);
     if (!streamed) {
       body += chunk;
       return;
     }
     pending += chunk;
+    let start = 0;
     let newline = pending.indexOf("\n");
     while (newline >= 0) {
-      line(pending.slice(0, newline).trim());
-      pending = pending.slice(newline + 1);
-      newline = pending.indexOf("\n");
+      line(pending.slice(start, newline).trim());
+      start = newline + 1;
+      newline = pending.indexOf("\n", start);
     }
+    pending = pending.slice(start);
   });
   let counting = true;
   answer.on("end", () => {

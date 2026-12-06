@@ -99,12 +99,17 @@ export interface SettingNames {
   timeoutMinutes: string;
 }
 
-export const FILE_SETTING_NAMES: SettingNames = {
-  provider: "agent.provider in config.json",
-  model: "agent.model in config.json",
-  autoTriage: "triage.auto in config.json",
-  timeoutMinutes: "triage.timeoutMinutes in config.json",
+/** The keys of config.json. */
+export const FILE_SETTING_KEYS: SettingNames = {
+  provider: "agent.provider",
+  model: "agent.model",
+  autoTriage: "triage.auto",
+  timeoutMinutes: "triage.timeoutMinutes",
 };
+
+export const FILE_SETTING_NAMES = Object.fromEntries(
+  Object.entries(FILE_SETTING_KEYS).map(([name, key]) => [name, `${key} in config.json`]),
+) as unknown as SettingNames;
 
 export const ENV_SETTING_NAMES: SettingNames = {
   provider: "SIFT_AGENT_PROVIDER",

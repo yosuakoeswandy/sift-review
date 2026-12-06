@@ -14,7 +14,13 @@ import type {
   TriageTrigger,
 } from "@sift/api-types";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
-import { settingNames, type Config, type SettingsOrigin } from "../config.ts";
+import {
+  ENV_SETTING_NAMES,
+  FILE_SETTING_KEYS,
+  settingNames,
+  type Config,
+  type SettingsOrigin,
+} from "../config.ts";
 import type { Store } from "../db/open.ts";
 import { inboxEntries, pullRequests, repos, triageRuns } from "../db/schema.ts";
 import type { GitHubAccess } from "../github-access.ts";
@@ -370,6 +376,15 @@ export class TriageQueue {
       head: current.headSha,
       trigger: current.trigger,
     });
+    // How a run the queue stopped ends, for its row and its log line.
+    const stoppedBy = () =>
+      current.stopping === "replaced"
+        ? ({ status: "superseded" } as const)
+        : current.stopping === "cancelled"
+          ? ({ status: "failed", kind: "cancelled", message: SENTENCES.cancelled } as const)
+          : current.stopping === "closing"
+            ? ({ status: "failed", kind: "interrupted", message: SENTENCES.closed } as const)
+            : undefined;
     const outcome: TriageOutcome = await runTriage(
       {
         store,
@@ -390,14 +405,7 @@ export class TriageQueue {
         runId: current.runId,
         signal: current.controller.signal,
         // Why the queue stopped it, in place of the run's own "stopped".
-        stopped: () =>
-          current.stopping === "replaced"
-            ? { status: "superseded" }
-            : current.stopping === "cancelled"
-              ? { status: "failed", kind: "cancelled", message: SENTENCES.cancelled }
-              : current.stopping === "closing"
-                ? { status: "failed", kind: "interrupted", message: SENTENCES.closed }
-                : undefined,
+        stopped: stoppedBy,
         onProgress: (progress) => {
           switch (progress.phase) {
             case "reading":
@@ -421,25 +429,22 @@ export class TriageQueue {
       },
     );
 
+    // As the run's row records it: a run the queue stopped ends as the queue says.
+    const outside = outcome.status === "failed" ? stoppedBy() : undefined;
+    const failed = outcome.status === "failed" && outside?.status !== "superseded";
     this.#log("run.finished", {
       run: current.runId,
-      status: outcome.status,
-      // As the run's row records it: a run the queue stopped ends as the queue says.
+      status: outside?.status ?? outcome.status,
       failureKind:
-        outcome.status !== "failed"
-          ? null
-          : current.stopping === "closing"
-            ? "interrupted"
-            : current.stopping === "cancelled"
-              ? "cancelled"
-              : outcome.failure.kind,
+        !failed || outcome.status !== "failed" ? null : (outside?.kind ?? outcome.failure.kind),
       // Sift's own sentence; a validator's problems can quote the diff, so they are only counted.
       error:
-        outcome.status !== "failed"
+        !failed || outcome.status !== "failed"
           ? null
-          : outcome.failure.kind === "invalid-output"
-            ? "The triage was not valid after its repairs."
-            : outcome.failure.message,
+          : (outside?.message ??
+            (outcome.failure.kind === "invalid-output"
+              ? "The triage was not valid after its repairs."
+              : outcome.failure.message)),
       ms: outcome.durationMs,
       repairs: outcome.repairRounds,
       model: outcome.model,
@@ -582,14 +587,7 @@ export class TriageQueue {
       source: origin.source,
       configFile: origin.source === "file" ? origin.configFile : null,
       // The page shows the key of config.json, or the variable.
-      names: env
-        ? settingNames(origin)
-        : {
-            provider: "agent.provider",
-            model: "agent.model",
-            autoTriage: "triage.auto",
-            timeoutMinutes: "triage.timeoutMinutes",
-          },
+      names: env ? ENV_SETTING_NAMES : FILE_SETTING_KEYS,
       credential: agent.credential,
       provider: agent.name,
       providerLabel: agent.label,

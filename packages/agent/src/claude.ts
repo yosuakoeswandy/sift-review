@@ -60,6 +60,7 @@ const CLAUDE_QUIET = {
 export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
   const command = options.command ?? "claude";
   const credential = options.credential ?? { kind: "login" };
+  const upstream = options.apiUpstream ? { upstream: options.apiUpstream } : {};
   const env: Record<string, string> = {
     ...minimalEnv(CLAUDE_ENV, options.env ?? process.env),
     ...CLAUDE_QUIET,
@@ -80,10 +81,7 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
     let roundEnv = env;
     if (credential.kind === "api-key") {
       // The tool gets a secret valid for this round, never the key.
-      proxy = await startKeyProxy({
-        key: credential.key,
-        ...(options.apiUpstream ? { upstream: options.apiUpstream } : {}),
-      });
+      proxy = await startKeyProxy({ key: credential.key, ...upstream });
       roundEnv = { ...env, ANTHROPIC_BASE_URL: proxy.url, ANTHROPIC_API_KEY: proxy.secret };
     }
     try {
@@ -137,7 +135,7 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
       if (credential.kind === "api-key") {
         // `claude auth status` reports any key as signed in; the API says whether it takes it.
         const refused = await checkApiKey(credential.key, {
-          ...(options.apiUpstream ? { upstream: options.apiUpstream } : {}),
+          ...upstream,
           ...(options.fetch ? { fetch: options.fetch } : {}),
         });
         if (refused) return { ok: false, failure: refused };
