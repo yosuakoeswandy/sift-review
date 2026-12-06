@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stopFailure } from "./process.ts";
 import type {
+  AgentCredential,
   AgentEvent,
   AgentFailure,
   AgentProvider,
@@ -40,6 +41,8 @@ export interface FakeScript {
   name?: ProviderName;
   /** How it takes Sift's tools; `mcp` by default. */
   toolMode?: ToolMode;
+  /** What pays for the model; `login` by default. */
+  credential?: AgentCredential["kind"];
 }
 
 export interface FakeProvider extends AgentProvider {
@@ -67,6 +70,7 @@ export function fakeProvider(script: FakeScript): FakeProvider {
     tested: script.tested ?? true,
     defaultModel: "fake-default",
     toolMode: script.toolMode ?? "mcp",
+    credential: script.credential ?? "login",
     sessions,
     async check() {
       return script.check ?? { ok: true, version: "1.0.0", account: null };
@@ -86,6 +90,7 @@ export function fakeProvider(script: FakeScript): FakeProvider {
             sessionId: id,
             model,
             usage: { ...USAGE, costUsd: 0.01 * (index + 1) },
+            apiUsage: null,
             denied: [],
             durationMs: Date.now() - started,
             failure,

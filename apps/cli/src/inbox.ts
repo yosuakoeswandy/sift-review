@@ -7,6 +7,7 @@ import { and, desc, eq, notInArray } from "drizzle-orm";
 import type { Db, Store } from "./db/open.ts";
 import { inboxEntries, prefs, pullRequests, repos } from "./db/schema.ts";
 import { githubApiError, type GitHubAccess, type GitHubSession } from "./github-access.ts";
+import { silent, type Logger } from "./log.ts";
 import { saveRepo, saveSnapshot } from "./pull-request-store.ts";
 import { decisionProgress, triageState } from "./triage-read.ts";
 import type { TriageQueue } from "./triage/queue.ts";
@@ -36,17 +37,20 @@ export class Inbox {
   #repoProblems = new Map<number, string>();
   #closed = false;
   readonly #triage: TriageQueue | null;
+  readonly #log: Logger;
 
   constructor(
     store: Store,
     access: GitHubAccess,
     now: () => number = Date.now,
     triage: TriageQueue | null = null,
+    log: Logger = silent,
   ) {
     this.#store = store;
     this.#access = access;
     this.#now = now;
     this.#triage = triage;
+    this.#log = log;
   }
 
   /**
@@ -75,14 +79,17 @@ export class Inbox {
   }
 
   #start(): Promise<void> {
+    const started = this.#now();
     this.#running = this.#access
       .use((session) => this.#refresh(session))
       .then(
         () => {
           this.#problem = null;
+          this.#log("inbox.refreshed", { ms: this.#now() - started });
         },
         (error: unknown) => {
           this.#problem = describe(error);
+          this.#log("inbox.failed", { error: this.#problem.error });
         },
       )
       .finally(() => {

@@ -14,10 +14,11 @@ import type {
   TriageTrigger,
 } from "@sift/api-types";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
-import type { Config } from "../config.ts";
+import { settingNames, type Config, type SettingsOrigin } from "../config.ts";
 import type { Store } from "../db/open.ts";
 import { inboxEntries, pullRequests, repos, triageRuns } from "../db/schema.ts";
 import type { GitHubAccess } from "../github-access.ts";
+import { silent, type Logger } from "../log.ts";
 import type { DataPaths } from "../paths.ts";
 import { saveSnapshot, type PullRequestRow } from "../pull-request-store.ts";
 import { hasTriage, toRun, triageState, type LiveRun } from "../triage-read.ts";
@@ -46,6 +47,9 @@ export interface QueueOptions extends Pick<
   access: GitHubAccess;
   /** Why Sift starts no runs at all, such as sample data. Null when it does. */
   disabled?: string | null;
+  /** Where the settings came from; config.json in the data directory by default. */
+  origin?: SettingsOrigin;
+  log?: Logger;
   now?: () => Date;
 }
 
@@ -70,9 +74,16 @@ export class TriageQueue {
   #checking: Promise<ProviderCheck> | null = null;
   #idle: (() => void)[] = [];
 
+  readonly #log: Logger;
+
   constructor(options: QueueOptions) {
     this.#options = options;
     this.#now = options.now ?? (() => new Date());
+    this.#log = options.log ?? silent;
+  }
+
+  get #origin(): SettingsOrigin {
+    return this.#options.origin ?? { source: "file", configFile: this.#options.paths.configFile };
   }
 
   /** Why Sift starts no runs; null when it does. */
@@ -281,6 +292,7 @@ export class TriageQueue {
         .returning({ id: triageRuns.id })
         .get().id;
     });
+    this.#log("run.queued", { run: id, pullRequest: pr.id, head: pr.headSha, trigger });
     const current = this.#current;
     if (current?.pullRequestId === pr.id && current.headSha !== pr.headSha && !current.stopping) {
       current.stopping = "replaced";
@@ -349,13 +361,22 @@ export class TriageQueue {
       current.phase = next;
       current.round = round;
       current.since = this.#now();
+      this.#log("run.phase", { run: current.runId, phase: next, round });
     };
+    this.#log("run.started", {
+      run: current.runId,
+      repo: `${owner}/${name}`,
+      number,
+      head: current.headSha,
+      trigger: current.trigger,
+    });
     const outcome: TriageOutcome = await runTriage(
       {
         store,
         paths,
         config,
         github: access,
+        names: settingNames(this.#origin),
         providers: this.#options.providers,
         remote: this.#options.remote,
         tools: this.#options.tools,
@@ -400,9 +421,42 @@ export class TriageQueue {
       },
     );
 
+    this.#log("run.finished", {
+      run: current.runId,
+      status: outcome.status,
+      // As the run's row records it: a run the queue stopped ends as the queue says.
+      failureKind:
+        outcome.status !== "failed"
+          ? null
+          : current.stopping === "closing"
+            ? "interrupted"
+            : current.stopping === "cancelled"
+              ? "cancelled"
+              : outcome.failure.kind,
+      // Sift's own sentence; a validator's problems can quote the diff, so they are only counted.
+      error:
+        outcome.status !== "failed"
+          ? null
+          : outcome.failure.kind === "invalid-output"
+            ? "The triage was not valid after its repairs."
+            : outcome.failure.message,
+      ms: outcome.durationMs,
+      repairs: outcome.repairRounds,
+      model: outcome.model,
+      costUsd: outcome.usage?.costUsd ?? null,
+      inputTokens: outcome.usage?.inputTokens ?? null,
+      outputTokens: outcome.usage?.outputTokens ?? null,
+      cacheReadTokens: outcome.usage?.cacheReadTokens ?? null,
+      cacheWriteTokens: outcome.usage?.cacheWriteTokens ?? null,
+    });
     if (outcome.status === "failed") {
       const kind = outcome.failure.kind;
-      if (kind === "not-installed" || kind === "too-old" || kind === "not-signed-in") {
+      if (
+        kind === "not-installed" ||
+        kind === "too-old" ||
+        kind === "not-signed-in" ||
+        kind === "api-key"
+      ) {
         this.#check = {
           result: {
             ok: false,
@@ -505,6 +559,11 @@ export class TriageQueue {
       )
       .then((result) => {
         this.#check = { result, at: Date.now() };
+        this.#log("agent.checked", {
+          ok: result.ok,
+          version: result.version,
+          error: result.message,
+        });
         return result;
       })
       .finally(() => {
@@ -513,12 +572,25 @@ export class TriageQueue {
     return this.#checking;
   }
 
-  /** What config.json says about triage, and whether the tool can run. */
+  /** The triage settings, where they are changed, and whether the tool can run. */
   async settings(fresh = false): Promise<SettingsResponse> {
-    const { config, paths } = this.#options;
+    const { config } = this.#options;
+    const origin = this.#origin;
     const agent = this.#provider();
+    const env = origin.source === "environment";
     return {
-      configFile: paths.configFile,
+      source: origin.source,
+      configFile: origin.source === "file" ? origin.configFile : null,
+      // The page shows the key of config.json, or the variable.
+      names: env
+        ? settingNames(origin)
+        : {
+            provider: "agent.provider",
+            model: "agent.model",
+            autoTriage: "triage.auto",
+            timeoutMinutes: "triage.timeoutMinutes",
+          },
+      credential: agent.credential,
       provider: agent.name,
       providerLabel: agent.label,
       providerTested: agent.tested,

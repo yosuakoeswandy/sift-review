@@ -55,3 +55,37 @@ jobs:
 
       - name: sift-validate accepts the sample triage
         run: pnpm sift-validate fixtures/acme-shop-88/sift-triage.json fixtures/acme-shop-88/pr.diff
+
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: docker build -t sift:ci .
+
+      - name: Start it in sample mode and wait for its health check
+        run: |
+          docker run -d --name sift --health-interval 2s -p 127.0.0.1:7438:7438 sift:ci serve --sample
+          for i in $(seq 1 60); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' sift)
+            echo "health: $status"
+            if [ "$status" = healthy ]; then break; fi
+            if [ "$status" = unhealthy ] || [ "$i" = 60 ]; then docker logs sift; exit 1; fi
+            sleep 2
+          done
+          curl --fail --silent http://localhost:7438/api/health
+          docker stop sift
+          docker logs sift
+
+      - name: It refuses to start without its secrets, and with a public address
+        run: |
+          set +e
+          docker run --rm sift:ci 2> missing.txt; code=$?
+          cat missing.txt
+          [ "$code" = 1 ] && grep -q '^GITHUB_TOKEN is not set' missing.txt || exit 1
+          docker run --rm -e GITHUB_TOKEN=x -e ANTHROPIC_API_KEY=x \
+            -e SIFT_PUBLIC_URL=https://sift.example.com sift:ci 2> public.txt; code=$?
+          cat public.txt
+          [ "$code" = 1 ] && grep -q '^SIFT_PUBLIC_URL must be a loopback address' public.txt || exit 1

@@ -20,9 +20,42 @@ To look around without a GitHub login, run `pnpm sift --sample`. It shows a made
 
 A triage run gives the pull request's diff and the files it reads to the coding agent, and spends your agent subscription. Runs start when you open a pull request without a triage or ask for one; automatic runs after an inbox refresh are off unless you turn them on in `~/.sift/config.json`.
 
+## Run it as a server
+
+`sift serve` runs the same app as a server for one person, in a container, configured only by environment variables. It reads and writes GitHub with `GITHUB_TOKEN`, and pays for triage runs with an Anthropic API key in `ANTHROPIC_API_KEY`. It opens no browser and reads or writes no `config.json`.
+
+```
+docker build -t sift .
+docker volume create sift-data
+docker run -d --name sift -p 127.0.0.1:7438:7438 -v sift-data:/data \
+  -e GITHUB_TOKEN -e ANTHROPIC_API_KEY sift
+```
+
+Then open http://localhost:7438. The image runs as a user that is not root, keeps all its data in the `/data` volume, has a health check on `/api/health`, and stops a running triage when the container stops. It prints one JSON line per event, without code, tokens or keys.
+
+**Server mode has no sign-in.** Whoever can open the page acts with the token in `GITHUB_TOKEN`. So `SIFT_PUBLIC_URL` must be a loopback address and Sift refuses to start otherwise: publish the port on `127.0.0.1` only, as above, and reach it from another machine through an SSH tunnel (`ssh -L 7438:localhost:7438 host`), never through a public address. On a Mac, use a Docker volume for `/data`, not a folder of the Mac.
+
+| Variable | Default | |
+|---|---|---|
+| `GITHUB_TOKEN` | required | The GitHub token Sift acts with |
+| `ANTHROPIC_API_KEY` | required | Pays for triage runs. The agent tool never sees it (see `docs/architecture.md`) |
+| `SIFT_DATA_DIR` | `/data` in the image | Database, clones and runs |
+| `SIFT_PORT` | `7438` | |
+| `SIFT_LISTEN_ADDRESS` | `0.0.0.0` in the image, else `127.0.0.1` | |
+| `SIFT_PUBLIC_URL` | `http://localhost:<port>` | The address people open; must be a loopback address |
+| `SIFT_AGENT_PROVIDER` | `claude` | Only `claude`: the Copilot CLI would run on one person's own login |
+| `SIFT_AGENT_MODEL` | `claude-haiku-5-5` | |
+| `SIFT_TRIAGE_AUTO` | `false` | Triage every pull request that requests your review |
+| `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | |
+| `SIFT_SYNC_INTERVAL_MINUTES` | `3` | `0` for no background refresh |
+
+A missing or wrong variable stops the start with a sentence that names it; `sift serve --help` lists them all. `docker run … sift serve --sample` serves the made-up sample without a token or a key.
+
+With an API key, each run is a real charge on the key's organization: about $0.01 to $0.02 for a small pull request on Claude Haiku 5.5, and 25 to 35 times that on Claude Opus 5.5.
+
 ## Known limitations
 
-- Sift runs on macOS. It does not start on Windows. Its tests also run on Linux, but nobody has triaged a pull request there.
+- Sift runs on macOS, or on Linux as the container image (`sift serve`). It does not start on Windows.
 - The triage agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. That is not an operating-system sandbox.
 - The Copilot provider has never run against the real tool.
 

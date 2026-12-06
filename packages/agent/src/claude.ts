@@ -4,6 +4,8 @@
 
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { checkApiKey, keyFailure } from "./api-key.ts";
+import { startKeyProxy, type KeyProxy, type ProxyReport } from "./key-proxy.ts";
 import {
   capture,
   compareVersions,
@@ -13,6 +15,7 @@ import {
   stopFailure,
 } from "./process.ts";
 import type {
+  AgentCredential,
   AgentEvent,
   AgentFailure,
   AgentProvider,
@@ -33,6 +36,12 @@ export interface ClaudeOptions {
   command?: string;
   /** The environment to take the passed names from. */
   env?: NodeJS.ProcessEnv;
+  /** What pays for the model: the person's login by default. */
+  credential?: AgentCredential;
+  /** The Anthropic API's address, for the key's check and proxy. Tests point it at a stand-in. */
+  apiUpstream?: string;
+  /** For the key's check; tests pass a stand-in. */
+  fetch?: typeof fetch;
 }
 
 /** Names besides the minimal ones: where Claude Code keeps its login, if the person moved it. */
@@ -50,7 +59,50 @@ const CLAUDE_QUIET = {
 
 export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
   const command = options.command ?? "claude";
-  const env = { ...minimalEnv(CLAUDE_ENV, options.env ?? process.env), ...CLAUDE_QUIET };
+  const credential = options.credential ?? { kind: "login" };
+  const env: Record<string, string> = {
+    ...minimalEnv(CLAUDE_ENV, options.env ?? process.env),
+    ...CLAUDE_QUIET,
+  };
+
+  /**
+   * Start one round of the tool. The only place a round's process starts, so
+   * that whatever must surround the agent can be put around it here.
+   */
+  const startRound = async (
+    session: SessionOptions,
+    args: string[],
+    prompt: string,
+    logFile: string,
+    onLine: (line: string) => void,
+  ) => {
+    let proxy: KeyProxy | null = null;
+    let roundEnv = env;
+    if (credential.kind === "api-key") {
+      // The tool gets a secret valid for this round, never the key.
+      proxy = await startKeyProxy({
+        key: credential.key,
+        ...(options.apiUpstream ? { upstream: options.apiUpstream } : {}),
+      });
+      roundEnv = { ...env, ANTHROPIC_BASE_URL: proxy.url, ANTHROPIC_API_KEY: proxy.secret };
+    }
+    try {
+      const spawned = await spawnLogged({
+        command,
+        args,
+        cwd: session.cwd,
+        env: roundEnv,
+        stdin: prompt,
+        logFile,
+        signal: session.signal,
+        onLine,
+      });
+      return { spawned, proxied: proxy ? await proxy.close() : null };
+    } catch (error) {
+      await proxy?.close();
+      throw error;
+    }
+  };
 
   return {
     name: "claude",
@@ -58,6 +110,7 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
     tested: true,
     defaultModel: CLAUDE_DEFAULT_MODEL,
     toolMode: "mcp",
+    credential: credential.kind,
 
     async check(): Promise<CheckResult> {
       const version = await capture(command, ["--version"], env);
@@ -80,6 +133,15 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
           "too-old",
           `Claude Code ${found} is too old; Sift needs ${CLAUDE_MIN_VERSION} or newer. Run \`claude update\` and try again.`,
         );
+      }
+      if (credential.kind === "api-key") {
+        // `claude auth status` reports any key as signed in; the API says whether it takes it.
+        const refused = await checkApiKey(credential.key, {
+          ...(options.apiUpstream ? { upstream: options.apiUpstream } : {}),
+          ...(options.fetch ? { fetch: options.fetch } : {}),
+        });
+        if (refused) return { ok: false, failure: refused };
+        return { ok: true, version: found, account: "API key" };
       }
       const status = await capture(command, ["auth", "status"], env);
       // Pretty-printed JSON; exit 1 when signed out.
@@ -104,24 +166,21 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
           const logFile = join(session.logDir, `round-${round}.jsonl`);
           round++;
           const events: Record<string, unknown>[] = [];
-          const spawned = await spawnLogged({
-            command,
-            args,
-            cwd: session.cwd,
-            env,
-            stdin: prompt,
-            logFile,
-            signal: session.signal,
-            onLine: (line) => {
-              const event = parseLine(line);
-              if (!event) return;
-              events.push(event);
-              for (const sorted of sortEvent(event)) session.onEvent?.(sorted);
-            },
+          const { spawned, proxied } = await startRound(session, args, prompt, logFile, (line) => {
+            const event = parseLine(line);
+            if (!event) return;
+            events.push(event);
+            for (const sorted of sortEvent(event)) session.onEvent?.(sorted);
           });
           const report = readClaudeEvents(events);
           let failure = report.failure;
+          const ofKey = failure || !report.ended ? keyFailureSeen(proxied) : null;
           if (spawned.stopped) failure = stopFailure(spawned.stopped);
+          else if (ofKey)
+            failure = {
+              ...ofKey,
+              ...(failure?.toolMessage ? { toolMessage: failure.toolMessage } : {}),
+            };
           else if (spawned.startError?.code === "ENOENT") {
             failure = {
               kind: "not-installed",
@@ -139,6 +198,7 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
             sessionId: report.sessionId ?? id,
             model: report.model,
             usage: report.usage,
+            apiUsage: proxied?.usage ?? null,
             denied: report.denied,
             durationMs: spawned.durationMs,
             failure,
@@ -148,6 +208,15 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
       };
     },
   };
+}
+
+/** A failure of the key among the API's answers to a round, the last one first. */
+function keyFailureSeen(report: ProxyReport | null): AgentFailure | null {
+  for (const error of [...(report?.errors ?? [])].reverse()) {
+    const failure = keyFailure(error);
+    if (failure) return failure;
+  }
+  return null;
 }
 
 function failed(

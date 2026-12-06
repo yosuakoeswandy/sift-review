@@ -17,8 +17,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  addUsage,
+  emptyUsage,
   provider as realProvider,
   type AgentEvent,
+  type ApiUsage,
   type AgentFailure,
   type AgentProvider,
   type AllowedCommand,
@@ -32,7 +35,7 @@ import { parseDiff } from "@sift/diff";
 import { GitHubError, type PullRequestFull } from "@sift/github";
 import { agentTools, type AgentTools, type ValidationSummary } from "@sift/validator";
 import { eq, inArray } from "drizzle-orm";
-import type { Config } from "../config.ts";
+import { FILE_SETTING_NAMES, type Config, type SettingNames } from "../config.ts";
 import type { Store } from "../db/open.ts";
 import { repos, triageRuns } from "../db/schema.ts";
 import type { GitHubAccess } from "../github-access.ts";
@@ -73,6 +76,8 @@ export interface TriageDeps {
   paths: DataPaths;
   config: Config;
   github: GitHubAccess;
+  /** Where each setting is changed, for messages; config.json by default. */
+  names?: SettingNames;
   /** The provider of a name; the real ones by default. */
   providers?: (name: ProviderName) => AgentProvider;
   /** Where git fetches a repository from; github.com with the token by default. */
@@ -189,6 +194,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   const agent = (deps.providers ?? realProvider)(providerName);
   const model = request.model ?? config.agent.model ?? agent.defaultModel;
   const timeLimitMs = config.triage.timeoutMinutes * 60_000;
+  const names = deps.names ?? FILE_SETTING_NAMES;
 
   // One signal for a stop from outside and for the time limit.
   const controller = new AbortController();
@@ -227,11 +233,18 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     signal.reason === "time-limit"
       ? {
           kind: "time-limit",
-          message: `The run reached its time limit of ${config.triage.timeoutMinutes} minutes and was stopped. For a large pull request, raise triage.timeoutMinutes in config.json.`,
+          message: `The run reached its time limit of ${config.triage.timeoutMinutes} minutes and was stopped. For a large pull request, raise ${names.timeoutMinutes}.`,
         }
       : { kind: "stopped", message: "The run was stopped." };
 
-  const fail = (failure: AgentFailure): TriageOutcome => {
+  const fail = (given: AgentFailure): TriageOutcome => {
+    const failure: AgentFailure =
+      given.kind === "unknown-model"
+        ? {
+            ...given,
+            message: `${agent.label} cannot use the model ${model}. Set ${names.model} to a model it offers.`,
+          }
+        : given;
     const ended = signal.aborted && failure.kind !== "usage-limit" ? stopFailure() : failure;
     // Stopped from outside: whoever stopped it says what the row should say.
     const outside = signal.reason === "stopped" ? request.stopped?.() : undefined;
@@ -564,7 +577,14 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       const result: RoundResult = await session.send(text);
       state.model ??= result.model;
       // Claude Code reports the session's totals after each round.
+      const before = state.usage;
       state.usage = result.usage ?? state.usage;
+      if (result.apiUsage) {
+        // What the API itself reported to Sift's key proxy, added up over the rounds.
+        const earlier = (before?.raw?.api as ApiUsage | undefined) ?? emptyUsage();
+        const api = addUsage(earlier, result.apiUsage);
+        state.usage = state.usage ? { ...state.usage, raw: { ...state.usage.raw, api } } : null;
+      }
       if (result.denied.length > 0) {
         state.notes.push(`Round ${round}: the tool refused ${result.denied.join("; ")}`);
       }

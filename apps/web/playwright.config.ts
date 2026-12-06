@@ -6,6 +6,13 @@ const RUNS_PORT = 7441;
 const WRITES_PORT = 7442;
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
+// A Sift that is already running, such as the container image in sample mode,
+// in place of the one these tests would start: SIFT_E2E_SAMPLE_URL for the
+// "sample" tests, SIFT_E2E_WRITES_URL for the "writes" tests (a second one,
+// because they change the sample).
+const sampleUrl = process.env.SIFT_E2E_SAMPLE_URL;
+const writesUrl = process.env.SIFT_E2E_WRITES_URL;
+
 // Runs against the built web app: run `pnpm build` first.
 // - "sample": `sift --sample`, which never runs triage.
 // - "runs": the sample pull requests with the queue running and a fake agent
@@ -21,7 +28,10 @@ export default defineConfig({
     {
       name: "sample",
       testIgnore: /(triage-runs|writes)\.spec\.ts/,
-      use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${SAMPLE_PORT}` },
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: sampleUrl ?? `http://localhost:${SAMPLE_PORT}`,
+      },
     },
     {
       name: "runs",
@@ -33,24 +43,35 @@ export default defineConfig({
       name: "writes",
       testMatch: /writes\.spec\.ts/,
       fullyParallel: false,
-      use: { ...devices["Desktop Chrome"], baseURL: `http://localhost:${WRITES_PORT}` },
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: writesUrl ?? `http://localhost:${WRITES_PORT}`,
+      },
     },
   ],
   webServer: [
-    {
-      command: `node apps/cli/bin/sift.js --sample --no-open --port ${SAMPLE_PORT}`,
-      cwd: root,
-      url: `http://localhost:${SAMPLE_PORT}/api/health`,
-      reuseExistingServer: false,
-      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
-    },
-    {
-      command: `node apps/cli/bin/sift.js --sample --no-open --port ${WRITES_PORT}`,
-      cwd: root,
-      url: `http://localhost:${WRITES_PORT}/api/health`,
-      reuseExistingServer: false,
-      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
-    },
+    ...(sampleUrl
+      ? []
+      : [
+          {
+            command: `node apps/cli/bin/sift.js --sample --no-open --port ${SAMPLE_PORT}`,
+            cwd: root,
+            url: `http://localhost:${SAMPLE_PORT}/api/health`,
+            reuseExistingServer: false,
+            gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5000 },
+          },
+        ]),
+    ...(writesUrl
+      ? []
+      : [
+          {
+            command: `node apps/cli/bin/sift.js --sample --no-open --port ${WRITES_PORT}`,
+            cwd: root,
+            url: `http://localhost:${WRITES_PORT}/api/health`,
+            reuseExistingServer: false,
+            gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5000 },
+          },
+        ]),
     {
       command: `node apps/cli/test/e2e-server.ts --port ${RUNS_PORT}`,
       cwd: root,

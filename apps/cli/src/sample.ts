@@ -27,7 +27,10 @@ import { start, StartError, type Running, type StartOptions } from "./start.ts";
 /** Marks a data directory that sample mode made. */
 const MARKER = "sample-data";
 
-export interface SampleOptions extends Pick<StartOptions, "port" | "webDir" | "poll"> {
+export interface SampleOptions extends Pick<
+  StartOptions,
+  "port" | "webDir" | "poll" | "settings" | "hostname" | "publicUrl" | "log"
+> {
   /** Keep the data here. Without it, the data goes to a folder that is removed at the end. */
   dataDir?: string;
 }

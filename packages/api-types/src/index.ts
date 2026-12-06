@@ -92,6 +92,8 @@ export type TriageFailureKind =
   | "not-installed"
   | "too-old"
   | "not-signed-in"
+  /** The deployment's API key was refused, is out of credit or is rate limited. */
+  | "api-key"
   | "usage-limit"
   | "unknown-model"
   | "time-limit"
@@ -604,10 +606,18 @@ export interface ProviderCheck {
   checkedAt: IsoDateTime;
 }
 
-/** GET /api/settings: what config.json says about triage, read only. */
+/** Where Sift read its settings: a file the person edits, or its environment. */
+export type SettingsSource = "file" | "environment";
+
+/** GET /api/settings: Sift's triage settings, read only. */
 export interface SettingsResponse {
-  /** Absolute path of config.json, where these are changed. */
-  configFile: string;
+  source: SettingsSource;
+  /** Absolute path of config.json, where these are changed; null when they come from the environment. */
+  configFile: string | null;
+  /** The name of each setting where it is changed: a key of config.json or an environment variable. */
+  names: { provider: string; model: string; autoTriage: string; timeoutMinutes: string };
+  /** What pays for the model: the person's login to the tool, or the deployment's API key. */
+  credential: "login" | "api-key";
   provider: AgentProviderName;
   /** The tool's name as people know it. */
   providerLabel: string;

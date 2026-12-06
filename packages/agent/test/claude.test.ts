@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claudeProvider, type AgentEvent, type SessionOptions } from "../src/index.ts";
+import { apiError, startFakeApi, streamedMessage, type FakeApi } from "./fake-api.ts";
 
 const RECORDINGS = fileURLToPath(new URL("./recordings/", import.meta.url));
 
@@ -28,6 +29,8 @@ interface Scenario {
   stderr?: string;
   /** Start a grandchild and wait to be stopped. */
   hang?: boolean;
+  /** Before printing, send a request to the API with the key and address it was given. */
+  callApi?: boolean;
 }
 
 interface Call {
@@ -62,6 +65,14 @@ if (scenario.hang) {
   console.log(JSON.stringify({ type: "system", subtype: "init", model: "claude-opus-5-5", session_id: "s" }));
   setInterval(() => {}, 1000);
 } else {
+  if (scenario.callApi) {
+    const answer = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": process.env.ANTHROPIC_API_KEY, "content-type": "application/json" },
+      body: "{}",
+    });
+    fs.writeFileSync(path.join(dir, "api-answer.txt"), answer.status + " " + (await answer.text()));
+  }
   if (scenario.stderr) process.stderr.write(scenario.stderr);
   if (scenario.recording) process.stdout.write(fs.readFileSync(scenario.recording, "utf8"));
   process.exitCode = scenario.exit ?? 0;
@@ -420,3 +431,92 @@ function alive(pid: number): boolean {
     return false;
   }
 }
+
+describe("with the deployment's API key", () => {
+  const KEY = "sk-ant-api03-the-deployments-key";
+  let api: FakeApi;
+
+  beforeEach(async () => {
+    api = await startFakeApi(() =>
+      streamedMessage({ input: 10, cacheWrite: 200, cacheRead: 3000, output: 40 }),
+    );
+  });
+
+  afterEach(async () => {
+    await api.close();
+  });
+
+  const keyed = () =>
+    claudeProvider({
+      command: bin,
+      env: PERSON_ENV,
+      credential: { kind: "api-key", key: KEY },
+      apiUpstream: api.url,
+    });
+
+  it("gives the tool a run secret and the proxy's address, never the key", async () => {
+    setScenario({ recording: "success-round-0.jsonl", callApi: true });
+    const provider = keyed();
+    expect(provider.credential).toBe("api-key");
+    const opts = options();
+    const result = await provider.session(opts).send("Triage it.");
+
+    const [call] = calls();
+    expect(call?.env.ANTHROPIC_API_KEY).toMatch(/^sift-run-/);
+    expect(call?.env.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(JSON.stringify(call)).not.toContain(KEY);
+    // The request reached the API with the real key.
+    expect(readFileSync(join(dir, "api-answer.txt"), "utf8")).toMatch(/^200 /);
+    expect(api.seen[0]?.headers["x-api-key"]).toBe(KEY);
+    expect(result.failure).toBeNull();
+    expect(result.apiUsage).toEqual({
+      requests: 1,
+      inputTokens: 10,
+      outputTokens: 40,
+      cacheReadTokens: 3000,
+      cacheWriteTokens: 200,
+    });
+    // Nothing the round wrote holds the key.
+    const { readdirSync } = await import("node:fs");
+    for (const file of readdirSync(opts.logDir)) {
+      expect(readFileSync(join(opts.logDir, file), "utf8")).not.toContain(KEY);
+    }
+  });
+
+  it("reads a refused key as the key's failure", async () => {
+    api.answer = () => apiError(401, "authentication_error", "invalid x-api-key");
+    setScenario({ recording: "not-signed-in.jsonl", callApi: true, exit: 1 });
+    const result = await keyed().session(options()).send("Triage it.");
+    expect(result.failure).toMatchObject({
+      kind: "api-key",
+      message: expect.stringMatching(/refused/),
+    });
+  });
+
+  it("reads an organization out of credit", async () => {
+    api.answer = () =>
+      apiError(400, "invalid_request_error", "Your credit balance is too low to access the API.");
+    setScenario({ recording: "not-signed-in.jsonl", callApi: true, exit: 1 });
+    const result = await keyed().session(options()).send("Triage it.");
+    expect(result.failure?.message).toMatch(/out of credit/);
+  });
+
+  it("checks the key with the API, not with `claude auth status`", async () => {
+    setScenario({});
+    api.answer = () => ({ status: 200, body: '{"data":[]}' });
+    expect(await keyed().check()).toEqual({ ok: true, version: "2.1.332", account: "API key" });
+    expect(calls().map((c) => c.args)).toEqual([["--version"]]);
+    expect(api.seen.map((r) => r.url)).toEqual(["/v1/models?limit=1"]);
+
+    api.answer = () => apiError(401, "authentication_error");
+    expect(await keyed().check()).toMatchObject({ ok: false, failure: { kind: "api-key" } });
+  });
+
+  it("keeps the person's own key out of a run on their login", async () => {
+    setScenario({ recording: "success-round-0.jsonl" });
+    await provider().session(options()).send("Triage it.");
+    const [call] = calls();
+    expect(call?.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(call?.env.ANTHROPIC_BASE_URL).toBeUndefined();
+  });
+});
