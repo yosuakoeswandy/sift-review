@@ -1,10 +1,12 @@
 import type { AddressInfo } from "node:net";
+import { mkdirSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import pkg from "../package.json" with { type: "json" };
-import { loadConfig, type Config } from "./config.ts";
+import { loadConfig, type Config, type SettingsOrigin } from "./config.ts";
 import { openStore, type Store } from "./db/open.ts";
 import { GitHubAccess } from "./github-access.ts";
 import { Inbox, startPolling } from "./inbox.ts";
+import { silent, type Logger } from "./log.ts";
 import { dataPaths, WEB_DIST_DIR, type DataPaths } from "./paths.ts";
 import { PullRequestDetails } from "./pull-request-detail.ts";
 import { createApp } from "./server.ts";
@@ -28,6 +30,20 @@ export interface StartOptions {
   prepare?: (store: Store) => void;
   /** Replaces how triage runs reach the agent and git, for tests. */
   triage?: Pick<QueueOptions, "providers" | "remote" | "tools" | "skillDir">;
+  /**
+   * Settings already read, from the environment (`sift serve`). Without
+   * them, Sift reads config.json in the data directory, creating it.
+   */
+  settings?: { config: Config; origin: SettingsOrigin };
+  /** The address to listen on. Loopback by default. */
+  hostname?: string;
+  /**
+   * The address people open, when it is not localhost. Sift then also
+   * answers requests addressed to its host.
+   */
+  publicUrl?: URL;
+  /** Where to write what Sift does. Nowhere by default. */
+  log?: Logger;
 }
 
 /** Why sample mode starts no triage run. */
@@ -43,6 +59,7 @@ export interface Running {
   /** True when this run created the config file. */
   firstRun: boolean;
   store: Store;
+  access: GitHubAccess;
   triage: TriageQueue;
   close(): Promise<void>;
 }
@@ -58,7 +75,18 @@ export class StartError extends Error {
  */
 export async function start(options: StartOptions): Promise<Running> {
   const paths = dataPaths(options.dataDir);
-  const { config, created } = loadConfig(paths);
+  let config: Config;
+  let created = false;
+  let origin: SettingsOrigin;
+  if (options.settings) {
+    ({ config, origin } = options.settings);
+    // The data directory holds private repository data: readable by its owner only.
+    mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
+  } else {
+    ({ config, created } = loadConfig(paths));
+    origin = { source: "file", configFile: paths.configFile };
+  }
+  const log = options.log ?? silent;
   const store = openStore(paths.databaseFile);
   try {
     options.prepare?.(store);
@@ -73,9 +101,11 @@ export async function start(options: StartOptions): Promise<Running> {
     paths,
     config,
     access,
+    origin,
+    log,
     disabled: options.sample ? SAMPLE_NO_TRIAGE : null,
   });
-  const inbox = new Inbox(store, access, Date.now, triage);
+  const inbox = new Inbox(store, access, Date.now, triage, log);
   const details = new PullRequestDetails(store, access, Date.now, triage);
   const app = createApp({
     version: VERSION,
@@ -86,25 +116,29 @@ export async function start(options: StartOptions): Promise<Running> {
     details,
     triage,
     sample: options.sample,
+    publicUrl: options.publicUrl,
+    log,
   });
   const wanted = options.port ?? config.port;
+  const hostname = options.hostname ?? "127.0.0.1";
 
   try {
     const { server, port } = await new Promise<{
       server: ReturnType<typeof serve>;
       port: number;
     }>((resolve, reject) => {
-      // Listen on the loopback address only: nothing else on the network can reach Sift.
-      const server = serve(
-        { fetch: app.fetch, port: wanted, hostname: "127.0.0.1" },
-        (info: AddressInfo) => resolve({ server, port: info.port }),
+      // The loopback address by default: nothing else on the network can reach Sift.
+      const server = serve({ fetch: app.fetch, port: wanted, hostname }, (info: AddressInfo) =>
+        resolve({ server, port: info.port }),
       );
       server.once("error", (error: NodeJS.ErrnoException) => {
         reject(
           error.code === "EADDRINUSE"
             ? new StartError(
                 `Port ${wanted} is already in use. Sift may already be running; ` +
-                  "otherwise pick another port with --port.",
+                  (options.settings
+                    ? "otherwise pick another port with SIFT_PORT."
+                    : "otherwise pick another port with --port."),
               )
             : error,
         );
@@ -117,12 +151,13 @@ export async function start(options: StartOptions): Promise<Running> {
       : undefined;
 
     return {
-      url: `http://localhost:${port}`,
+      url: options.publicUrl ? options.publicUrl.origin : `http://localhost:${port}`,
       port,
       paths,
       config,
       firstRun: created,
       store,
+      access,
       triage,
       close: async () => {
         stopPolling?.();

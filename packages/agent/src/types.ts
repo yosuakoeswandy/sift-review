@@ -1,5 +1,7 @@
 // What Sift needs from a coding-agent command-line tool, whichever it is.
 
+import type { ApiUsage } from "./key-proxy.ts";
+
 export type ProviderName = "claude" | "copilot";
 
 /**
@@ -11,6 +13,8 @@ export type AgentFailureKind =
   | "not-installed"
   | "too-old"
   | "not-signed-in"
+  /** The deployment's API key was refused or is out of credit. */
+  | "api-key"
   | "usage-limit"
   | "unknown-model"
   | "time-limit"
@@ -32,6 +36,13 @@ export interface AgentFailure {
 
 export type CheckResult =
   { ok: true; version: string; account: string | null } | { ok: false; failure: AgentFailure };
+
+/**
+ * What pays for the agent tool's model: the person's own login to the tool
+ * (local mode), or an API key of the deployment (server mode). A key never
+ * reaches the tool: it talks to a proxy in Sift that adds the key.
+ */
+export type AgentCredential = { kind: "login" } | { kind: "api-key"; key: string };
 
 /** A command the agent may run: these words exactly, then any arguments. */
 export interface AllowedCommand {
@@ -113,6 +124,8 @@ export interface RoundResult {
   /** The model the tool reports having run; null when it did not say. */
   model: string | null;
   usage: Usage | null;
+  /** Token counts as the API reported them to Sift's key proxy; null without one. */
+  apiUsage: ApiUsage | null;
   /** Calls the tool refused, as "Tool: input". */
   denied: string[];
   durationMs: number;
@@ -138,6 +151,8 @@ export interface AgentProvider {
   readonly defaultModel: string;
   /** How the agent gets Sift's tools. */
   readonly toolMode: ToolMode;
+  /** What pays for the model. Never the key itself. */
+  readonly credential: AgentCredential["kind"];
   /** Installed, new enough, signed in. */
   check(): Promise<CheckResult>;
   session(options: SessionOptions): AgentSession;

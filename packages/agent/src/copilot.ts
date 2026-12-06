@@ -37,6 +37,7 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
     tested: false,
     defaultModel: COPILOT_DEFAULT_MODEL,
     toolMode: "commands",
+    credential: "login",
 
     async check(): Promise<CheckResult> {
       const version = await capture(command, ["--version"], env);
@@ -103,6 +104,7 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
             sessionId: id,
             model,
             usage: null,
+            apiUsage: null,
             denied: [],
             durationMs: spawned.durationMs,
             failure,

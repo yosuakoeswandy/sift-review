@@ -20,9 +20,9 @@ Sift runs on the reviewer's own machine: one `sift` command serves the app on lo
 | `packages/diff` | Unified diff parser and `resolveRange`, shared by the validator and the UI |
 | `packages/validator` | `validateTriage`, the `sift-validate` and `sift-annotate` commands; a port of the skill's Python scripts |
 | `packages/github` | GitHub client: token lookup, queries, error kinds. Nothing else talks to GitHub |
-| `packages/agent` | The `AgentProvider` interface; the Claude Code and Copilot CLI providers; a fake provider for tests |
+| `packages/agent` | The `AgentProvider` interface; the Claude Code and Copilot CLI providers; the API-key proxy; a fake provider for tests |
 | `packages/api-types` | Types shared by the web app and the server. Types only |
-| `apps/cli` | The `sift` command: settings, SQLite (Drizzle) and migrations, the Hono server, the inbox sync, triage runs (`src/triage/`) |
+| `apps/cli` | The `sift` command: settings (from config.json, or the environment for `sift serve`), SQLite (Drizzle) and migrations, the Hono server, the inbox sync, triage runs (`src/triage/`) |
 | `apps/web` | The React app: Vite, TanStack Router and Query, Tailwind, shadcn/ui |
 
 ## Commands
@@ -43,6 +43,9 @@ Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything 
 | `pnpm sift --sample` | Run Sift on the made-up sample pull request, without a token and without GitHub. Data goes to a temporary folder |
 | `pnpm sift --no-poll` | Without refreshing from GitHub in the background |
 | `pnpm dev` | Server with reload plus the Vite dev server on http://localhost:5173; data in `local/dev-data` |
+| `pnpm sift serve` | Sift as a server, configured only by environment variables (`sift serve --help` lists them); `--sample` needs none. What the container image runs |
+| `docker build -t sift .` | Build the container image of `sift serve`. README.md says how to run it |
+| `SIFT_E2E_SAMPLE_URL=… SIFT_E2E_WRITES_URL=… pnpm e2e` | The end-to-end tests against Sifts already running in sample mode, such as two containers, instead of starting their own |
 | `pnpm sift triage <pull request>` | Run the triage agent on one pull request (`owner/name#123` or its GitHub address) and store the result. Spends the person's agent subscription. `--provider`, `--model`, `--data-dir` |
 | `pnpm dummy-pr [feature]` | Open a throwaway draft pull request in your private sandbox repository (`<login>/sift-sandbox`, holding Tab, a small made-up app), to try Sift end to end. The features are patches in `scripts/dummy-pr/`; `--list` names them. `--dry-run` pushes nothing; `--close` closes every open one and deletes its branch; `--repo` or `SIFT_SANDBOX_REPO` picks another sandbox |
 | `pnpm sift-validate <triage.json> <pr.diff>` | Validate a triage against its diff |

@@ -14,8 +14,11 @@ export {
   type CopilotOptions,
 } from "./copilot.ts";
 export { fakeProvider, type FakeProvider, type FakeRound, type FakeScript } from "./fake.ts";
+export { checkApiKey, keyFailure } from "./api-key.ts";
+export { addUsage, emptyUsage, startKeyProxy, type ApiUsage, type KeyProxy } from "./key-proxy.ts";
 export { compareVersions, minimalEnv } from "./process.ts";
 export type {
+  AgentCredential,
   AgentEvent,
   AgentFailure,
   AgentFailureKind,
@@ -36,7 +39,7 @@ import { claudeProvider } from "./claude.ts";
 import { copilotProvider } from "./copilot.ts";
 import type { AgentProvider, ProviderName } from "./types.ts";
 
-/** The real provider of this name. */
+/** The real provider of this name, on the person's own login. */
 export function provider(name: ProviderName): AgentProvider {
   return name === "claude" ? claudeProvider() : copilotProvider();
 }

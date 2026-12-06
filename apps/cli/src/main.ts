@@ -5,15 +5,19 @@ import { resolveDataDir } from "./paths.ts";
 import { unsupportedPlatform } from "./platform.ts";
 import { startSample } from "./sample.ts";
 import { start, StartError, VERSION } from "./start.ts";
+import { serveCommand } from "./serve.ts";
 import { triageCommand } from "./triage-command.ts";
 
 const HELP = `sift ${VERSION}: pull request review on your own machine.
 
 Usage: sift [options]
        sift triage <pull request> [options]
+       sift serve [--sample]
 
 Starts a local server and opens the app in your browser. \`sift triage\` runs
 the triage agent on one pull request; \`sift triage --help\` says more.
+\`sift serve\` runs Sift as a server configured by its environment, for a
+container; \`sift serve --help\` says more.
 
 Options:
   --data-dir <path>  Where settings and data live. Default: $SIFT_DATA_DIR, else ~/.sift
@@ -36,6 +40,11 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (argv[0] === "triage") {
     process.exitCode = await triageCommand(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "serve") {
+    const code = await serveCommand(argv.slice(1));
+    if (code !== null) process.exitCode = code;
     return;
   }
   let values;
