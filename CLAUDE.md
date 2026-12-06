@@ -14,6 +14,7 @@ Sift runs on the reviewer's own machine: one `sift` command serves the app on lo
 |---|---|
 | `docs/` | Architecture |
 | `skills/sift-pr-triage/` | The triage skill: `SKILL.md`, the JSON schema in `references/schema.md`, helper scripts |
+| `scripts/` | Developer commands. `dummy-pr/` holds the made-up sandbox app (`base.patch`) and its feature patches |
 | `fixtures/` | Sample diff and triage output. See `fixtures/README.md` |
 | `packages/schema` | Zod schema, types, enums and length limits of `sift-triage.json` |
 | `packages/diff` | Unified diff parser and `resolveRange`, shared by the validator and the UI |
@@ -43,6 +44,7 @@ Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything 
 | `pnpm sift --no-poll` | Without refreshing from GitHub in the background |
 | `pnpm dev` | Server with reload plus the Vite dev server on http://localhost:5173; data in `local/dev-data` |
 | `pnpm sift triage <pull request>` | Run the triage agent on one pull request (`owner/name#123` or its GitHub address) and store the result. Spends the person's agent subscription. `--provider`, `--model`, `--data-dir` |
+| `pnpm dummy-pr [feature]` | Open a throwaway draft pull request in your private sandbox repository (`<login>/sift-sandbox`, holding Tab, a small made-up app), to try Sift end to end. The features are patches in `scripts/dummy-pr/`; `--list` names them. `--dry-run` pushes nothing; `--close` closes every open one and deletes its branch; `--repo` or `SIFT_SANDBOX_REPO` picks another sandbox |
 | `pnpm sift-validate <triage.json> <pr.diff>` | Validate a triage against its diff |
 | `pnpm sift-annotate <pr.diff> [path]` | Print the diff with the line numbers the validator uses |
 | `pnpm --filter @sift/cli db:generate` | Write a migration into `apps/cli/drizzle` after editing `apps/cli/src/db/schema.ts` |

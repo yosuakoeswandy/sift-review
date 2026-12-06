@@ -1,0 +1,149 @@
+From 15dc164a51a26ad532265eae3b5d01ae4f441538 Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:51:48 +0700
+Subject: [PATCH] Rename a group by clicking its name
+
+---
+ public/app.js    | 28 +++++++++++++++++++++++++++-
+ public/style.css |  4 ++++
+ src/server.ts    |  7 ++++++-
+ src/store.ts     |  4 ++++
+ src/validate.ts  |  5 +++++
+ test/api.test.ts | 13 +++++++++++++
+ 6 files changed, 59 insertions(+), 2 deletions(-)
+
+diff --git a/public/app.js b/public/app.js
+index 8e84417..70bd989 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -121,6 +121,32 @@ function expenseForm(group, onSaved) {
+   return form;
+ }
+ 
++/** The group's name, which turns into a text field when clicked. */
++function titleWithRename(group) {
++  const title = el("h1", { title: "Click to rename" }, group.name);
++  title.addEventListener("click", () => {
++    const input = el("input", { value: group.name, maxLength: 80, ariaLabel: "Group name" });
++    const save = async () => {
++      const name = input.value.trim();
++      if (name === "" || name === group.name) return groupPage(group);
++      try {
++        groupPage(await call("PATCH", `/api/groups/${group.id}`, { name }));
++      } catch (e) {
++        input.setCustomValidity(e.message);
++        input.reportValidity();
++      }
++    };
++    input.addEventListener("keydown", (event) => {
++      if (event.key === "Enter") save();
++      if (event.key === "Escape") groupPage(group);
++    });
++    input.addEventListener("blur", save);
++    title.replaceChildren(input);
++    input.select();
++  });
++  return title;
++}
++
+ function groupPage(group) {
+   const name = (id) => group.members.find((m) => m.id === id)?.name ?? "?";
+   const fmt = (cents) => money(cents, group.currency);
+@@ -178,7 +204,7 @@ function groupPage(group) {
+         );
+ 
+   app.replaceChildren(
+-    el("h1", {}, group.name),
++    titleWithRename(group),
+     el(
+       "section",
+       {},
+diff --git a/public/style.css b/public/style.css
+index dd11967..b318a91 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -87,3 +87,7 @@ li {
+   flex-wrap: wrap;
+   gap: 0.75rem;
+ }
++
++h1[title] {
++  cursor: text;
++}
+diff --git a/src/server.ts b/src/server.ts
+index a391a15..6f2c855 100644
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse }
+ import { extname, join, normalize } from "node:path";
+ import type { DatabaseSync } from "node:sqlite";
+ import { balances, suggestTransfers } from "./balances.ts";
+-import { addExpense, createGroup, getGroup } from "./store.ts";
++import { addExpense, createGroup, getGroup, renameGroup } from "./store.ts";
+ import * as validate from "./validate.ts";
+ 
+ const PUBLIC = join(import.meta.dirname, "..", "public");
+@@ -73,6 +73,11 @@ async function api(
+   if (method === "GET" && match) {
+     return [200, summary(db, loadGroup(db, match[1]!).id)];
+   }
++  if (method === "PATCH" && match) {
++    const group = loadGroup(db, match[1]!);
++    renameGroup(db, group.id, check(validate.groupName(await readJson(req))));
++    return [200, summary(db, group.id)];
++  }
+   match = /^\/api\/groups\/(\d+)\/expenses$/.exec(path);
+   if (method === "POST" && match) {
+     const group = loadGroup(db, match[1]!);
+diff --git a/src/store.ts b/src/store.ts
+index 8afc05d..5bcc761 100644
+--- a/src/store.ts
++++ b/src/store.ts
+@@ -85,3 +85,7 @@ export function addExpense(
+     return Number(lastInsertRowid);
+   });
+ }
++
++export function renameGroup(db: DatabaseSync, id: number, name: string): void {
++  db.prepare("UPDATE groups SET name = ? WHERE id = ?").run(name, id);
++}
+diff --git a/src/validate.ts b/src/validate.ts
+index ea539e5..2e32f7b 100644
+--- a/src/validate.ts
++++ b/src/validate.ts
+@@ -38,6 +38,11 @@ export function newGroup(
+   return { ok: true, value: { name: name.value, currency, members } };
+ }
+ 
++export function groupName(body: unknown): Result<string> {
++  if (!isObject(body)) return fail("expected a JSON object");
++  return text(body.name, "name", 80);
++}
++
+ export function newExpense(
+   body: unknown,
+   group: Group,
+diff --git a/test/api.test.ts b/test/api.test.ts
+index 4ca9fad..3ab3b53 100644
+--- a/test/api.test.ts
++++ b/test/api.test.ts
+@@ -71,3 +71,16 @@ test("refuses a group with one member", async () => {
+   });
+   assert.equal(res.status, 400);
+ });
++
++test("renames a group", async () => {
++  const { body: group } = await call("POST", "/api/groups", {
++    name: "Old name",
++    currency: "EUR",
++    members: ["Rae", "Sol"],
++  });
++  const renamed = await call("PATCH", `/api/groups/${group.id}`, { name: "  New name " });
++  assert.equal(renamed.status, 200);
++  assert.equal(renamed.body.name, "New name");
++  const empty = await call("PATCH", `/api/groups/${group.id}`, { name: " " });
++  assert.equal(empty.status, 400);
++});
+-- 
+2.47.1
+

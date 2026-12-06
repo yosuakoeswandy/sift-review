@@ -1,0 +1,427 @@
+From 6ab7237fdd7fba1c1a7aecdac06302468cb89084 Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:49:37 +0700
+Subject: [PATCH 1/4] Store payments between members
+
+---
+ src/db.ts    |  9 +++++++++
+ src/store.ts | 29 ++++++++++++++++++++++++++++-
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/src/db.ts b/src/db.ts
+index 0a95381..4a37c35 100644
+--- a/src/db.ts
++++ b/src/db.ts
+@@ -28,6 +28,15 @@ const MIGRATIONS = [
+      amount INTEGER NOT NULL CHECK (amount >= 0),
+      PRIMARY KEY (expense_id, member_id)
+    )`,
++  `CREATE TABLE payments (
++     id INTEGER PRIMARY KEY,
++     group_id INTEGER NOT NULL REFERENCES groups(id),
++     from_member INTEGER NOT NULL REFERENCES members(id),
++     to_member INTEGER NOT NULL REFERENCES members(id),
++     amount INTEGER NOT NULL CHECK (amount > 0),
++     created_at TEXT NOT NULL DEFAULT (datetime('now')),
++     CHECK (from_member <> to_member)
++   )`,
+ ];
+ 
+ export function openDb(path = ":memory:"): DatabaseSync {
+diff --git a/src/store.ts b/src/store.ts
+index 8afc05d..9e8b36d 100644
+--- a/src/store.ts
++++ b/src/store.ts
+@@ -17,12 +17,22 @@ export interface Expense {
+   shares: { memberId: number; amount: number }[];
+ }
+ 
++/** Money handed from one member to another, outside any expense. */
++export interface Payment {
++  id: number;
++  from: number;
++  to: number;
++  amount: number;
++  createdAt: string;
++}
++
+ export interface Group {
+   id: number;
+   name: string;
+   currency: string;
+   members: Member[];
+   expenses: Expense[];
++  payments: Payment[];
+ }
+ 
+ export function createGroup(
+@@ -60,7 +70,13 @@ export function getGroup(db: DatabaseSync, id: number): Group | null {
+     ...row,
+     shares: shares.all(row.id) as unknown as Expense["shares"],
+   }));
+-  return { ...group, members, expenses };
++  const payments = db
++    .prepare(
++      `SELECT id, from_member AS "from", to_member AS "to", amount, created_at AS createdAt
++       FROM payments WHERE group_id = ? ORDER BY created_at DESC, id DESC`,
++    )
++    .all(id) as unknown as Payment[];
++  return { ...group, members, expenses, payments };
+ }
+ 
+ /**
+@@ -85,3 +101,14 @@ export function addExpense(
+     return Number(lastInsertRowid);
+   });
+ }
++
++export function recordPayment(
++  db: DatabaseSync,
++  groupId: number,
++  input: { from: number; to: number; amount: number },
++): number {
++  const { lastInsertRowid } = db
++    .prepare("INSERT INTO payments (group_id, from_member, to_member, amount) VALUES (?, ?, ?, ?)")
++    .run(groupId, input.from, input.to, input.amount);
++  return Number(lastInsertRowid);
++}
+-- 
+2.47.1
+
+
+From 013ba8c30a55d4d7a9a75a34e89a8ab059dcc41a Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:49:38 +0700
+Subject: [PATCH 2/4] Count payments in balances
+
+---
+ src/balances.ts       |  5 +++++
+ test/balances.test.ts | 35 ++++++++++++++++++++++++++++++++++-
+ 2 files changed, 39 insertions(+), 1 deletion(-)
+
+diff --git a/src/balances.ts b/src/balances.ts
+index 6d53d2d..1684347 100644
+--- a/src/balances.ts
++++ b/src/balances.ts
+@@ -20,6 +20,11 @@ export function balances(group: Group): Balance[] {
+       totals.set(share.memberId, (totals.get(share.memberId) ?? 0) - share.amount);
+     }
+   }
++  // Paying someone back moves the payer towards zero and the receiver away from it.
++  for (const payment of group.payments) {
++    totals.set(payment.from, (totals.get(payment.from) ?? 0) + payment.amount);
++    totals.set(payment.to, (totals.get(payment.to) ?? 0) - payment.amount);
++  }
+   return [...totals].map(([memberId, amount]) => ({ memberId, amount }));
+ }
+ 
+diff --git a/test/balances.test.ts b/test/balances.test.ts
+index 5310fe3..6890734 100644
+--- a/test/balances.test.ts
++++ b/test/balances.test.ts
+@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
+ import { test } from "node:test";
+ import { balances, suggestTransfers } from "../src/balances.ts";
+ import { openDb } from "../src/db.ts";
+-import { addExpense, createGroup, getGroup } from "../src/store.ts";
++import { addExpense, createGroup, getGroup, recordPayment } from "../src/store.ts";
+ 
+ function trip() {
+   const db = openDb();
+@@ -51,3 +51,36 @@ test("a settled group needs no transfers", () => {
+   const { db, id } = trip();
+   assert.deepEqual(suggestTransfers(balances(getGroup(db, id)!)), []);
+ });
++
++test("payments count towards balances", () => {
++  const { db, id, ana, ben, cy } = trip();
++  addExpense(db, id, {
++    paidBy: ana,
++    description: "Dinner",
++    amount: 900,
++    participants: [ana, ben, cy],
++  });
++  recordPayment(db, id, { from: ben, to: ana, amount: 300 });
++  const list = balances(getGroup(db, id)!);
++  assert.deepEqual(list, [
++    { memberId: ana, amount: 300 },
++    { memberId: ben, amount: 0 },
++    { memberId: cy, amount: -300 },
++  ]);
++  assert.deepEqual(suggestTransfers(list), [{ from: cy, to: ana, amount: 300 }]);
++});
++
++test("paying more than owed turns the payer into a creditor", () => {
++  const { db, id, ana, ben, cy } = trip();
++  addExpense(db, id, {
++    paidBy: ana,
++    description: "Dinner",
++    amount: 900,
++    participants: [ana, ben, cy],
++  });
++  recordPayment(db, id, { from: ben, to: ana, amount: 500 });
++  assert.deepEqual(suggestTransfers(balances(getGroup(db, id)!)), [
++    { from: cy, to: ben, amount: 200 },
++    { from: cy, to: ana, amount: 100 },
++  ]);
++});
+-- 
+2.47.1
+
+
+From 4eca326ff65c90aa1756810604c3f21b19f04b64 Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:49:38 +0700
+Subject: [PATCH 3/4] Add an endpoint to record a payment
+
+---
+ src/server.ts    |  8 +++++++-
+ src/validate.ts  | 18 ++++++++++++++++++
+ test/api.test.ts | 38 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 63 insertions(+), 1 deletion(-)
+
+diff --git a/src/server.ts b/src/server.ts
+index a391a15..5a352f8 100644
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse }
+ import { extname, join, normalize } from "node:path";
+ import type { DatabaseSync } from "node:sqlite";
+ import { balances, suggestTransfers } from "./balances.ts";
+-import { addExpense, createGroup, getGroup } from "./store.ts";
++import { addExpense, createGroup, getGroup, recordPayment } from "./store.ts";
+ import * as validate from "./validate.ts";
+ 
+ const PUBLIC = join(import.meta.dirname, "..", "public");
+@@ -79,6 +79,12 @@ async function api(
+     addExpense(db, group.id, check(validate.newExpense(await readJson(req), group)));
+     return [201, summary(db, group.id)];
+   }
++  match = /^\/api\/groups\/(\d+)\/payments$/.exec(path);
++  if (method === "POST" && match) {
++    const group = loadGroup(db, match[1]!);
++    recordPayment(db, group.id, check(validate.newPayment(await readJson(req), group)));
++    return [201, summary(db, group.id)];
++  }
+   throw new HttpError(404, "no such route");
+ }
+ 
+diff --git a/src/validate.ts b/src/validate.ts
+index ea539e5..aaf2b7e 100644
+--- a/src/validate.ts
++++ b/src/validate.ts
+@@ -69,3 +69,21 @@ export function newExpense(
+     },
+   };
+ }
++
++export function newPayment(
++  body: unknown,
++  group: Group,
++): Result<{ from: number; to: number; amount: number }> {
++  if (!isObject(body)) return fail("expected a JSON object");
++  const memberIds = new Set(group.members.map((m) => m.id));
++  if (typeof body.from !== "number" || !memberIds.has(body.from)) {
++    return fail("from must be a member of the group");
++  }
++  if (typeof body.to !== "number" || !memberIds.has(body.to)) {
++    return fail("to must be a member of the group");
++  }
++  if (body.from === body.to) return fail("a member cannot pay themselves");
++  const amount = typeof body.amount === "string" ? parseAmount(body.amount) : null;
++  if (amount === null || amount === 0) return fail("amount must be a positive number like 12.50");
++  return { ok: true, value: { from: body.from, to: body.to, amount } };
++}
+diff --git a/test/api.test.ts b/test/api.test.ts
+index 4ca9fad..d1d9400 100644
+--- a/test/api.test.ts
++++ b/test/api.test.ts
+@@ -71,3 +71,41 @@ test("refuses a group with one member", async () => {
+   });
+   assert.equal(res.status, 400);
+ });
++
++test("records a payment and settles the group", async () => {
++  const { body: group } = await call("POST", "/api/groups", {
++    name: "Pair",
++    currency: "EUR",
++    members: ["Ivy", "Jo"],
++  });
++  const [ivy, jo] = group.members.map((m: { id: number }) => m.id);
++  await call("POST", `/api/groups/${group.id}/expenses`, {
++    paidBy: ivy,
++    description: "Tickets",
++    amount: "30",
++    participants: [ivy, jo],
++  });
++  const paid = await call("POST", `/api/groups/${group.id}/payments`, {
++    from: jo,
++    to: ivy,
++    amount: "15",
++  });
++  assert.equal(paid.status, 201);
++  assert.equal(paid.body.payments.length, 1);
++  assert.deepEqual(paid.body.transfers, []);
++});
++
++test("refuses a payment to oneself", async () => {
++  const { body: group } = await call("POST", "/api/groups", {
++    name: "Self",
++    currency: "EUR",
++    members: ["Kai", "Lu"],
++  });
++  const kai = group.members[0].id;
++  const res = await call("POST", `/api/groups/${group.id}/payments`, {
++    from: kai,
++    to: kai,
++    amount: "5",
++  });
++  assert.equal(res.status, 400);
++});
+-- 
+2.47.1
+
+
+From 5081ecb04374f9735281a82942eff897ec31c4e2 Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:49:38 +0700
+Subject: [PATCH 4/4] Record payments from the settle-up list
+
+---
+ README.md        | 23 ++++++++++++-----------
+ public/app.js    | 45 ++++++++++++++++++++++++++++++++++++++++++++-
+ public/style.css |  6 ++++++
+ 3 files changed, 62 insertions(+), 12 deletions(-)
+
+diff --git a/README.md b/README.md
+index 24a6601..992f213 100644
+--- a/README.md
++++ b/README.md
+@@ -4,7 +4,8 @@ Track shared expenses in a group (a trip, a flat, a dinner club) and see who owe
+ 
+ - Create a group with its members and a currency.
+ - Add expenses: who paid, how much, and who shared it. Each expense is split evenly.
+-- See each member's balance and the fewest transfers that would settle the group.
++- See each member's balance and the transfers that would settle the group.
++- Record a payment when someone pays another member back; balances take it into account.
+ 
+ ## Running
+ 
+@@ -20,13 +21,13 @@ npm install && npm run typecheck   # optional: only the type check needs depende
+ 
+ ## Layout
+ 
+-| Path              | What                                             |
+-| ----------------- | ------------------------------------------------ |
+-| `src/money.ts`    | Amounts in cents: parsing, formatting, splitting |
+-| `src/db.ts`       | SQLite schema and migrations                     |
+-| `src/store.ts`    | Reads and writes of groups, members and expenses |
+-| `src/balances.ts` | Balances and suggested transfers                 |
+-| `src/validate.ts` | Checks request bodies                            |
+-| `src/server.ts`   | HTTP routes and static files                     |
+-| `public/`         | The web page: plain HTML, CSS and JavaScript     |
+-| `test/`           | Tests (`node --test`)                            |
++| Path              | What                                                       |
++| ----------------- | ---------------------------------------------------------- |
++| `src/money.ts`    | Amounts in cents: parsing, formatting, splitting           |
++| `src/db.ts`       | SQLite schema and migrations                               |
++| `src/store.ts`    | Reads and writes of groups, members, expenses and payments |
++| `src/balances.ts` | Balances and suggested transfers                           |
++| `src/validate.ts` | Checks request bodies                                      |
++| `src/server.ts`   | HTTP routes and static files                               |
++| `public/`         | The web page: plain HTML, CSS and JavaScript               |
++| `test/`           | Tests (`node --test`)                                      |
+diff --git a/public/app.js b/public/app.js
+index 8e84417..a4d7df3 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -121,6 +121,27 @@ function expenseForm(group, onSaved) {
+   return form;
+ }
+ 
++/** A button that records a suggested transfer as paid, in full. */
++function markPaid(group, transfer) {
++  const button = el("button", { type: "button", className: "small" }, "Mark paid");
++  button.addEventListener("click", async () => {
++    button.disabled = true;
++    try {
++      groupPage(
++        await call("POST", `/api/groups/${group.id}/payments`, {
++          from: transfer.from,
++          to: transfer.to,
++          amount: (transfer.amount / 100).toFixed(2),
++        }),
++      );
++    } catch (e) {
++      button.disabled = false;
++      button.title = e.message;
++    }
++  });
++  return button;
++}
++
+ function groupPage(group) {
+   const name = (id) => group.members.find((m) => m.id === id)?.name ?? "?";
+   const fmt = (cents) => money(cents, group.currency);
+@@ -152,7 +173,7 @@ function groupPage(group) {
+               "li",
+               {},
+               el("span", {}, `${name(t.from)} pays ${name(t.to)}`),
+-              el("span", {}, fmt(t.amount)),
++              el("span", {}, fmt(t.amount), " ", markPaid(group, t)),
+             ),
+           ),
+         );
+@@ -177,6 +198,27 @@ function groupPage(group) {
+           ),
+         );
+ 
++  const payments =
++    group.payments.length === 0
++      ? null
++      : el(
++          "section",
++          {},
++          el("h2", {}, "Payments"),
++          el(
++            "ul",
++            {},
++            ...group.payments.map((p) =>
++              el(
++                "li",
++                {},
++                el("span", {}, `${name(p.from)} paid ${name(p.to)}`),
++                el("span", {}, fmt(p.amount)),
++              ),
++            ),
++          ),
++        );
++
+   app.replaceChildren(
+     el("h1", {}, group.name),
+     el(
+@@ -189,6 +231,7 @@ function groupPage(group) {
+     ),
+     el("section", {}, el("h2", {}, "Add an expense"), expenseForm(group, groupPage)),
+     el("section", {}, el("h2", {}, "Expenses"), expenses),
++    payments,
+   );
+ }
+ 
+diff --git a/public/style.css b/public/style.css
+index dd11967..6bbebed 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -87,3 +87,9 @@ li {
+   flex-wrap: wrap;
+   gap: 0.75rem;
+ }
++
++button.small {
++  font-size: 0.8rem;
++  padding: 0.15rem 0.5rem;
++  margin-left: 0.5rem;
++}
+-- 
+2.47.1
+

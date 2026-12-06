@@ -1,0 +1,1119 @@
+From 6bd157ee41ec5ce4c27c839408aae4da8d2fae0d Mon Sep 17 00:00:00 2001
+From: Tab Developer <dev@example.com>
+Date: Sat, 5 Dec 2026 14:47:54 +0700
+Subject: [PATCH] Tab: shared group expenses with even splits and suggested
+ transfers
+
+---
+ .gitignore            |   3 +
+ .prettierrc.json      |   1 +
+ CLAUDE.md             |   7 ++
+ README.md             |  32 +++++++
+ package.json          |  19 ++++
+ public/app.js         | 206 ++++++++++++++++++++++++++++++++++++++++++
+ public/index.html     |  14 +++
+ public/style.css      |  89 ++++++++++++++++++
+ src/balances.ts       |  49 ++++++++++
+ src/db.ts             |  64 +++++++++++++
+ src/main.ts           |  12 +++
+ src/money.ts          |  27 ++++++
+ src/server.ts         | 110 ++++++++++++++++++++++
+ src/store.ts          |  87 ++++++++++++++++++
+ src/validate.ts       |  71 +++++++++++++++
+ test/api.test.ts      |  73 +++++++++++++++
+ test/balances.test.ts |  53 +++++++++++
+ test/money.test.ts    |  25 +++++
+ tsconfig.json         |  13 +++
+ 19 files changed, 955 insertions(+)
+ create mode 100644 .gitignore
+ create mode 100644 .prettierrc.json
+ create mode 100644 CLAUDE.md
+ create mode 100644 README.md
+ create mode 100644 package.json
+ create mode 100644 public/app.js
+ create mode 100644 public/index.html
+ create mode 100644 public/style.css
+ create mode 100644 src/balances.ts
+ create mode 100644 src/db.ts
+ create mode 100644 src/main.ts
+ create mode 100644 src/money.ts
+ create mode 100644 src/server.ts
+ create mode 100644 src/store.ts
+ create mode 100644 src/validate.ts
+ create mode 100644 test/api.test.ts
+ create mode 100644 test/balances.test.ts
+ create mode 100644 test/money.test.ts
+ create mode 100644 tsconfig.json
+
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..1044ac1
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,3 @@
++node_modules/
++data/
++.DS_Store
+diff --git a/.prettierrc.json b/.prettierrc.json
+new file mode 100644
+index 0000000..c843044
+--- /dev/null
++++ b/.prettierrc.json
+@@ -0,0 +1 @@
++{ "printWidth": 100 }
+diff --git a/CLAUDE.md b/CLAUDE.md
+new file mode 100644
+index 0000000..7672e7e
+--- /dev/null
++++ b/CLAUDE.md
+@@ -0,0 +1,7 @@
++# Tab
++
++- Money is always an integer number of cents. Convert only at the edges (`parseAmount`, `formatAmount`).
++- A split must add up exactly to the expense: the cents left over by rounding go to the first participants in member order.
++- Schema changes are new entries at the end of `MIGRATIONS` in `src/db.ts`. Never edit an entry that has shipped.
++- Every route validates its body in `src/validate.ts` and answers errors as `{ "error": "..." }` with status 400 or 404.
++- Node runs the TypeScript directly: relative imports end in `.ts`, no enums.
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..24a6601
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,32 @@
++# Tab
++
++Track shared expenses in a group (a trip, a flat, a dinner club) and see who owes whom.
++
++- Create a group with its members and a currency.
++- Add expenses: who paid, how much, and who shared it. Each expense is split evenly.
++- See each member's balance and the fewest transfers that would settle the group.
++
++## Running
++
++Needs Node 24 or newer. There are no dependencies to install.
++
++```
++npm start        # http://localhost:3000, data in data/tab.db
++npm test
++npm install && npm run typecheck   # optional: only the type check needs dependencies
++```
++
++`PORT` and `TAB_DB` change the port and the database file.
++
++## Layout
++
++| Path              | What                                             |
++| ----------------- | ------------------------------------------------ |
++| `src/money.ts`    | Amounts in cents: parsing, formatting, splitting |
++| `src/db.ts`       | SQLite schema and migrations                     |
++| `src/store.ts`    | Reads and writes of groups, members and expenses |
++| `src/balances.ts` | Balances and suggested transfers                 |
++| `src/validate.ts` | Checks request bodies                            |
++| `src/server.ts`   | HTTP routes and static files                     |
++| `public/`         | The web page: plain HTML, CSS and JavaScript     |
++| `test/`           | Tests (`node --test`)                            |
+diff --git a/package.json b/package.json
+new file mode 100644
+index 0000000..00ea2a9
+--- /dev/null
++++ b/package.json
+@@ -0,0 +1,19 @@
++{
++  "name": "tab",
++  "version": "0.3.0",
++  "private": true,
++  "description": "Track shared expenses in a group and see who owes whom.",
++  "type": "module",
++  "engines": {
++    "node": ">=24"
++  },
++  "scripts": {
++    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
++    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
++    "typecheck": "tsc"
++  },
++  "devDependencies": {
++    "@types/node": "^24.0.0",
++    "typescript": "^5.9.0"
++  }
++}
+diff --git a/public/app.js b/public/app.js
+new file mode 100644
+index 0000000..8e84417
+--- /dev/null
++++ b/public/app.js
+@@ -0,0 +1,206 @@
++// The whole page: a home screen to create a group and a screen per group.
++// Everything the server sends is shown with textContent, never as HTML.
++
++const app = document.getElementById("app");
++
++function el(tag, props = {}, ...children) {
++  const node = Object.assign(document.createElement(tag), props);
++  node.append(...children.filter((child) => child !== null && child !== undefined));
++  return node;
++}
++
++async function call(method, path, body) {
++  const res = await fetch(path, {
++    method,
++    headers: body ? { "content-type": "application/json" } : {},
++    body: body ? JSON.stringify(body) : undefined,
++  });
++  const data = await res.json();
++  if (!res.ok) throw new Error(data.error ?? `request failed (${res.status})`);
++  return data;
++}
++
++function money(cents, currency) {
++  return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(cents / 100);
++}
++
++function errorLine() {
++  return el("p", { className: "error", role: "alert" });
++}
++
++function home() {
++  const error = errorLine();
++  const form = el(
++    "form",
++    {},
++    el("label", {}, "Group name", el("input", { name: "name", required: true })),
++    el("label", {}, "Currency", el("input", { name: "currency", value: "EUR", maxLength: 3 })),
++    el(
++      "label",
++      {},
++      "Members, one per line",
++      el("textarea", { name: "members", rows: 4, required: true }),
++    ),
++    el("button", { type: "submit" }, "Create group"),
++    error,
++  );
++  form.addEventListener("submit", async (event) => {
++    event.preventDefault();
++    const data = new FormData(form);
++    try {
++      const group = await call("POST", "/api/groups", {
++        name: data.get("name"),
++        currency: data.get("currency"),
++        members: String(data.get("members"))
++          .split("\n")
++          .map((line) => line.trim())
++          .filter(Boolean),
++      });
++      location.hash = `#/groups/${group.id}`;
++    } catch (e) {
++      error.textContent = e.message;
++    }
++  });
++  app.replaceChildren(el("h1", {}, "New group"), form);
++}
++
++function expenseForm(group, onSaved) {
++  const error = errorLine();
++  const form = el(
++    "form",
++    {},
++    el("label", {}, "What for", el("input", { name: "description", required: true })),
++    el(
++      "label",
++      {},
++      "Amount",
++      el("input", { name: "amount", inputMode: "decimal", required: true }),
++    ),
++    el(
++      "label",
++      {},
++      "Paid by",
++      el(
++        "select",
++        { name: "paidBy" },
++        ...group.members.map((m) => el("option", { value: m.id }, m.name)),
++      ),
++    ),
++    el(
++      "fieldset",
++      { className: "checks" },
++      el("legend", {}, "Shared by"),
++      ...group.members.map((m) =>
++        el(
++          "label",
++          {},
++          el("input", { type: "checkbox", name: "participants", value: m.id, checked: true }),
++          m.name,
++        ),
++      ),
++    ),
++    el("button", { type: "submit" }, "Add expense"),
++    error,
++  );
++  form.addEventListener("submit", async (event) => {
++    event.preventDefault();
++    const data = new FormData(form);
++    try {
++      onSaved(
++        await call("POST", `/api/groups/${group.id}/expenses`, {
++          description: data.get("description"),
++          amount: data.get("amount"),
++          paidBy: Number(data.get("paidBy")),
++          participants: data.getAll("participants").map(Number),
++        }),
++      );
++    } catch (e) {
++      error.textContent = e.message;
++    }
++  });
++  return form;
++}
++
++function groupPage(group) {
++  const name = (id) => group.members.find((m) => m.id === id)?.name ?? "?";
++  const fmt = (cents) => money(cents, group.currency);
++
++  const balanceList = el(
++    "ul",
++    {},
++    ...group.balances.map((b) =>
++      el(
++        "li",
++        {},
++        el("span", {}, name(b.memberId)),
++        el(
++          "span",
++          { className: b.amount > 0 ? "owed" : b.amount < 0 ? "owes" : "muted" },
++          b.amount === 0 ? "settled" : fmt(b.amount),
++        ),
++      ),
++    ),
++  );
++  const transfers =
++    group.transfers.length === 0
++      ? el("p", { className: "muted" }, "Everyone is settled.")
++      : el(
++          "ul",
++          {},
++          ...group.transfers.map((t) =>
++            el(
++              "li",
++              {},
++              el("span", {}, `${name(t.from)} pays ${name(t.to)}`),
++              el("span", {}, fmt(t.amount)),
++            ),
++          ),
++        );
++  const expenses =
++    group.expenses.length === 0
++      ? el("p", { className: "muted" }, "No expenses yet.")
++      : el(
++          "ul",
++          {},
++          ...group.expenses.map((e) =>
++            el(
++              "li",
++              {},
++              el(
++                "span",
++                {},
++                `${e.description} `,
++                el("span", { className: "muted" }, `paid by ${name(e.paidBy)}`),
++              ),
++              el("span", {}, fmt(e.amount)),
++            ),
++          ),
++        );
++
++  app.replaceChildren(
++    el("h1", {}, group.name),
++    el(
++      "section",
++      {},
++      el("h2", {}, "Balances"),
++      balanceList,
++      el("h3", {}, "To settle up"),
++      transfers,
++    ),
++    el("section", {}, el("h2", {}, "Add an expense"), expenseForm(group, groupPage)),
++    el("section", {}, el("h2", {}, "Expenses"), expenses),
++  );
++}
++
++async function route() {
++  const match = /^#\/groups\/(\d+)$/.exec(location.hash);
++  if (!match) return home();
++  try {
++    groupPage(await call("GET", `/api/groups/${match[1]}`));
++  } catch (e) {
++    app.replaceChildren(el("p", { className: "error" }, e.message));
++  }
++}
++
++window.addEventListener("hashchange", route);
++route();
+diff --git a/public/index.html b/public/index.html
+new file mode 100644
+index 0000000..b1ecd87
+--- /dev/null
++++ b/public/index.html
+@@ -0,0 +1,14 @@
++<!doctype html>
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1" />
++    <title>Tab</title>
++    <link rel="stylesheet" href="/style.css" />
++  </head>
++  <body>
++    <header><a href="#/">Tab</a></header>
++    <main id="app"></main>
++    <script type="module" src="/app.js"></script>
++  </body>
++</html>
+diff --git a/public/style.css b/public/style.css
+new file mode 100644
+index 0000000..dd11967
+--- /dev/null
++++ b/public/style.css
+@@ -0,0 +1,89 @@
++:root {
++  --text: #1d1d1f;
++  --muted: #6e6e73;
++  --line: #d2d2d7;
++  --accent: #0a6c5a;
++  --owed: #0a6c5a;
++  --owes: #b3261e;
++  font-family: system-ui, sans-serif;
++  color: var(--text);
++}
++
++body {
++  margin: 0 auto;
++  max-width: 40rem;
++  padding: 1rem;
++}
++
++header a {
++  font-weight: 700;
++  font-size: 1.4rem;
++  color: var(--accent);
++  text-decoration: none;
++}
++
++section {
++  border-top: 1px solid var(--line);
++  margin-top: 1.5rem;
++  padding-top: 1rem;
++}
++
++form {
++  display: grid;
++  gap: 0.5rem;
++}
++
++label {
++  display: grid;
++  gap: 0.25rem;
++  font-size: 0.9rem;
++  color: var(--muted);
++}
++
++input,
++select,
++button {
++  font: inherit;
++  padding: 0.4rem 0.6rem;
++}
++
++button {
++  background: var(--accent);
++  color: white;
++  border: 0;
++  border-radius: 4px;
++  cursor: pointer;
++}
++
++ul {
++  list-style: none;
++  padding: 0;
++}
++
++li {
++  display: flex;
++  justify-content: space-between;
++  padding: 0.35rem 0;
++}
++
++.muted {
++  color: var(--muted);
++}
++
++.owed {
++  color: var(--owed);
++}
++
++.owes {
++  color: var(--owes);
++}
++
++.error {
++  color: var(--owes);
++}
++
++.checks {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 0.75rem;
++}
+diff --git a/src/balances.ts b/src/balances.ts
+new file mode 100644
+index 0000000..6d53d2d
+--- /dev/null
++++ b/src/balances.ts
+@@ -0,0 +1,49 @@
++import type { Group } from "./store.ts";
++
++export interface Balance {
++  memberId: number;
++  /** Positive: the group owes this member. Negative: this member owes the group. */
++  amount: number;
++}
++
++export interface Transfer {
++  from: number;
++  to: number;
++  amount: number;
++}
++
++export function balances(group: Group): Balance[] {
++  const totals = new Map(group.members.map((member) => [member.id, 0]));
++  for (const expense of group.expenses) {
++    totals.set(expense.paidBy, (totals.get(expense.paidBy) ?? 0) + expense.amount);
++    for (const share of expense.shares) {
++      totals.set(share.memberId, (totals.get(share.memberId) ?? 0) - share.amount);
++    }
++  }
++  return [...totals].map(([memberId, amount]) => ({ memberId, amount }));
++}
++
++/**
++ * Transfers that bring every balance to zero: the largest debtor pays the
++ * largest creditor until one of them is settled, and so on. Not always the
++ * fewest possible, but never more than one fewer than the number of members.
++ */
++export function suggestTransfers(list: Balance[]): Transfer[] {
++  const debtors = list.filter((b) => b.amount < 0).map((b) => ({ ...b, amount: -b.amount }));
++  const creditors = list.filter((b) => b.amount > 0).map((b) => ({ ...b }));
++  const byAmount = (a: Balance, b: Balance) => b.amount - a.amount || a.memberId - b.memberId;
++  const transfers: Transfer[] = [];
++  while (debtors.length > 0 && creditors.length > 0) {
++    debtors.sort(byAmount);
++    creditors.sort(byAmount);
++    const debtor = debtors[0]!;
++    const creditor = creditors[0]!;
++    const amount = Math.min(debtor.amount, creditor.amount);
++    transfers.push({ from: debtor.memberId, to: creditor.memberId, amount });
++    debtor.amount -= amount;
++    creditor.amount -= amount;
++    if (debtor.amount === 0) debtors.shift();
++    if (creditor.amount === 0) creditors.shift();
++  }
++  return transfers;
++}
+diff --git a/src/db.ts b/src/db.ts
+new file mode 100644
+index 0000000..0a95381
+--- /dev/null
++++ b/src/db.ts
+@@ -0,0 +1,64 @@
++import { DatabaseSync } from "node:sqlite";
++
++// Each entry runs once, in order; PRAGMA user_version records how many have run.
++const MIGRATIONS = [
++  `CREATE TABLE groups (
++     id INTEGER PRIMARY KEY,
++     name TEXT NOT NULL,
++     currency TEXT NOT NULL,
++     created_at TEXT NOT NULL DEFAULT (datetime('now'))
++   )`,
++  `CREATE TABLE members (
++     id INTEGER PRIMARY KEY,
++     group_id INTEGER NOT NULL REFERENCES groups(id),
++     name TEXT NOT NULL,
++     UNIQUE (group_id, name)
++   )`,
++  `CREATE TABLE expenses (
++     id INTEGER PRIMARY KEY,
++     group_id INTEGER NOT NULL REFERENCES groups(id),
++     paid_by INTEGER NOT NULL REFERENCES members(id),
++     description TEXT NOT NULL,
++     amount INTEGER NOT NULL CHECK (amount > 0),
++     created_at TEXT NOT NULL DEFAULT (datetime('now'))
++   )`,
++  `CREATE TABLE expense_shares (
++     expense_id INTEGER NOT NULL REFERENCES expenses(id),
++     member_id INTEGER NOT NULL REFERENCES members(id),
++     amount INTEGER NOT NULL CHECK (amount >= 0),
++     PRIMARY KEY (expense_id, member_id)
++   )`,
++];
++
++export function openDb(path = ":memory:"): DatabaseSync {
++  const db = new DatabaseSync(path);
++  db.exec("PRAGMA foreign_keys = ON");
++  const { user_version: version } = db.prepare("PRAGMA user_version").get() as {
++    user_version: number;
++  };
++  for (let i = version; i < MIGRATIONS.length; i++) {
++    db.exec("BEGIN");
++    try {
++      db.exec(MIGRATIONS[i]!);
++      db.exec(`PRAGMA user_version = ${i + 1}`);
++      db.exec("COMMIT");
++    } catch (error) {
++      db.exec("ROLLBACK");
++      throw error;
++    }
++  }
++  return db;
++}
++
++/** Runs `fn` in a transaction and rolls back if it throws. */
++export function transaction<T>(db: DatabaseSync, fn: () => T): T {
++  db.exec("BEGIN");
++  try {
++    const result = fn();
++    db.exec("COMMIT");
++    return result;
++  } catch (error) {
++    db.exec("ROLLBACK");
++    throw error;
++  }
++}
+diff --git a/src/main.ts b/src/main.ts
+new file mode 100644
+index 0000000..6ff4c29
+--- /dev/null
++++ b/src/main.ts
+@@ -0,0 +1,12 @@
++import { mkdirSync } from "node:fs";
++import { dirname } from "node:path";
++import { openDb } from "./db.ts";
++import { createApp } from "./server.ts";
++
++const dbPath = process.env.TAB_DB ?? "data/tab.db";
++const port = Number(process.env.PORT ?? 3000);
++
++mkdirSync(dirname(dbPath), { recursive: true });
++createApp(openDb(dbPath)).listen(port, () => {
++  console.log(`Tab is running on http://localhost:${port}`);
++});
+diff --git a/src/money.ts b/src/money.ts
+new file mode 100644
+index 0000000..aa64c50
+--- /dev/null
++++ b/src/money.ts
+@@ -0,0 +1,27 @@
++// Amounts are whole cents everywhere. Only parseAmount and formatAmount see
++// decimal strings.
++
++/** "12", "12.5" and "12.50" are 1250 cents. Returns null for anything else. */
++export function parseAmount(input: string): number | null {
++  const match = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(input.trim());
++  if (!match) return null;
++  const whole = Number(match[1]);
++  const fraction = Number((match[2] ?? "").padEnd(2, "0"));
++  return whole * 100 + fraction;
++}
++
++export function formatAmount(cents: number, currency: string): string {
++  return new Intl.NumberFormat("en", { style: "currency", currency }).format(cents / 100);
++}
++
++/**
++ * Splits a total into `parts` amounts that add up to it exactly. The cents
++ * left over go to the first parts, one each.
++ */
++export function splitEvenly(total: number, parts: number): number[] {
++  if (!Number.isInteger(total) || total < 0) throw new Error(`bad total ${total}`);
++  if (!Number.isInteger(parts) || parts < 1) throw new Error(`bad number of parts ${parts}`);
++  const base = Math.floor(total / parts);
++  const left = total - base * parts;
++  return Array.from({ length: parts }, (_, i) => base + (i < left ? 1 : 0));
++}
+diff --git a/src/server.ts b/src/server.ts
+new file mode 100644
+index 0000000..a391a15
+--- /dev/null
++++ b/src/server.ts
+@@ -0,0 +1,110 @@
++import { readFile } from "node:fs/promises";
++import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
++import { extname, join, normalize } from "node:path";
++import type { DatabaseSync } from "node:sqlite";
++import { balances, suggestTransfers } from "./balances.ts";
++import { addExpense, createGroup, getGroup } from "./store.ts";
++import * as validate from "./validate.ts";
++
++const PUBLIC = join(import.meta.dirname, "..", "public");
++const TYPES: Record<string, string> = {
++  ".html": "text/html; charset=utf-8",
++  ".js": "text/javascript; charset=utf-8",
++  ".css": "text/css; charset=utf-8",
++};
++const MAX_BODY = 64 * 1024;
++
++class HttpError extends Error {
++  status: number;
++  constructor(status: number, message: string) {
++    super(message);
++    this.status = status;
++  }
++}
++
++function send(res: ServerResponse, status: number, body: unknown): void {
++  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
++  res.end(JSON.stringify(body));
++}
++
++async function readJson(req: IncomingMessage): Promise<unknown> {
++  let size = 0;
++  const chunks: Buffer[] = [];
++  for await (const chunk of req) {
++    size += (chunk as Buffer).length;
++    if (size > MAX_BODY) throw new HttpError(413, "request body is too large");
++    chunks.push(chunk as Buffer);
++  }
++  try {
++    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
++  } catch {
++    throw new HttpError(400, "request body is not JSON");
++  }
++}
++
++function check<T>(result: validate.Result<T>): T {
++  if (!result.ok) throw new HttpError(400, result.error);
++  return result.value;
++}
++
++function loadGroup(db: DatabaseSync, id: string) {
++  const group = getGroup(db, Number(id));
++  if (!group) throw new HttpError(404, "no such group");
++  return group;
++}
++
++function summary(db: DatabaseSync, id: number) {
++  const group = getGroup(db, id)!;
++  const list = balances(group);
++  return { ...group, balances: list, transfers: suggestTransfers(list) };
++}
++
++async function api(
++  db: DatabaseSync,
++  req: IncomingMessage,
++  path: string,
++): Promise<[number, unknown]> {
++  const method = req.method ?? "GET";
++  if (method === "POST" && path === "/api/groups") {
++    const id = createGroup(db, check(validate.newGroup(await readJson(req))));
++    return [201, summary(db, id)];
++  }
++  let match = /^\/api\/groups\/(\d+)$/.exec(path);
++  if (method === "GET" && match) {
++    return [200, summary(db, loadGroup(db, match[1]!).id)];
++  }
++  match = /^\/api\/groups\/(\d+)\/expenses$/.exec(path);
++  if (method === "POST" && match) {
++    const group = loadGroup(db, match[1]!);
++    addExpense(db, group.id, check(validate.newExpense(await readJson(req), group)));
++    return [201, summary(db, group.id)];
++  }
++  throw new HttpError(404, "no such route");
++}
++
++async function file(res: ServerResponse, path: string): Promise<void> {
++  const relative = normalize(path === "/" ? "/index.html" : path);
++  if (relative.includes("..")) return send(res, 404, { error: "not found" });
++  try {
++    const body = await readFile(join(PUBLIC, relative));
++    res.writeHead(200, { "content-type": TYPES[extname(relative)] ?? "application/octet-stream" });
++    res.end(body);
++  } catch {
++    send(res, 404, { error: "not found" });
++  }
++}
++
++export function createApp(db: DatabaseSync): Server {
++  return createServer(async (req, res) => {
++    const path = new URL(req.url ?? "/", "http://localhost").pathname;
++    if (!path.startsWith("/api/")) return file(res, path);
++    try {
++      const [status, body] = await api(db, req, path);
++      send(res, status, body);
++    } catch (error) {
++      if (error instanceof HttpError) return send(res, error.status, { error: error.message });
++      console.error(error);
++      send(res, 500, { error: "something went wrong" });
++    }
++  });
++}
+diff --git a/src/store.ts b/src/store.ts
+new file mode 100644
+index 0000000..8afc05d
+--- /dev/null
++++ b/src/store.ts
+@@ -0,0 +1,87 @@
++import type { DatabaseSync } from "node:sqlite";
++import { transaction } from "./db.ts";
++import { splitEvenly } from "./money.ts";
++
++export interface Member {
++  id: number;
++  name: string;
++}
++
++export interface Expense {
++  id: number;
++  paidBy: number;
++  description: string;
++  amount: number;
++  createdAt: string;
++  /** What each participant owes for this expense, in cents. */
++  shares: { memberId: number; amount: number }[];
++}
++
++export interface Group {
++  id: number;
++  name: string;
++  currency: string;
++  members: Member[];
++  expenses: Expense[];
++}
++
++export function createGroup(
++  db: DatabaseSync,
++  input: { name: string; currency: string; members: string[] },
++): number {
++  return transaction(db, () => {
++    const { lastInsertRowid } = db
++      .prepare("INSERT INTO groups (name, currency) VALUES (?, ?)")
++      .run(input.name, input.currency);
++    const insertMember = db.prepare("INSERT INTO members (group_id, name) VALUES (?, ?)");
++    for (const name of input.members) insertMember.run(lastInsertRowid, name);
++    return Number(lastInsertRowid);
++  });
++}
++
++export function getGroup(db: DatabaseSync, id: number): Group | null {
++  const group = db.prepare("SELECT id, name, currency FROM groups WHERE id = ?").get(id) as
++    { id: number; name: string; currency: string } | undefined;
++  if (!group) return null;
++
++  const members = db
++    .prepare("SELECT id, name FROM members WHERE group_id = ? ORDER BY id")
++    .all(id) as unknown as Member[];
++  const rows = db
++    .prepare(
++      `SELECT id, paid_by AS paidBy, description, amount, created_at AS createdAt
++       FROM expenses WHERE group_id = ? ORDER BY created_at DESC, id DESC`,
++    )
++    .all(id) as unknown as Omit<Expense, "shares">[];
++  const shares = db.prepare(
++    "SELECT member_id AS memberId, amount FROM expense_shares WHERE expense_id = ? ORDER BY member_id",
++  );
++  const expenses = rows.map((row) => ({
++    ...row,
++    shares: shares.all(row.id) as unknown as Expense["shares"],
++  }));
++  return { ...group, members, expenses };
++}
++
++/**
++ * Adds an expense split evenly between `participants`. Participants are put
++ * in member order first, so the leftover cents always go to the same people.
++ */
++export function addExpense(
++  db: DatabaseSync,
++  groupId: number,
++  input: { paidBy: number; description: string; amount: number; participants: number[] },
++): number {
++  const participants = [...new Set(input.participants)].sort((a, b) => a - b);
++  const amounts = splitEvenly(input.amount, participants.length);
++  return transaction(db, () => {
++    const { lastInsertRowid } = db
++      .prepare("INSERT INTO expenses (group_id, paid_by, description, amount) VALUES (?, ?, ?, ?)")
++      .run(groupId, input.paidBy, input.description, input.amount);
++    const insertShare = db.prepare(
++      "INSERT INTO expense_shares (expense_id, member_id, amount) VALUES (?, ?, ?)",
++    );
++    participants.forEach((memberId, i) => insertShare.run(lastInsertRowid, memberId, amounts[i]!));
++    return Number(lastInsertRowid);
++  });
++}
+diff --git a/src/validate.ts b/src/validate.ts
+new file mode 100644
+index 0000000..ea539e5
+--- /dev/null
++++ b/src/validate.ts
+@@ -0,0 +1,71 @@
++import { parseAmount } from "./money.ts";
++import type { Group } from "./store.ts";
++
++export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
++
++const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
++
++function isObject(body: unknown): body is Record<string, unknown> {
++  return typeof body === "object" && body !== null && !Array.isArray(body);
++}
++
++function text(value: unknown, field: string, max: number): Result<string> {
++  if (typeof value !== "string" || value.trim() === "") return fail(`${field} is required`);
++  if (value.trim().length > max) return fail(`${field} is longer than ${max} characters`);
++  return { ok: true, value: value.trim() };
++}
++
++export function newGroup(
++  body: unknown,
++): Result<{ name: string; currency: string; members: string[] }> {
++  if (!isObject(body)) return fail("expected a JSON object");
++  const name = text(body.name, "name", 80);
++  if (!name.ok) return name;
++  const currency = typeof body.currency === "string" ? body.currency.toUpperCase() : "";
++  if (!/^[A-Z]{3}$/.test(currency)) return fail("currency must be a three-letter code");
++  if (!Array.isArray(body.members) || body.members.length < 2) {
++    return fail("a group needs at least two members");
++  }
++  const members: string[] = [];
++  for (const raw of body.members) {
++    const member = text(raw, "member name", 40);
++    if (!member.ok) return member;
++    if (members.some((m) => m.toLowerCase() === member.value.toLowerCase())) {
++      return fail(`${member.value} is listed twice`);
++    }
++    members.push(member.value);
++  }
++  return { ok: true, value: { name: name.value, currency, members } };
++}
++
++export function newExpense(
++  body: unknown,
++  group: Group,
++): Result<{ paidBy: number; description: string; amount: number; participants: number[] }> {
++  if (!isObject(body)) return fail("expected a JSON object");
++  const memberIds = new Set(group.members.map((m) => m.id));
++  if (typeof body.paidBy !== "number" || !memberIds.has(body.paidBy)) {
++    return fail("paidBy must be a member of the group");
++  }
++  const description = text(body.description, "description", 120);
++  if (!description.ok) return description;
++  const amount = typeof body.amount === "string" ? parseAmount(body.amount) : null;
++  if (amount === null || amount === 0) return fail("amount must be a positive number like 12.50");
++  if (!Array.isArray(body.participants) || body.participants.length === 0) {
++    return fail("choose at least one participant");
++  }
++  for (const id of body.participants) {
++    if (typeof id !== "number" || !memberIds.has(id)) {
++      return fail("every participant must be a member of the group");
++    }
++  }
++  return {
++    ok: true,
++    value: {
++      paidBy: body.paidBy,
++      description: description.value,
++      amount,
++      participants: body.participants as number[],
++    },
++  };
++}
+diff --git a/test/api.test.ts b/test/api.test.ts
+new file mode 100644
+index 0000000..4ca9fad
+--- /dev/null
++++ b/test/api.test.ts
+@@ -0,0 +1,73 @@
++import assert from "node:assert/strict";
++import type { AddressInfo } from "node:net";
++import { after, before, test } from "node:test";
++import { openDb } from "../src/db.ts";
++import { createApp } from "../src/server.ts";
++
++const server = createApp(openDb());
++let base = "";
++
++before(async () => {
++  await new Promise<void>((resolve) => server.listen(0, resolve));
++  base = `http://localhost:${(server.address() as AddressInfo).port}`;
++});
++after(() => server.close());
++
++async function call(method: string, path: string, body?: unknown) {
++  const res = await fetch(base + path, {
++    method,
++    headers: { "content-type": "application/json" },
++    body: body === undefined ? undefined : JSON.stringify(body),
++  });
++  return { status: res.status, body: (await res.json()) as any };
++}
++
++test("creates a group and adds an expense", async () => {
++  const created = await call("POST", "/api/groups", {
++    name: "Flat",
++    currency: "gbp",
++    members: ["Dee", "Eli"],
++  });
++  assert.equal(created.status, 201);
++  assert.equal(created.body.currency, "GBP");
++  const [dee, eli] = created.body.members.map((m: { id: number }) => m.id);
++
++  const added = await call("POST", `/api/groups/${created.body.id}/expenses`, {
++    paidBy: dee,
++    description: "Groceries",
++    amount: "45.10",
++    participants: [dee, eli],
++  });
++  assert.equal(added.status, 201);
++  assert.deepEqual(added.body.transfers, [{ from: eli, to: dee, amount: 2255 }]);
++});
++
++test("refuses a bad expense", async () => {
++  const { body: group } = await call("POST", "/api/groups", {
++    name: "Club",
++    currency: "EUR",
++    members: ["Fay", "Gus"],
++  });
++  const res = await call("POST", `/api/groups/${group.id}/expenses`, {
++    paidBy: group.members[0].id,
++    description: "Hall",
++    amount: "-5",
++    participants: [group.members[0].id],
++  });
++  assert.equal(res.status, 400);
++  assert.match(res.body.error, /amount/);
++});
++
++test("answers 404 for an unknown group", async () => {
++  const res = await call("GET", "/api/groups/999");
++  assert.equal(res.status, 404);
++});
++
++test("refuses a group with one member", async () => {
++  const res = await call("POST", "/api/groups", {
++    name: "Solo",
++    currency: "EUR",
++    members: ["Hal"],
++  });
++  assert.equal(res.status, 400);
++});
+diff --git a/test/balances.test.ts b/test/balances.test.ts
+new file mode 100644
+index 0000000..5310fe3
+--- /dev/null
++++ b/test/balances.test.ts
+@@ -0,0 +1,53 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { balances, suggestTransfers } from "../src/balances.ts";
++import { openDb } from "../src/db.ts";
++import { addExpense, createGroup, getGroup } from "../src/store.ts";
++
++function trip() {
++  const db = openDb();
++  const id = createGroup(db, { name: "Trip", currency: "EUR", members: ["Ana", "Ben", "Cy"] });
++  const [ana, ben, cy] = getGroup(db, id)!.members.map((m) => m.id) as [number, number, number];
++  return { db, id, ana, ben, cy };
++}
++
++test("balances add up to zero", () => {
++  const { db, id, ana, ben, cy } = trip();
++  addExpense(db, id, {
++    paidBy: ana,
++    description: "Dinner",
++    amount: 1000,
++    participants: [ana, ben, cy],
++  });
++  addExpense(db, id, { paidBy: ben, description: "Taxi", amount: 300, participants: [ben, cy] });
++  const list = balances(getGroup(db, id)!);
++  assert.deepEqual(list, [
++    { memberId: ana, amount: 666 },
++    { memberId: ben, amount: -183 },
++    { memberId: cy, amount: -483 },
++  ]);
++  assert.equal(
++    list.reduce((sum, b) => sum + b.amount, 0),
++    0,
++  );
++});
++
++test("suggestTransfers settles everyone", () => {
++  const { db, id, ana, ben, cy } = trip();
++  addExpense(db, id, {
++    paidBy: ana,
++    description: "Dinner",
++    amount: 1000,
++    participants: [ana, ben, cy],
++  });
++  addExpense(db, id, { paidBy: ben, description: "Taxi", amount: 300, participants: [ben, cy] });
++  assert.deepEqual(suggestTransfers(balances(getGroup(db, id)!)), [
++    { from: cy, to: ana, amount: 483 },
++    { from: ben, to: ana, amount: 183 },
++  ]);
++});
++
++test("a settled group needs no transfers", () => {
++  const { db, id } = trip();
++  assert.deepEqual(suggestTransfers(balances(getGroup(db, id)!)), []);
++});
+diff --git a/test/money.test.ts b/test/money.test.ts
+new file mode 100644
+index 0000000..067e9a5
+--- /dev/null
++++ b/test/money.test.ts
+@@ -0,0 +1,25 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { formatAmount, parseAmount, splitEvenly } from "../src/money.ts";
++
++test("parseAmount reads whole and decimal amounts", () => {
++  assert.equal(parseAmount("12"), 1200);
++  assert.equal(parseAmount("12.5"), 1250);
++  assert.equal(parseAmount(" 0.07 "), 7);
++});
++
++test("parseAmount refuses anything else", () => {
++  for (const input of ["", "-1", "1.234", "1,50", "abc", "1e3"]) {
++    assert.equal(parseAmount(input), null, input);
++  }
++});
++
++test("formatAmount uses the currency", () => {
++  assert.equal(formatAmount(1250, "EUR"), "€12.50");
++});
++
++test("splitEvenly gives the leftover cents to the first parts", () => {
++  assert.deepEqual(splitEvenly(1000, 3), [334, 333, 333]);
++  assert.deepEqual(splitEvenly(2, 3), [1, 1, 0]);
++  assert.deepEqual(splitEvenly(900, 3), [300, 300, 300]);
++});
+diff --git a/tsconfig.json b/tsconfig.json
+new file mode 100644
+index 0000000..c975dbf
+--- /dev/null
++++ b/tsconfig.json
+@@ -0,0 +1,13 @@
++{
++  "compilerOptions": {
++    "target": "ES2024",
++    "module": "nodenext",
++    "allowImportingTsExtensions": true,
++    "noEmit": true,
++    "strict": true,
++    "erasableSyntaxOnly": true,
++    "verbatimModuleSyntax": true,
++    "types": ["node"]
++  },
++  "include": ["src", "test"]
++}
+-- 
+2.47.1
+
