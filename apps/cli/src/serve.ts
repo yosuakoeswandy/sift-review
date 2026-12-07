@@ -47,7 +47,7 @@ Options:
   -h, --help    Print this help
 
 Environment:
-${SERVER_VARIABLES.map((v) => `  ${v.name.padEnd(30)}${v.about}. ${v.value === "required" ? "Required" : `Default: ${v.value}`}`).join("\n")}
+${SERVER_VARIABLES.map((v) => `  ${v.name.padEnd(36)}${v.about}. ${v.value === "required" ? "Required" : `Default: ${v.value}`}`).join("\n")}
 `;
 
 export interface ServeOptions {

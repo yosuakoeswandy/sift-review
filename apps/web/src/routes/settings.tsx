@@ -348,7 +348,9 @@ function Item({
     <>
       <dt className="text-muted-foreground">
         {name}
-        {setting && <code className="block font-mono text-[11.5px]">{setting}</code>}
+        {setting && (
+          <code className="block font-mono text-[11.5px] [overflow-wrap:anywhere]">{setting}</code>
+        )}
       </dt>
       <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{children}</dd>
     </>
