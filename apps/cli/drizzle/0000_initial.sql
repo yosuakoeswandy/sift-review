@@ -93,7 +93,6 @@ CREATE TABLE `repos` (
 	`node_id` text,
 	`owner` text NOT NULL,
 	`name` text NOT NULL,
-	`tracked` integer DEFAULT false NOT NULL,
 	`auto_triage` integer,
 	`clone_path` text,
 	`created_at` integer NOT NULL,
@@ -125,6 +124,27 @@ CREATE TABLE `saved_views` (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `saved_views_user_name` ON `saved_views` (`user_login`,`name`);--> statement-breakpoint
+CREATE TABLE `sessions` (
+	`id` text PRIMARY KEY NOT NULL,
+	`user_login` text NOT NULL,
+	`avatar_url` text,
+	`access_token` text NOT NULL,
+	`access_expires_at` integer,
+	`refresh_token` text,
+	`refresh_expires_at` integer,
+	`created_at` integer NOT NULL,
+	`last_used_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX `sessions_user` ON `sessions` (`user_login`);--> statement-breakpoint
+CREATE TABLE `tracked_repos` (
+	`user_login` text NOT NULL,
+	`repo_id` integer NOT NULL,
+	`created_at` integer NOT NULL,
+	PRIMARY KEY(`user_login`, `repo_id`),
+	FOREIGN KEY (`repo_id`) REFERENCES `repos`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
 CREATE TABLE `triage_runs` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`pull_request_id` integer NOT NULL,
