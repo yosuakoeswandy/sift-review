@@ -90,7 +90,8 @@ export class SessionStore {
 
   /**
    * The person's session to act with: the one used last that has not ended,
-   * with a token renewed when it is about to expire.
+   * with a token renewed when it is about to expire. A session that cannot be
+   * read or renewed ends, and the next one is tried.
    * @throws SignedOutError when they have none
    */
   async current(login: string): Promise<LiveSession> {
@@ -101,17 +102,24 @@ export class SessionStore {
       .where(eq(sessions.userLogin, login))
       .orderBy(desc(sessions.lastUsedAt))
       .all();
-    const row = rows.find((one) => !this.#over(one, now));
-    if (!row) throw new SignedOutError();
-    const live = this.#open(row);
-    if (live === null) {
-      this.end(row.id);
-      throw new SignedOutError();
+    for (const row of rows) {
+      if (this.#over(row, now)) continue;
+      const live = this.#open(row);
+      if (live === null) {
+        this.end(row.id);
+        continue;
+      }
+      if (live.accessExpiresAt && live.accessExpiresAt.getTime() - now < RENEW_BEFORE_MS) {
+        try {
+          return await this.renew(live);
+        } catch (error) {
+          if (error instanceof SignedOutError) continue;
+          throw error;
+        }
+      }
+      return live;
     }
-    if (live.accessExpiresAt && live.accessExpiresAt.getTime() - now < RENEW_BEFORE_MS) {
-      return this.renew(live);
-    }
-    return live;
+    throw new SignedOutError();
   }
 
   /**

@@ -35,7 +35,8 @@ export class PersonAccess implements GitHubAccess {
 
   /**
    * Run something as the person. When GitHub refuses the token, it is renewed
-   * once and the work runs again; when that fails, the session ends.
+   * once and the work runs again; when that fails, the session ends and the
+   * work runs once with the person's next session, if they have one.
    */
   async use<T>(work: (session: GitHubSession) => Promise<T>): Promise<T> {
     const live = await this.#sessions.current(this.login);
@@ -49,7 +50,13 @@ export class PersonAccess implements GitHubAccess {
       ) {
         throw error;
       }
-      const renewed = await this.#sessions.renew(live);
+      let renewed: LiveSession;
+      try {
+        renewed = await this.#sessions.renew(live);
+      } catch (renewal) {
+        if (!(renewal instanceof SignedOutError)) throw renewal;
+        renewed = await this.#sessions.current(this.login);
+      }
       return work(this.#toSession(renewed));
     }
   }

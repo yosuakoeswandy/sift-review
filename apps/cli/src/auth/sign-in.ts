@@ -131,6 +131,13 @@ export function signInRoutes(deps: SignInDeps): Hono {
       });
     }
 
+    // Signing in again replaces this browser's session; the old one would
+    // otherwise keep a renewable token that no cookie reaches any more.
+    const previous = deps.sessions.find(getCookie(c, SESSION_COOKIE));
+    if (previous) {
+      const token = deps.sessions.end(previous.id);
+      if (token) await deps.app.revoke(token);
+    }
     const secret = deps.sessions.create(viewer, pair);
     setCookie(c, SESSION_COOKIE, secret, cookieOptions(182 * 24 * 3600));
     log("sign-in", { login: viewer.login, installations: installations.length });

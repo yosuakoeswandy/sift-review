@@ -218,11 +218,12 @@ export function apiRoutes({ store, person, triage, sample = false, shared = null
     try {
       const me = person(c);
       const { viewer, tokenSource } = await me.access.session();
+      // Unknown when GitHub cannot say: the menu then leaves the note out.
       const installations = shared
-        ? (await shared.installations(me).catch(() => [])).map(({ account, type }) => ({
+        ? ((await shared.installations(me).catch(() => null))?.map(({ account, type }) => ({
             account,
             type,
-          }))
+          })) ?? null)
         : null;
       return c.json<SessionResponse>({
         viewer,

@@ -694,7 +694,7 @@ export interface SessionResponse {
   /**
    * On a shared Sift: the accounts that installed Sift's GitHub App where this
    * person can read something. Private repositories elsewhere are invisible to it.
-   * Null on one person's Sift.
+   * Null on one person's Sift, and when GitHub could not say.
    */
   installations: { account: string; type: "User" | "Organization" }[] | null;
   /** Where to install the App on more accounts; null on one person's Sift. */

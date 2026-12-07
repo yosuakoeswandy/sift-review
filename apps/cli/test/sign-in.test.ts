@@ -14,7 +14,8 @@ import type {
   TriageQueueResponse,
 } from "@sift/api-types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Cipher } from "../src/auth/secrets.ts";
+import { eq } from "drizzle-orm";
+import { Cipher, hashSecret } from "../src/auth/secrets.ts";
 import { defaultConfig, type SignInSettings } from "../src/config.ts";
 import * as schema from "../src/db/schema.ts";
 import { saveSnapshot } from "../src/pull-request-store.ts";
@@ -83,7 +84,7 @@ function cookies(response: Response): Map<string, string> {
 const value = (line: string | undefined) => (line ?? "").split(";")[0] ?? "";
 
 /** Go through the sign-in as a browser would. Returns the callback's response and the session cookie. */
-async function signIn(login: string, returnTo = "/") {
+async function signIn(login: string, returnTo = "/", session?: string) {
   const start = await fetch(`${base}/auth/sign-in?return=${encodeURIComponent(returnTo)}`, {
     redirect: "manual",
   });
@@ -91,7 +92,7 @@ async function signIn(login: string, returnTo = "/") {
   const back = new URL(fake.agree(start.headers.get("location") ?? "", login));
   const callback = await fetch(`${base}${back.pathname}${back.search}`, {
     redirect: "manual",
-    headers: { cookie: stateCookie },
+    headers: { cookie: session ? `${stateCookie}; ${session}` : stateCookie },
   });
   return { callback, cookie: value(cookies(callback).get("__Host-sift-session")) };
 }
@@ -222,6 +223,20 @@ describe("signing in", () => {
     });
   });
 
+  it("does not say the App is installed nowhere when GitHub cannot list its installations", async () => {
+    fake.person("alice", ACME);
+    const { cookie } = await signIn("alice");
+    // GitHub answers the list of installations with an error from now on.
+    Object.defineProperty(fake.people.get("alice"), "installations", {
+      get: () => {
+        throw new Error("502 Bad Gateway");
+      },
+    });
+    const session = (await (await as(cookie)("/api/session")).json()) as SessionResponse;
+    expect(session).toMatchObject({ viewer: { login: "alice" }, mode: "server" });
+    expect(session.installations).toBeNull();
+  });
+
   it("stores the token encrypted, and only a hash of the cookie", async () => {
     fake.person("alice", ACME);
     const { cookie } = await signIn("alice");
@@ -276,6 +291,38 @@ describe("signing in", () => {
     expect(html).toContain("not installed");
     expect(html).toContain(`${WEB}/apps/sift-test/installations/new`);
     expect(cookie).not.toBe("");
+  });
+
+  it("ends the sessions of people the allow list no longer lets in", async () => {
+    await running.close();
+    await startShared(signInSettings({ allowedUsers: ["bob", "carol"], allowedOrgs: ["acme"] }));
+    fake.person("alice", ACME);
+    fake.person("bob", []);
+    fake.person("carol", []);
+    const alice = (await signIn("alice")).cookie;
+    const bob = (await signIn("bob")).cookie;
+    const carol = (await signIn("carol")).cookie;
+    // Sift starts again with bob and the organization taken off the list.
+    await running.close();
+    await startShared(signInSettings({ allowedUsers: ["carol"], allowedOrgs: ["other-org"] }));
+    expect((await as(alice)("/api/inbox")).status).toBe(401);
+    expect((await as(bob)("/")).status).toBe(401);
+    expect((await as(carol)("/api/inbox")).status).toBe(200);
+    const left = running.store.db.select().from(schema.sessions).all();
+    expect(left.map((row) => row.userLogin)).toEqual(["carol"]);
+    expect(fake.revoked).toHaveLength(2);
+  });
+
+  it("replaces the browser's session when the person signs in again", async () => {
+    fake.person("alice", ACME);
+    const first = await signIn("alice");
+    const second = await signIn("alice", "/", first.cookie);
+    expect(second.cookie).not.toBe("");
+    const rows = running.store.db.select().from(schema.sessions).all();
+    expect(rows.map((row) => row.id)).toEqual([hashSecret(second.cookie.split("=")[1] ?? "")]);
+    expect(fake.revoked).toHaveLength(1);
+    expect((await as(first.cookie)("/api/inbox")).status).toBe(401);
+    expect((await as(second.cookie)("/api/inbox")).status).toBe(200);
   });
 
   it("signs out: the session ends and its token is revoked", async () => {
@@ -343,6 +390,65 @@ describe("the token", () => {
     expect(((await response.json()) as { code: string }).code).toBe("signed-out");
     expect(running.store.db.select().from(schema.sessions).all()).toHaveLength(0);
     expect((await as(cookie)("/")).status).toBe(401);
+  });
+
+  /**
+   * Alice signs in on two browsers; the second was used last. Its tokens stop
+   * working at GitHub, which `kill` decides how. Returns the first browser's cookie.
+   */
+  async function twoBrowsers(kill: (second: string) => void) {
+    fake.person("alice", ACME);
+    const first = await signIn("alice");
+    const second = await signIn("alice");
+    const db = running.store.db;
+    const idOf = (cookie: string) => hashSecret(cookie.split("=")[1] ?? "");
+    const now = Date.now();
+    // Used recently enough that a request does not record its use again.
+    db.update(schema.sessions)
+      .set({ lastUsedAt: new Date(now - 30_000) })
+      .where(eq(schema.sessions.id, idOf(first.cookie)))
+      .run();
+    db.update(schema.sessions)
+      .set({ lastUsedAt: new Date(now) })
+      .where(eq(schema.sessions.id, idOf(second.cookie)))
+      .run();
+    kill(idOf(second.cookie));
+    return { cookie: first.cookie, secondId: idOf(second.cookie) };
+  }
+
+  /** The access token GitHub gave alice last, and its refresh token. */
+  function lastPair() {
+    const access = [...fake.tokens.keys()].filter((one) => one.startsWith("ghu_alice_")).at(-1);
+    const refresh = [...fake.refreshTokens].find(([, of]) => of === access)?.[0];
+    return { access: access ?? "", refresh: refresh ?? "" };
+  }
+
+  it("uses the person's other session when the one used last is refused and cannot be renewed", async () => {
+    const { cookie, secondId } = await twoBrowsers(() => {
+      const { access, refresh } = lastPair();
+      fake.tokens.delete(access);
+      fake.refreshTokens.delete(refresh);
+    });
+    const response = await as(cookie)(`${PULL}/triage`);
+    expect(response.status).toBe(404);
+    const left = running.store.db.select().from(schema.sessions).all();
+    expect(left.map((row) => row.id)).not.toContain(secondId);
+    expect(left).toHaveLength(1);
+  });
+
+  it("uses the person's other session when the one used last is about to expire and cannot be renewed", async () => {
+    const { cookie, secondId } = await twoBrowsers((id) => {
+      fake.refreshTokens.delete(lastPair().refresh);
+      running.store.db
+        .update(schema.sessions)
+        .set({ accessExpiresAt: new Date(Date.now() + 60_000) })
+        .where(eq(schema.sessions.id, id))
+        .run();
+    });
+    const response = await as(cookie)(`${PULL}/triage`);
+    expect(response.status).toBe(404);
+    const left = running.store.db.select().from(schema.sessions).all();
+    expect(left.map((row) => row.id)).not.toContain(secondId);
   });
 });
 

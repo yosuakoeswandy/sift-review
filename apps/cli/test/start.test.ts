@@ -305,6 +305,13 @@ describe("the API", () => {
     // A load balancer's health probe uses its own name for Sift.
     const probe = await app.request("/api/health", { headers: { host: "10.0.0.4:7438" } });
     expect(probe.status).toBe(200);
+    // It names no file: any website can send it through a name that points here.
+    const health = (await probe.json()) as HealthResponse;
+    expect(health.database.path).toBeNull();
+    const local = (await (
+      await app.request("/api/health", { headers: { host: "localhost:7438" } })
+    ).json()) as HealthResponse;
+    expect(local.database.path).not.toBeNull();
   });
 });
 

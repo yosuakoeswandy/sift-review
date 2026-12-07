@@ -1,6 +1,6 @@
 // Whose GitHub account Sift acts as. One person's Sift uses the token of
 // `gh` or GITHUB_TOKEN (`TokenAccess`); a shared Sift uses each signed-in
-// person's own token (`auth/person-access.ts`). Both are a `GitHubAccess`.
+// person's own token (`PersonAccess` in `auth/access.ts`). Both are a `GitHubAccess`.
 
 import type { ApiError, UserRef } from "@sift/api-types";
 import {

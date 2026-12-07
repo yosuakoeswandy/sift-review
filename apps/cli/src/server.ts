@@ -3,7 +3,13 @@ import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import { apiRoutes, errorResponse, type SharedDeps } from "./api.ts";
 import type { SessionStore } from "./auth/sessions.ts";
-import { SESSION_COOKIE, signInPage, signInRoutes, type SignInDeps } from "./auth/sign-in.ts";
+import {
+  isAllowed,
+  SESSION_COOKIE,
+  signInPage,
+  signInRoutes,
+  type SignInDeps,
+} from "./auth/sign-in.ts";
 import { databaseState, type Store } from "./db/open.ts";
 import { silent, type Logger } from "./log.ts";
 import type { People, Person } from "./people.ts";
@@ -127,14 +133,17 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/api/health", (c) => {
     const database = databaseState(deps.store);
-    // A shared Sift names no file and no reason: anybody can ask this.
-    const shown = shared
-      ? {
-          ...database,
-          path: null,
-          error: database.error === null ? null : "The database cannot be read.",
-        }
-      : database;
+    // A shared Sift, or a request addressed to another name, gets no file and
+    // no reason: anybody can ask this, a page of another website included.
+    const ours = hosts.has(hostName(c.req.header("host")).toLowerCase());
+    const shown =
+      shared || !ours
+        ? {
+            ...database,
+            path: null,
+            error: database.error === null ? null : "The database cannot be read.",
+          }
+        : database;
     const body: HealthResponse = {
       status: database.status,
       version: deps.version,
@@ -146,10 +155,32 @@ export function createApp(deps: AppDeps): Hono {
   let person: (c: Context) => Person;
   if (shared) {
     app.route("/", signInRoutes(shared.signIn));
+    const { settings } = shared.signIn;
+    /**
+     * Whether a session's person is still let in: the allow list may have
+     * changed since they signed in, or they may have left an organization on
+     * it. A session whose person is not ends. When GitHub cannot say, it stands.
+     */
+    const stillAllowed = async (found: { id: string; userLogin: string }) => {
+      if (settings.allowedUsers.includes(found.userLogin.toLowerCase())) return true;
+      if (settings.allowedOrgs.length > 0) {
+        let installations;
+        try {
+          installations = await shared.installations(shared.people.get(found.userLogin));
+        } catch {
+          return true;
+        }
+        if (isAllowed(found.userLogin, installations, settings)) return true;
+      }
+      const token = shared.sessions.end(found.id);
+      if (token) await shared.signIn.app.revoke(token);
+      log("session.ended", { login: found.userLogin, reason: "not-allowed" });
+      return false;
+    };
     // Without a session, nothing but the sign-in page.
     app.use(async (c, next) => {
       const found = shared.sessions.find(getCookie(c, SESSION_COOKIE));
-      if (!found) {
+      if (!found || !(await stillAllowed(found))) {
         if (c.req.path.startsWith("/api/")) {
           return c.json<ApiError>({ error: "Sign in to Sift.", code: "signed-out" }, 401);
         }
