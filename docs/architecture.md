@@ -253,13 +253,13 @@ What else a person does in Sift (decision responses, viewed walkthrough steps, t
 
 ## 13. Server mode
 
-`sift serve` starts the server without opening a browser and without reading or writing `config.json`. Every setting comes from the environment and becomes the same settings object the file gives; `sift serve --help` lists the variables (`SIFT_DATA_DIR`, `SIFT_PORT`, `SIFT_LISTEN_ADDRESS`, `SIFT_PUBLIC_URL`, `SIFT_AGENT_PROVIDER`, `SIFT_AGENT_MODEL`, `SIFT_TRIAGE_AUTO`, `SIFT_TRIAGE_TIMEOUT_MINUTES`, `SIFT_SYNC_INTERVAL_MINUTES`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`). A missing or wrong variable stops the start with one sentence that names it. `sift serve --sample` serves the sample without a token or a key.
+`sift serve` starts the server without opening a browser and without reading or writing `config.json`. Every setting comes from the environment and becomes the same settings object the file gives; `sift serve --help` lists the variables (`SIFT_DATA_DIR`, `SIFT_PORT`, `SIFT_LISTEN_ADDRESS`, `SIFT_CONTAINER`, `SIFT_PUBLIC_URL`, `SIFT_AGENT_PROVIDER`, `SIFT_AGENT_MODEL`, `SIFT_TRIAGE_AUTO`, `SIFT_TRIAGE_TIMEOUT_MINUTES`, `SIFT_SYNC_INTERVAL_MINUTES`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`). A missing or wrong variable stops the start with one sentence that names it. `sift serve --sample` serves the sample without a token or a key.
 
 | Topic | Server mode |
 |---|---|
 | Who the person is | Whoever `GITHUB_TOKEN` belongs to. `gh` is never asked |
 | What pays for runs | The deployment's Anthropic API key, behind the key proxy. Only Claude Code: the Copilot CLI would run on one person's own login, so `copilot` is refused |
-| Addresses | Listens on `SIFT_LISTEN_ADDRESS` (`0.0.0.0` in the image). The `Host` check and the check of requests from other websites accept localhost and the host of `SIFT_PUBLIC_URL` |
+| Addresses | Listens on `SIFT_LISTEN_ADDRESS`: a loopback address, or every address (`0.0.0.0`, `::`) only when `SIFT_CONTAINER=1`, which the image sets; a machine's own network address is refused. Listening on every address logs a warning to publish the port on the host's loopback address. The `Host` check and the check of requests from other websites accept localhost and the host of `SIFT_PUBLIC_URL` |
 | Settings page | Names the variables instead of the file, says the key pays, never shows it |
 | Logs | One JSON line per event on standard output: start and stop, the key and token checks, inbox refreshes, each run's queueing, phases and end with its tokens and cost estimate, failed requests. No code, token or key |
 

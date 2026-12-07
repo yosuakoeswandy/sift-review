@@ -56,10 +56,13 @@ RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 USER node
 VOLUME /data
 
+# Every address of the container, which only Sift's own image may ask for
+# (SIFT_CONTAINER): publish the port on the host's loopback address only.
 ENV NODE_ENV=production \
     SIFT_DATA_DIR=/data \
     SIFT_PORT=7438 \
-    SIFT_LISTEN_ADDRESS=0.0.0.0
+    SIFT_LISTEN_ADDRESS=0.0.0.0 \
+    SIFT_CONTAINER=1
 EXPOSE 7438
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

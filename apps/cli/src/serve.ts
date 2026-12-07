@@ -8,6 +8,7 @@ import { CLAUDE_DEFAULT_MODEL, claudeProvider, type AgentProvider } from "@sift/
 import { GitHubError } from "@sift/github";
 import {
   ConfigError,
+  isWildcardAddress,
   SERVER_VARIABLES,
   serverSettingsFromEnv,
   type ServerSettings,
@@ -92,6 +93,11 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     model: sample ? null : (running.config.agent.model ?? CLAUDE_DEFAULT_MODEL),
     credential: sample ? null : "api-key",
   });
+  if (isWildcardAddress(settings.listenAddress)) {
+    log("sift.warning", {
+      message: `Sift listens on every address of the container. Publish its port on the host's loopback address only, such as -p 127.0.0.1:${running.port}:${running.port}: whoever reaches it acts with GITHUB_TOKEN.`,
+    });
+  }
   if (!sample) {
     // Check the key and the token once at start: the log says, and the settings page shows it.
     void running.triage.check(true).catch(() => undefined);

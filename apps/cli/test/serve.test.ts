@@ -71,6 +71,7 @@ describe("settings from the environment", () => {
       ...base,
       SIFT_PORT: "8080",
       SIFT_LISTEN_ADDRESS: "0.0.0.0",
+      SIFT_CONTAINER: "1",
       SIFT_PUBLIC_URL: "http://127.0.0.1:9000",
       SIFT_AGENT_PROVIDER: "claude",
       SIFT_AGENT_MODEL: "claude-opus-5-5",
@@ -139,6 +140,28 @@ describe("settings from the environment", () => {
       "http://[::1]:7438",
     ]) {
       expect(problems({ SIFT_PUBLIC_URL: url }), url).toEqual([]);
+    }
+  });
+
+  it("listens on a loopback address, and on every address only inside the image", () => {
+    for (const address of ["127.0.0.1", "127.0.0.2", "::1"]) {
+      expect(problems({ SIFT_LISTEN_ADDRESS: address }), address).toEqual([]);
+    }
+    for (const address of ["0.0.0.0", "::"]) {
+      expect(problems({ SIFT_LISTEN_ADDRESS: address })[0], address).toMatch(
+        /^SIFT_LISTEN_ADDRESS can be .* only inside Sift's container image/,
+      );
+      expect(problems({ SIFT_LISTEN_ADDRESS: address, SIFT_CONTAINER: "1" }), address).toEqual([]);
+      expect(problems({ SIFT_LISTEN_ADDRESS: address, SIFT_CONTAINER: "true" })).toHaveLength(1);
+    }
+    // A machine's own network address is never allowed, not even in the image.
+    for (const address of ["192.168.1.20", "10.0.0.5", "fe80::1"]) {
+      for (const container of ["", "1"]) {
+        expect(
+          problems({ SIFT_LISTEN_ADDRESS: address, SIFT_CONTAINER: container })[0],
+          address,
+        ).toMatch(/^SIFT_LISTEN_ADDRESS must be a loopback address/);
+      }
     }
   });
 
@@ -470,6 +493,23 @@ describe("sift serve", () => {
     const health = await fetch(`http://127.0.0.1:${running.port}/api/health`);
     expect(health.status).toBe(200);
     expect(lines).toContain("sift.started");
+    expect(lines).not.toContain("sift.warning");
+  });
+
+  it("warns in its log when it listens on every address of the container", async () => {
+    running = await serve(true, {
+      env: {
+        SIFT_PORT: "0",
+        SIFT_SYNC_INTERVAL_MINUTES: "0",
+        SIFT_LISTEN_ADDRESS: "0.0.0.0",
+        SIFT_CONTAINER: "1",
+      },
+      log: (event, fields) => lines.push(JSON.stringify({ event, ...fields })),
+    });
+    const warning = lines
+      .map((l) => JSON.parse(l) as Record<string, string>)
+      .find((l) => l.event === "sift.warning");
+    expect(warning?.message).toMatch(/-p 127\.0\.0\.1:/);
   });
 });
 

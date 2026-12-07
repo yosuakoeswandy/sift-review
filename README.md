@@ -33,7 +33,7 @@ docker run -d --name sift -p 127.0.0.1:7438:7438 -v sift-data:/data \
 
 Then open http://localhost:7438. The image runs as a user that is not root, keeps all its data in the `/data` volume, has a health check on `/api/health`, and stops a running triage when the container stops. It prints one JSON line per event, without code, tokens or keys.
 
-**Server mode has no sign-in.** Whoever can open the page acts with the token in `GITHUB_TOKEN`. So `SIFT_PUBLIC_URL` must be a loopback address and Sift refuses to start otherwise. That check does not stop another machine that can reach the port, since any client can send `Host: localhost`: the real protection is to publish the port on `127.0.0.1` only, as above, and reach it from another machine through an SSH tunnel (`ssh -L 7438:localhost:7438 host`), never through a public address. On a Mac, use a Docker volume for `/data`, not a folder of the Mac.
+**Server mode has no sign-in.** Whoever can open the page acts with the token in `GITHUB_TOKEN`. So Sift refuses to start when `SIFT_PUBLIC_URL` is not a loopback address, or when it would listen on every address (`0.0.0.0`) outside its container image. Inside the image it must listen on every address of the container, and the `Host` check does not stop another machine that reaches the port, since any client can send `Host: localhost`: the real protection is to publish the port on `127.0.0.1` only, as above, and reach it from another machine through an SSH tunnel (`ssh -L 7438:localhost:7438 host`), never through a public address. On a Mac, use a Docker volume for `/data`, not a folder of the Mac.
 
 | Variable | Default | |
 |---|---|---|
@@ -41,7 +41,7 @@ Then open http://localhost:7438. The image runs as a user that is not root, keep
 | `ANTHROPIC_API_KEY` | required | Pays for triage runs. The agent tool never sees it (see `docs/architecture.md`) |
 | `SIFT_DATA_DIR` | `/data` in the image | Database, clones and runs |
 | `SIFT_PORT` | `7438` | |
-| `SIFT_LISTEN_ADDRESS` | `0.0.0.0` in the image, else `127.0.0.1` | |
+| `SIFT_LISTEN_ADDRESS` | `0.0.0.0` in the image, else `127.0.0.1` | A loopback address; `0.0.0.0` or `::` only with `SIFT_CONTAINER=1`, which the image sets |
 | `SIFT_PUBLIC_URL` | `http://localhost:<port>` | The address people open; must be a loopback address |
 | `SIFT_AGENT_PROVIDER` | `claude` | Only `claude`: the Copilot CLI would run on one person's own login |
 | `SIFT_AGENT_MODEL` | `claude-haiku-5-5` | |

@@ -144,7 +144,12 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
   {
     name: "SIFT_LISTEN_ADDRESS",
     value: "127.0.0.1",
-    about: "Address to listen on; 0.0.0.0 inside a container",
+    about: "Address to listen on: a loopback address, or 0.0.0.0 inside the container image",
+  },
+  {
+    name: "SIFT_CONTAINER",
+    value: "unset; 1 in the image",
+    about: "Says Sift runs in its container image, which allows SIFT_LISTEN_ADDRESS=0.0.0.0",
   },
   {
     name: "SIFT_PUBLIC_URL",
@@ -165,6 +170,16 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
 ];
 
 const LOOPBACK_V4 = /^127(?:\.\d{1,3}){3}$/;
+
+/** True for an IP address that every network interface answers on. */
+export function isWildcardAddress(address: string): boolean {
+  return address === "0.0.0.0" || /^[0:]+$/.test(address);
+}
+
+/** True for an IP address that only this machine can reach. */
+export function isLoopbackAddress(address: string): boolean {
+  return LOOPBACK_V4.test(address) || /^(0{0,4}:){2,7}0{0,3}1$/.test(address) || address === "::1";
+}
 
 /** True for a host name that only reaches this machine. */
 export function isLoopbackHost(hostname: string): boolean {
@@ -216,10 +231,24 @@ export function serverSettingsFromEnv(
 
   const port = number("SIFT_PORT", DEFAULT_PORT, 0, 65535, true);
 
+  // Server mode has no sign-in: whoever reaches the port acts with GITHUB_TOKEN.
+  // Only a loopback address, or every address inside the container image,
+  // whose port is published on the host's loopback address.
   const listenAddress = read("SIFT_LISTEN_ADDRESS") ?? "127.0.0.1";
+  const inContainer = read("SIFT_CONTAINER") === "1";
   if (isIP(listenAddress) === 0) {
     problems.push(
-      `SIFT_LISTEN_ADDRESS must be an IP address, such as 127.0.0.1 or 0.0.0.0 (got "${listenAddress}").`,
+      `SIFT_LISTEN_ADDRESS must be an IP address, such as 127.0.0.1 (got "${listenAddress}").`,
+    );
+  } else if (isWildcardAddress(listenAddress)) {
+    if (!inContainer) {
+      problems.push(
+        `SIFT_LISTEN_ADDRESS can be ${listenAddress} only inside Sift's container image: anywhere else it lets every machine on the network act with GITHUB_TOKEN, because server mode has no sign-in. Use 127.0.0.1.`,
+      );
+    }
+  } else if (!isLoopbackAddress(listenAddress)) {
+    problems.push(
+      `SIFT_LISTEN_ADDRESS must be a loopback address such as 127.0.0.1, because server mode has no sign-in (got "${listenAddress}").`,
     );
   }
 
