@@ -28,6 +28,8 @@ A triage run gives the pull request's diff and the files it reads to the coding 
 
 Sift needs a GitHub App of its own. `pnpm github-app --url https://sift.example.com` (add `--org <organization>` to make it belong to an organization) opens a page on localhost with one button: GitHub creates the App with the permissions below, and the script writes its id, client secret and private key, with a new encryption key, to `local/sift.env`, readable by you only. Then install the App on the repositories Sift should see.
 
+A private App on a personal account lets only its owner sign in. For a team, create it on an organization with `--org`: an organization's private App lets its members sign in.
+
 | Permission | Level | For |
 |---|---|---|
 | Metadata | read | Everything |

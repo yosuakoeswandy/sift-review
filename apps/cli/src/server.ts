@@ -117,6 +117,22 @@ export function createApp(deps: AppDeps): Hono {
     c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
   });
 
+  // A shared Sift on this machine answers at localhost and 127.0.0.1 alike,
+  // but its cookies belong to one of them, and GitHub sends people back to the
+  // public address. Pages opened at the other name go to the public address.
+  // Only on loopback: behind a proxy that rewrites Host this could loop.
+  const publicUrl = deps.publicUrl;
+  if (shared && publicUrl && LOCAL_HOSTS.has(publicUrl.hostname.toLowerCase())) {
+    app.use(async (c, next) => {
+      const url = new URL(c.req.url);
+      const page = c.req.method === "GET" && !url.pathname.startsWith("/api/");
+      if (page && url.host !== publicUrl.host) {
+        return c.redirect(new URL(`${url.pathname}${url.search}`, publicUrl).toString(), 302);
+      }
+      await next();
+    });
+  }
+
   // A page of any website can send requests to localhost. It cannot read the
   // answers, but it must not be able to change anything either.
   const guard = async (c: Context, next: () => Promise<void>) => {

@@ -36,7 +36,11 @@ let fake: FakeApp;
 let running: Running;
 let base: string;
 
-async function startShared(settings: SignInSettings = signInSettings(), auto = false) {
+async function startShared(
+  settings: SignInSettings = signInSettings(),
+  auto = false,
+  publicUrl = new URL("https://sift.test"),
+) {
   const config = defaultConfig();
   config.triage.auto = auto;
   running = await start({
@@ -44,7 +48,7 @@ async function startShared(settings: SignInSettings = signInSettings(), auto = f
     port: 0,
     webDir: join(dir, "web"),
     settings: { config, origin: { source: "environment" } },
-    publicUrl: new URL("http://localhost:7999"),
+    publicUrl,
     signIn: { settings, app: fake.app(settings), createClient: fake.createClient },
     // No run starts: the agent tool "is not installed".
     triage: {
@@ -177,6 +181,19 @@ describe("without a session", () => {
   });
 });
 
+describe("on this machine", () => {
+  it("sends pages opened at another loopback name to the public address", async () => {
+    await startShared(signInSettings(), false, new URL("http://localhost:7999"));
+    const page = await fetch(`${base}/acme/shop/pull/88?tab=files`, { redirect: "manual" });
+    expect(page.status).toBe(302);
+    expect(page.headers.get("location")).toBe("http://localhost:7999/acme/shop/pull/88?tab=files");
+    const signIn = await fetch(`${base}/auth/sign-in`, { redirect: "manual" });
+    expect(signIn.headers.get("location")).toBe("http://localhost:7999/auth/sign-in");
+    // The API is answered where it is asked.
+    expect((await fetch(`${base}/api/inbox`)).status).toBe(401);
+  });
+});
+
 describe("signing in", () => {
   beforeEach(async () => {
     await startShared();
@@ -189,7 +206,7 @@ describe("signing in", () => {
     const to = new URL(response.headers.get("location") ?? "");
     expect(`${to.origin}${to.pathname}`).toBe(`${WEB}/login/oauth/authorize`);
     expect(to.searchParams.get("client_id")).toBe("Iv1.test");
-    expect(to.searchParams.get("redirect_uri")).toBe("http://localhost:7999/auth/callback");
+    expect(to.searchParams.get("redirect_uri")).toBe("https://sift.test/auth/callback");
     expect(to.searchParams.get("code_challenge_method")).toBe("S256");
     expect(to.searchParams.get("state")?.length).toBeGreaterThan(20);
     const state = cookies(response).get("__Host-sift-sign-in") ?? "";
