@@ -1,11 +1,11 @@
 # Sift as a server: `sift serve`, configured by its environment.
 #
 #   docker build -t sift .
-#   docker run --rm -p 127.0.0.1:7438:7438 -v sift-data:/data \
-#     -e GITHUB_TOKEN -e ANTHROPIC_API_KEY sift
+#   docker run --rm -p 7438:7438 -v sift-data:/data --env-file sift.env sift
 #
-# Publish the port on the host's loopback address only: server mode has no
-# sign-in. The data directory is a Docker volume. See README.md.
+# sift.env holds the GitHub App's settings, the encryption key, who may sign
+# in and ANTHROPIC_API_KEY; `sift serve --help` lists them. Put HTTPS in front
+# of it. The data directory is a Docker volume. See README.md.
 
 ARG NODE_IMAGE=node:24-bookworm-slim
 
@@ -56,8 +56,9 @@ RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 USER node
 VOLUME /data
 
-# Every address of the container, which only Sift's own image may ask for
-# (SIFT_CONTAINER): publish the port on the host's loopback address only.
+# Every address of the container. People sign in, so any address may reach it;
+# the sample (--sample), which has no sign-in, is allowed on it only in this
+# image (SIFT_CONTAINER): publish its port on the host's loopback address.
 ENV NODE_ENV=production \
     SIFT_DATA_DIR=/data \
     SIFT_PORT=7438 \

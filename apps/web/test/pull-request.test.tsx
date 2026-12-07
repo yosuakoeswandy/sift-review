@@ -54,6 +54,9 @@ async function open(pr: PrDetail, viewer = "dnovak", query = "", write?: Write) 
   const session: SessionResponse = {
     viewer: { login: viewer, avatarUrl: null },
     tokenSource: "gh",
+    mode: "local",
+    installations: null,
+    installUrl: null,
     sample: false,
     problem: null,
   };

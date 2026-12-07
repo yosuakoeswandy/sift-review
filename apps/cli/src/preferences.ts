@@ -94,3 +94,23 @@ export function deleteView(db: Db, userLogin: string, id: number): void {
     .where(and(eq(savedViews.userLogin, userLogin), eq(savedViews.id, id)))
     .run();
 }
+
+/** Key in `prefs`: whether a person of a shared Sift wants automatic triage. */
+const AUTO_TRIAGE = "triage-auto";
+
+/** A person's own choice about automatic triage; null when they made none. */
+export function personalAutoTriage(db: Db, userLogin: string): boolean | null {
+  const row = db
+    .select()
+    .from(prefs)
+    .where(and(eq(prefs.userLogin, userLogin), eq(prefs.key, AUTO_TRIAGE)))
+    .get();
+  return typeof row?.value === "boolean" ? row.value : null;
+}
+
+export function savePersonalAutoTriage(db: Db, userLogin: string, on: boolean): void {
+  db.insert(prefs)
+    .values({ userLogin, key: AUTO_TRIAGE, value: on })
+    .onConflictDoUpdate({ target: [prefs.userLogin, prefs.key], set: { value: on } })
+    .run();
+}

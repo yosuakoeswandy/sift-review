@@ -6,7 +6,7 @@ import type { AgentEvent, ProviderName } from "@sift/agent";
 import { ATTENTION_LABELS } from "@sift/schema";
 import { ConfigError, loadConfig } from "./config.ts";
 import { openStore } from "./db/open.ts";
-import { GitHubAccess } from "./github-access.ts";
+import { TokenAccess } from "./github-access.ts";
 import { dataPaths, resolveDataDir } from "./paths.ts";
 import { runTriage, type Progress, type TriageDeps, type TriageTarget } from "./triage/run.ts";
 import { plural } from "./words.ts";
@@ -219,7 +219,7 @@ export async function triageCommand(
     store,
     paths,
     config,
-    github: new GitHubAccess(),
+    github: new TokenAccess(),
     ...options.deps,
   };
   const report = new Reporter(options.out);

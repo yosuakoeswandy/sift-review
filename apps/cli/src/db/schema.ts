@@ -54,8 +54,6 @@ export const repos = sqliteTable(
     nodeId: text("node_id"),
     owner: text("owner").notNull(),
     name: text("name").notNull(),
-    /** True when the person added the repository in settings; its open pull requests then show in the inbox. */
-    tracked: integer("tracked", { mode: "boolean" }).notNull().default(false),
     /** Per-repository override of automatic triage; null follows the global setting. */
     autoTriage: integer("auto_triage", { mode: "boolean" }),
     /** Path of Sift's own clone under the data directory; null until the first triage. */
@@ -67,6 +65,45 @@ export const repos = sqliteTable(
     uniqueIndex("repos_owner_name").on(table.owner, table.name),
     uniqueIndex("repos_node_id").on(table.nodeId),
   ],
+);
+
+/** Repositories a person added; all their open pull requests show in that person's inbox. */
+export const trackedRepos = sqliteTable(
+  "tracked_repos",
+  {
+    userLogin: text("user_login").notNull(),
+    repoId: integer("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (table) => [primaryKey({ columns: [table.userLogin, table.repoId] })],
+);
+
+/**
+ * People signed in to a shared Sift, one row per sign-in. Unused by one
+ * person's Sift, which stores no token. The tokens are encrypted with the
+ * deployment's key; the id is the SHA-256 of the cookie, never the cookie.
+ */
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userLogin: text("user_login").notNull(),
+    avatarUrl: text("avatar_url"),
+    /** The user token, encrypted. Any length: GitHub's tokens are not always 40 characters. */
+    accessToken: text("access_token").notNull(),
+    /** Null when the App's tokens do not expire. */
+    accessExpiresAt: timestamp("access_expires_at"),
+    /** The token that renews it, encrypted; null when the App's tokens do not expire. */
+    refreshToken: text("refresh_token"),
+    refreshExpiresAt: timestamp("refresh_expires_at"),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp("last_used_at")
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [index("sessions_user").on(table.userLogin)],
 );
 
 /** Snapshot of each pull request, for the inbox. */

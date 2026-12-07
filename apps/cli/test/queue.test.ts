@@ -18,6 +18,7 @@ import { PullRequestDetails } from "../src/pull-request-detail.ts";
 import { saveSnapshot } from "../src/pull-request-store.ts";
 import { startSample } from "../src/sample.ts";
 import { createApp } from "../src/server.ts";
+import { personFrom } from "../src/people.ts";
 import { SENTENCES, TriageQueue } from "../src/triage/queue.ts";
 import {
   fakeAgentByPullRequest,
@@ -139,7 +140,7 @@ function know(...numbers: number[]) {
   }
 }
 
-const ask = (number: number) => queue.ask("acme", "shop", number);
+const ask = (number: number) => queue.ask(fake.access, "acme", "shop", number);
 const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 20 });
 const running = () => runs().find((run) => run.status === "running");
 
@@ -548,9 +549,12 @@ describe("the routes", () => {
       version: "0.0.0",
       store,
       webDir: dir,
-      access: fake.access,
-      inbox: new Inbox(store, fake.access, fake.now, queue),
-      details: new PullRequestDetails(store, fake.access, fake.now, queue),
+      person: personFrom(
+        store,
+        fake.access,
+        new Inbox(store, fake.access, fake.now, queue),
+        new PullRequestDetails(store, fake.access, fake.now, queue),
+      ),
       triage: queue,
     });
     queue.start();

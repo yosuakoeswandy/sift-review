@@ -50,13 +50,31 @@ export interface QueueOptions extends Pick<
   store: Store;
   paths: DataPaths;
   config: Config;
-  access: GitHubAccess;
+  /** How runs reach GitHub, unless `accessFor` says otherwise. One of the two is needed. */
+  access?: GitHubAccess;
+  /**
+   * How one run reaches GitHub: as the person who caused it, or as Sift's
+   * GitHub App. `access` when not given.
+   */
+  accessFor?: (run: RunCause) => GitHubAccess;
+  /** The agent of one run's repository, in place of `providers`, such as one billed to its organization. */
+  providerFor?: (name: ProviderName, repo: { owner: string; name: string }) => AgentProvider;
+  /** Whether automatic triage is on for a person; `config.triage.auto` when not given. */
+  autoTriageFor?: (login: string) => boolean;
   /** Why Sift starts no runs at all, such as sample data. Null when it does. */
   disabled?: string | null;
   /** Where the settings came from; config.json in the data directory by default. */
   origin?: SettingsOrigin;
   log?: Logger;
   now?: () => Date;
+}
+
+/** Who caused a run, and of which repository. */
+export interface RunCause {
+  requestedBy: string;
+  trigger: TriageTrigger;
+  owner: string;
+  name: string;
 }
 
 interface Current extends LiveRun {
@@ -168,7 +186,7 @@ export class TriageQueue {
    */
   async refreshed(login: string): Promise<void> {
     if (this.disabled || this.#closed) return;
-    const global = this.#options.config.triage.auto;
+    const global = this.#options.autoTriageFor?.(login) ?? this.#options.config.triage.auto;
     const candidates = this.#db
       .select({ pr: pullRequests, auto: repos.autoTriage })
       .from(inboxEntries)
@@ -197,12 +215,17 @@ export class TriageQueue {
   }
 
   /**
-   * The person asked for a run. Reads the pull request from GitHub for its
-   * head; runs even when the head has a triage or its last run failed.
+   * The person asked for a run. Reads the pull request from GitHub, as them,
+   * for its head; runs even when the head has a triage or its last run failed.
    * @throws GitHubError when GitHub cannot say
    */
-  async ask(owner: string, name: string, number: number): Promise<PullRequestRow> {
-    const { full, login } = await this.#options.access.use(async ({ client, viewer }) => ({
+  async ask(
+    access: GitHubAccess,
+    owner: string,
+    name: string,
+    number: number,
+  ): Promise<PullRequestRow> {
+    const { full, login } = await access.use(async ({ client, viewer }) => ({
       full: await client.pullRequest(owner, name, number),
       login: viewer.login,
     }));
@@ -361,7 +384,16 @@ export class TriageQueue {
   }
 
   async #run(current: Current, owner: string, name: string, number: number): Promise<void> {
-    const { store, paths, config, access } = this.#options;
+    const { store, paths, config } = this.#options;
+    const access =
+      this.#options.accessFor?.({
+        requestedBy: current.requestedBy,
+        trigger: current.trigger,
+        owner,
+        name,
+      }) ?? this.#options.access;
+    if (!access) throw new Error("The queue has no way to reach GitHub.");
+    const providerFor = this.#options.providerFor;
     const phase = (next: Current["phase"], round: number | null = null) => {
       if (current.phase === next && current.round === round) return;
       current.phase = next;
@@ -392,7 +424,9 @@ export class TriageQueue {
         config,
         github: access,
         names: settingNames(this.#origin),
-        providers: this.#options.providers,
+        providers: providerFor
+          ? (providerName) => providerFor(providerName, { owner, name })
+          : this.#options.providers,
         remote: this.#options.remote,
         tools: this.#options.tools,
         skillDir: this.#options.skillDir,
@@ -598,6 +632,7 @@ export class TriageQueue {
       timeoutMinutes: config.triage.timeoutMinutes,
       check: await this.check(fresh),
       triageDisabled: this.disabled,
+      personal: null,
     };
   }
 }

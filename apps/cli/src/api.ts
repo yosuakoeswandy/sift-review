@@ -11,6 +11,8 @@ import type {
   ReviewInput,
   ThreadInput,
   DecisionResponsesResponse,
+  PersonalSettingsInput,
+  QueuedRun,
   SessionResponse,
   SettingsResponse,
   TriageQueueResponse,
@@ -25,32 +27,48 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
-import { Comments } from "./comments.ts";
+import type { Installation } from "./auth/github-app.ts";
+import { SignedOutError } from "./auth/sessions.ts";
 import type { Store } from "./db/open.ts";
 import { pullRequests, repos } from "./db/schema.ts";
-import { githubApiError, githubStatus, type GitHubAccess } from "./github-access.ts";
-import type { Inbox } from "./inbox.ts";
+import { githubApiError, githubStatus } from "./github-access.ts";
+import { notReadable, type Person } from "./people.ts";
 import {
   deleteView,
   inboxFiltersSchema,
+  personalAutoTriage,
   readPreferences,
   savedViewInputSchema,
   saveFilters,
+  savePersonalAutoTriage,
   saveView,
 } from "./preferences.ts";
-import type { PullRequestDetails } from "./pull-request-detail.ts";
 import { RefusedError, setResponse, setStepViewed } from "./review-marks.ts";
 import type { TriageQueue } from "./triage/queue.ts";
 
 export interface ApiDeps {
   store: Store;
-  access: GitHubAccess;
-  inbox: Inbox;
-  details: PullRequestDetails;
+  /** Who sent the request. */
+  person: (c: Context) => Person;
   triage: TriageQueue;
-  /** True when `access` is the stand-in of sample mode. */
+  /** True when GitHub is the stand-in of sample mode. */
   sample?: boolean;
+  /** Set on a shared Sift that people sign in to. */
+  shared?: SharedDeps | null;
 }
+
+/** What only a shared Sift has. */
+export interface SharedDeps {
+  /** The App's installations where the person can read something. */
+  installations: (person: Person, login: string) => Promise<Installation[]>;
+  installUrl: () => Promise<string>;
+  /** Whether the deployment lets people turn on automatic triage. */
+  autoTriage: boolean;
+}
+
+/** Why Resolve is not offered on a shared Sift. */
+export const RESOLVE_ON_GITHUB =
+  "Resolve this thread on GitHub: Sift's GitHub App does not ask for the permission that resolving needs, because it would also let the App change code.";
 
 const OWNER = /^[A-Za-z0-9_-]{1,100}$/;
 const REPO = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
@@ -82,6 +100,9 @@ async function readBody<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
 
 /** An error as a JSON response. */
 export function errorResponse(c: Context, error: Error): Response {
+  if (error instanceof SignedOutError) {
+    return c.json<ApiError>({ error: error.message, code: "signed-out" }, 401);
+  }
   if (error instanceof GitHubError) {
     return c.json<ApiError>(githubApiError(error), githubStatus(error));
   }
@@ -143,6 +164,9 @@ const threadInput: z.ZodType<ThreadInput> = place
   })
   .refine(ordered.check, ordered.message);
 const commentInput: z.ZodType<CommentInput> = z.strictObject({ body });
+const personalSettingsInput: z.ZodType<PersonalSettingsInput> = z.strictObject({
+  autoTriage: z.boolean(),
+});
 const resolveInput: z.ZodType<ResolveInput> = z.strictObject({ resolved: z.boolean() });
 const reviewInput: z.ZodType<ReviewInput> = z.strictObject({
   event: z.enum(["comment", "approve", "request-changes"]),
@@ -177,17 +201,10 @@ function pullParams(c: Context): { owner: string; name: string; number: number }
   return { owner, name, number };
 }
 
-export function apiRoutes({
-  store,
-  access,
-  inbox,
-  details,
-  triage,
-  sample = false,
-}: ApiDeps): Hono {
+export function apiRoutes({ store, person, triage, sample = false, shared = null }: ApiDeps): Hono {
   const api = new Hono();
   const { db } = store;
-  const login = async () => (await access.session()).viewer.login;
+  const login = async (c: Context) => (await person(c).access.session()).viewer.login;
 
   api.use(
     bodyLimit({
@@ -197,58 +214,86 @@ export function apiRoutes({
   );
 
   api.get("/session", async (c) => {
+    const mode = shared ? "server" : "local";
     try {
-      const { viewer, tokenSource } = await access.session();
+      const me = person(c);
+      const { viewer, tokenSource } = await me.access.session();
+      // Unknown when GitHub cannot say: the menu then leaves the note out.
+      const [found, installUrl] = shared
+        ? await Promise.all([
+            shared.installations(me, viewer.login).catch(() => null),
+            shared.installUrl().catch(() => null),
+          ])
+        : [null, null];
       return c.json<SessionResponse>({
         viewer,
         tokenSource: sample ? null : tokenSource,
+        mode,
+        installations: found?.map(({ account, type }) => ({ account, type })) ?? null,
+        installUrl,
         sample,
         problem: null,
       });
     } catch (error) {
-      if (!(error instanceof GitHubError)) throw error;
+      if (!(error instanceof GitHubError) || error instanceof SignedOutError) throw error;
       return c.json<SessionResponse>({
         viewer: null,
         tokenSource: null,
+        mode,
+        installations: null,
+        installUrl: null,
         sample,
         problem: githubApiError(error),
       });
     }
   });
 
-  api.get("/inbox", async (c) => c.json(await inbox.read()));
+  api.get("/inbox", async (c) => c.json(await person(c).inbox.read()));
 
   api.post("/inbox/sync", async (c) => {
+    const { inbox } = person(c);
     await inbox.sync(c.req.query("auto") === "1" ? "automatic" : "asked");
     return c.json(await inbox.read());
   });
 
-  api.get("/inbox/preferences", async (c) => c.json(readPreferences(db, await login())));
+  api.get("/inbox/preferences", async (c) => c.json(readPreferences(db, await login(c))));
 
   api.put("/inbox/filters", async (c) => {
     const filters = await readBody(c, inboxFiltersSchema);
-    saveFilters(db, await login(), filters);
+    saveFilters(db, await login(c), filters);
     return c.body(null, 204);
   });
 
   api.post("/views", async (c) => {
     const { name, filters } = await readBody(c, savedViewInputSchema);
-    return c.json(saveView(db, await login(), name, filters));
+    return c.json(saveView(db, await login(c), name, filters));
   });
 
   api.delete("/views/:id", async (c) => {
-    deleteView(db, await login(), Number(c.req.param("id")));
+    deleteView(db, await login(c), Number(c.req.param("id")));
     return c.body(null, 204);
+  });
+
+  // The one place that decides who may see what of a repository: everything
+  // under it passes here first. GitHub, asked with this person's token, must
+  // say they can read the repository, or the answer is the same as for one
+  // that does not exist.
+  api.use("/repos/:owner/:name/*", async (c, next) => {
+    const { owner, name } = repoParams(c);
+    if (!(await person(c).canRead(owner, name))) throw notReadable(shared !== null);
+    await next();
   });
 
   api.put("/repos/:owner/:name/tracked", async (c) => {
     const { owner, name } = repoParams(c);
+    const { inbox } = person(c);
     await inbox.track(owner, name);
     return c.json(await inbox.read());
   });
 
   api.delete("/repos/:owner/:name/tracked", async (c) => {
     const { owner, name } = repoParams(c);
+    const { inbox } = person(c);
     await inbox.untrack(owner, name);
     return c.json(await inbox.read());
   });
@@ -257,7 +302,7 @@ export function apiRoutes({
 
   api.get(PULL, async (c) => {
     const { owner, name, number } = pullParams(c);
-    return c.json(await details.read(owner, name, number, c.req.query("fresh") === "1"));
+    return c.json(await person(c).details.read(owner, name, number, c.req.query("fresh") === "1"));
   });
 
   /** The stored pull request of a route, without asking GitHub. */
@@ -283,7 +328,7 @@ export function apiRoutes({
   api.post(`${PULL}/triage`, async (c) => {
     const { owner, name, number } = pullParams(c);
     if (triage.disabled) throw new HTTPException(409, { message: triage.disabled });
-    const pr = await triage.ask(owner, name, number);
+    const pr = await triage.ask(person(c).access, owner, name, number);
     return c.json<TriageState>(triage.state(pr.id, pr.headSha), 202);
   });
 
@@ -302,7 +347,7 @@ export function apiRoutes({
       pr,
       triageId: idParam(c, "triageId"),
       decisionId: itemParam(c, "decisionId"),
-      login: await login(),
+      login: await login(c),
       input,
     });
     return c.json<DecisionResponsesResponse>({ responses });
@@ -316,7 +361,7 @@ export function apiRoutes({
       pr,
       triageId: idParam(c, "triageId"),
       stepId: itemParam(c, "stepId"),
-      login: await login(),
+      login: await login(c),
       viewed,
     });
     return c.json<ViewedStepsResponse>({ viewedSteps });
@@ -326,16 +371,16 @@ export function apiRoutes({
   api.put(`${PULL}/files/viewed`, async (c) => {
     const { owner, name, number } = pullParams(c);
     const { path, viewed } = await readBody(c, viewedFileInput);
-    return c.json(await details.setFileViewed(owner, name, number, path, viewed));
+    return c.json(await person(c).details.setFileViewed(owner, name, number, path, viewed));
   });
 
   // Comments and the review. Drafts stay in Sift; everything else goes to GitHub
   // and answers with the page read again.
-  const comments = new Comments(store, details);
+  const comments = (c: Context) => person(c).comments;
 
   api.post(`${PULL}/drafts`, async (c) => {
     const input = await readBody(c, draftInput);
-    return c.json<DraftsResponse>({ drafts: await comments.addDraft(pullParams(c), input) });
+    return c.json<DraftsResponse>({ drafts: await comments(c).addDraft(pullParams(c), input) });
   });
 
   const DRAFT = `${PULL}/drafts/:draftId{[1-9][0-9]{0,15}}`;
@@ -343,10 +388,10 @@ export function apiRoutes({
   api.patch(DRAFT, async (c) => {
     const pr = known(c);
     const edit = await readBody(c, draftEdit);
-    const drafts = await comments.editDraft(
+    const drafts = await comments(c).editDraft(
       pullParams(c),
       pr,
-      await login(),
+      await login(c),
       idParam(c, "draftId"),
       edit,
     );
@@ -355,34 +400,40 @@ export function apiRoutes({
 
   api.delete(DRAFT, async (c) => {
     const pr = known(c);
-    const drafts = comments.deleteDraft(pullParams(c), pr, await login(), idParam(c, "draftId"));
+    const drafts = comments(c).deleteDraft(
+      pullParams(c),
+      pr,
+      await login(c),
+      idParam(c, "draftId"),
+    );
     return c.json<DraftsResponse>({ drafts });
   });
 
   api.post(`${PULL}/threads`, async (c) => {
     const input = await readBody(c, threadInput);
-    return c.json(await comments.addThread(pullParams(c), input));
+    return c.json(await comments(c).addThread(pullParams(c), input));
   });
 
   api.post(`${PULL}/threads/:threadId/replies`, async (c) => {
     const { body: text } = await readBody(c, commentInput);
-    return c.json(await comments.reply(pullParams(c), itemParam(c, "threadId"), text));
+    return c.json(await comments(c).reply(pullParams(c), itemParam(c, "threadId"), text));
   });
 
   api.put(`${PULL}/threads/:threadId/resolved`, async (c) => {
     const { resolved } = await readBody(c, resolveInput);
-    return c.json(await comments.setResolved(pullParams(c), itemParam(c, "threadId"), resolved));
+    if (shared) throw new HTTPException(403, { message: RESOLVE_ON_GITHUB });
+    return c.json(await comments(c).setResolved(pullParams(c), itemParam(c, "threadId"), resolved));
   });
 
   api.post(`${PULL}/comments`, async (c) => {
     const { body: text } = await readBody(c, commentInput);
-    return c.json(await comments.addComment(pullParams(c), text));
+    return c.json(await comments(c).addComment(pullParams(c), text));
   });
 
   // Open a thread on the decision's primary anchor; the answer becomes "discuss".
   api.post(`${PULL}/triage/:triageId/decisions/:decisionId/discuss`, async (c) => {
     const { body: text } = await readBody(c, commentInput);
-    const page = await comments.discuss(
+    const page = await comments(c).discuss(
       pullParams(c),
       idParam(c, "triageId"),
       itemParam(c, "decisionId"),
@@ -393,14 +444,49 @@ export function apiRoutes({
 
   api.post(`${PULL}/reviews`, async (c) => {
     const input = await readBody(c, reviewInput);
-    return c.json(await comments.submitReview(pullParams(c), input));
+    return c.json(await comments(c).submitReview(pullParams(c), input));
   });
 
-  api.get("/triage/queue", (c) => c.json<TriageQueueResponse>({ runs: triage.queue() }));
+  // Runs of repositories the person cannot read are "another run".
+  api.get("/triage/queue", async (c) => {
+    const me = person(c);
+    const runs = await Promise.all(
+      triage.queue().map(async (one): Promise<QueuedRun> => {
+        if (one.repo && (await me.canRead(one.repo.owner, one.repo.name))) return one;
+        return {
+          repo: null,
+          number: null,
+          title: null,
+          run: { ...one.run, headSha: "", error: null, notes: [], costUsd: null },
+        };
+      }),
+    );
+    return c.json<TriageQueueResponse>({ runs });
+  });
 
-  api.get("/settings", async (c) =>
-    c.json<SettingsResponse>(await triage.settings(c.req.query("fresh") === "1")),
-  );
+  api.get("/settings", async (c) => {
+    const settings = await triage.settings(c.req.query("fresh") === "1");
+    const personal = shared
+      ? {
+          autoTriage: shared.autoTriage ? (personalAutoTriage(db, await login(c)) ?? true) : null,
+        }
+      : null;
+    return c.json<SettingsResponse>({ ...settings, personal });
+  });
+
+  api.put("/settings/personal", async (c) => {
+    if (!shared) {
+      throw new HTTPException(404, { message: "This Sift has no personal settings." });
+    }
+    const { autoTriage } = await readBody(c, personalSettingsInput);
+    if (!shared.autoTriage) {
+      throw new HTTPException(409, {
+        message: "This Sift does not triage automatically, so there is nothing to turn on.",
+      });
+    }
+    savePersonalAutoTriage(db, await login(c), autoTriage);
+    return c.body(null, 204);
+  });
 
   return api;
 }

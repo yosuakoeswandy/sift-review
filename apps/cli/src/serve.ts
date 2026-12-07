@@ -1,11 +1,19 @@
-// `sift serve`: Sift as a server, configured only by its environment. One
-// person's Sift, with the GitHub token and the agent's API key taken from the
-// environment, no browser opened and no config.json read or written. It has
-// no sign-in, so it refuses an address other machines could reach.
+// `sift serve`: Sift as a server that a team signs in to with GitHub,
+// configured only by its environment. People sign in through Sift's GitHub
+// App and act with their own token; runs are paid for by the deployment. No
+// browser is opened and no config.json is read or written.
 
 import { parseArgs } from "node:util";
-import { CLAUDE_DEFAULT_MODEL, claudeProvider, type AgentProvider } from "@sift/agent";
+import {
+  CLAUDE_DEFAULT_MODEL,
+  claudeProvider,
+  COPILOT_DEFAULT_MODEL,
+  copilotProvider,
+  type AgentProvider,
+} from "@sift/agent";
 import { GitHubError } from "@sift/github";
+import type { ClientFactory } from "./auth/access.ts";
+import type { GitHubApp } from "./auth/github-app.ts";
 import {
   ConfigError,
   isWildcardAddress,
@@ -13,7 +21,6 @@ import {
   serverSettingsFromEnv,
   type ServerSettings,
 } from "./config.ts";
-import { GitHubAccess } from "./github-access.ts";
 import { jsonLines, type Logger } from "./log.ts";
 import { startSample } from "./sample.ts";
 import { start, StartError, VERSION, type Running } from "./start.ts";
@@ -24,13 +31,14 @@ const HELP = `sift serve ${VERSION}: Sift as a server, configured by its environ
 Usage: sift serve [--sample]
 
 Starts the server without opening a browser and without reading or writing
-config.json. Every setting comes from an environment variable. There is no
-sign-in: the server acts with GITHUB_TOKEN for whoever opens it, so it must
-only be reachable from this machine (SIFT_PUBLIC_URL must be a loopback address).
+config.json. Every setting comes from an environment variable. People sign in
+with GitHub through Sift's GitHub App and act with their own token; only the
+people listed in SIFT_ALLOWED_USERS or SIFT_ALLOWED_ORGS get in. Put it behind
+HTTPS and set SIFT_PUBLIC_URL to the address people open.
 It writes one JSON line per event to standard output.
 
 Options:
-  --sample      Serve the made-up sample pull requests: no GitHub, no token and no
+  --sample      Serve the made-up sample pull requests: no GitHub, no sign-in and no
                 key needed. Data goes to a temporary folder
   -h, --help    Print this help
 
@@ -43,8 +51,10 @@ export interface ServeOptions {
   log?: Logger;
   /** Replaces the agent provider, for tests. */
   provider?: (settings: ServerSettings) => AgentProvider;
-  /** Replaces how Sift reaches GitHub, for tests. */
-  access?: GitHubAccess;
+  /** Replaces Sift's GitHub App, for tests. */
+  app?: GitHubApp;
+  /** Replaces the GitHub client of a token, for tests. */
+  createClient?: ClientFactory;
   webDir?: string;
   /** Replaces where runs fetch from, for tests. */
   triage?: Pick<QueueOptions, "remote" | "skillDir">;
@@ -55,6 +65,7 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
   const env = options.env ?? process.env;
   const log = options.log ?? jsonLines();
   const settings = serverSettingsFromEnv(env, { sample });
+  const copilot = settings.config.agent.provider === "copilot";
   const common = {
     port: settings.config.port,
     hostname: settings.listenAddress,
@@ -68,17 +79,34 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
   if (sample) {
     running = await startSample(common);
   } else {
-    const token = settings.githubToken ?? "";
-    const key = settings.apiKey ?? "";
+    const signIn = settings.signIn;
+    if (!signIn) throw new ConfigError("Sign-in is not configured.");
     const agent =
-      options.provider?.(settings) ?? claudeProvider({ credential: { kind: "api-key", key } });
+      options.provider?.(settings) ??
+      (copilot
+        ? copilotProvider({ githubToken: () => Promise.reject(new Error("No repository.")) })
+        : claudeProvider({ credential: { kind: "api-key", key: settings.apiKey ?? "" } }));
     running = await start({
       ...common,
       dataDir: settings.dataDir,
-      // Only the token of the environment: no `gh` on a server.
-      access:
-        options.access ??
-        new GitHubAccess({ findToken: () => Promise.resolve({ token, source: "GITHUB_TOKEN" }) }),
+      signIn: {
+        settings: signIn,
+        ...(options.app ? { app: options.app } : {}),
+        ...(options.createClient ? { createClient: options.createClient } : {}),
+        // Copilot is billed to the organization of the repository, through the App.
+        ...(copilot && !options.provider
+          ? {
+              providerFor: (_name, repo, app) =>
+                copilotProvider({
+                  githubToken: () =>
+                    app.installationToken(repo.owner, repo.name, {
+                      permissions: { organization_copilot_requests: "read" },
+                      organizationOnly: true,
+                    }),
+                }),
+            }
+          : {}),
+      },
       triage: { ...options.triage, providers: () => agent },
     });
   }
@@ -90,18 +118,21 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     sample,
     data: running.paths.dataDir,
     provider: sample ? null : running.config.agent.provider,
-    model: sample ? null : (running.config.agent.model ?? CLAUDE_DEFAULT_MODEL),
-    credential: sample ? null : "api-key",
+    model: sample
+      ? null
+      : (running.config.agent.model ?? (copilot ? COPILOT_DEFAULT_MODEL : CLAUDE_DEFAULT_MODEL)),
+    credential: sample ? null : copilot ? "organization" : "api-key",
+    signIn: !sample,
   });
-  if (isWildcardAddress(settings.listenAddress)) {
+  if (sample && isWildcardAddress(settings.listenAddress)) {
     log("sift.warning", {
-      message: `Sift listens on every address of the container. Publish its port on the host's loopback address only, such as -p 127.0.0.1:${running.port}:${running.port}: whoever reaches it acts with GITHUB_TOKEN.`,
+      message: `Sift listens on every address of the container. Publish its port on the host's loopback address only, such as -p 127.0.0.1:${running.port}:${running.port}.`,
     });
   }
-  if (!sample) {
-    // Check the key and the token once at start: the log says, and the settings page shows it.
+  if (running.shared) {
+    // Check the agent and the App once at start: the log says, and the settings page shows it.
     void running.triage.check(true).catch(() => undefined);
-    void checkToken(running.access, log);
+    void checkApp(running.shared.signIn.app, log);
   }
   return running;
 }
@@ -154,15 +185,17 @@ export async function serveCommand(argv: string[]): Promise<number | null> {
   return null;
 }
 
-/** Say whose token it is, or why it does not work. */
-async function checkToken(access: GitHubAccess, log: Logger): Promise<void> {
+/** Say whether GitHub takes the App's key, or why not. */
+async function checkApp(app: GitHubApp, log: Logger): Promise<void> {
   try {
-    const session = await access.session();
-    log("github.checked", { ok: true, login: session.viewer.login });
+    log("github.checked", { ok: true, app: await app.slug() });
   } catch (error) {
     log("github.checked", {
       ok: false,
-      error: error instanceof GitHubError ? error.message : "Sift could not check the token.",
+      error:
+        error instanceof GitHubError
+          ? `GitHub did not take the App's id and private key: ${error.message}`
+          : "Sift could not check the App.",
     });
   }
 }

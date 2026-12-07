@@ -363,6 +363,7 @@ function pullRequest(sample: SamplePullRequest, metadata: SampleMetadata): PullR
     threads,
     viewedFiles: discussed ? ["locales/de.json"] : [],
     pendingReview: null,
+    withheld: [],
   };
 }
 

@@ -26,6 +26,7 @@ import { PullRequestDetails } from "../src/pull-request-detail.ts";
 import { saveSnapshot } from "../src/pull-request-store.ts";
 import { SAMPLE_PULL_REQUESTS, sampleDiff } from "../src/sample-github.ts";
 import { createApp } from "../src/server.ts";
+import { personFrom } from "../src/people.ts";
 import { ingest } from "../src/triage/ingest.ts";
 import { TriageQueue } from "../src/triage/queue.ts";
 import { fakeAccess, snapshot, user, type FakeSetup } from "./fake-github.ts";
@@ -56,9 +57,12 @@ beforeEach(() => {
     version: "0.0.0",
     store,
     webDir: dir,
-    access: fake.access,
-    inbox,
-    details: new PullRequestDetails(store, fake.access, fake.now),
+    person: personFrom(
+      store,
+      fake.access,
+      inbox,
+      new PullRequestDetails(store, fake.access, fake.now),
+    ),
     triage: new TriageQueue({
       store,
       paths: dataPaths(dir),

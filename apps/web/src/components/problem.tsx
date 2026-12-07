@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ApiRequestError } from "@/lib/api";
 
 const TITLES: Partial<Record<string, string>> = {
+  "signed-out": "Your sign-in to Sift has ended",
   "github-auth": "Sift is not signed in to GitHub",
   "github-forbidden": "GitHub does not let your token read this",
   "github-not-found": "Not found on GitHub",

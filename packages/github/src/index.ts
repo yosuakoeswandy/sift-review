@@ -10,6 +10,7 @@ export {
   type PullRequestSnapshot,
   type RepoIdentity,
   type ReviewSubmission,
+  type TokenKind,
   writeProblem,
 } from "./client.ts";
 export { diffFromFiles, type DiffText, type RestFile } from "./diff-text.ts";

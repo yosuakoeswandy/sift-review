@@ -21,9 +21,9 @@ Sift does not review for bugs and does not recommend approval.
 
 That machine is a Mac. Sift is run and tested on macOS; its automated tests also run on Linux; it does not start on Windows.
 
-**Server mode.** `sift serve` runs the same app as a server, configured only by its environment, in a container image (`Dockerfile`) that runs on Linux. It is still one person's Sift: the GitHub token and an Anthropic API key come from the environment, and there is no sign-in. Section 13 describes it.
+Locally this needs no GitHub App, no organization approval and no cloud account, and private code stays on the machine it is already on.
 
-This needs no GitHub App, no organization approval and no cloud account, and private code stays on the machine it is already on.
+**Server mode.** `sift serve` runs the same app as a server that a team signs in to, configured only by its environment, in a container image (`Dockerfile`) that runs on Linux. Each person signs in through Sift's GitHub App and acts with their own token; the deployment's Anthropic API key pays for runs. Section 13 describes it.
 
 ## 3. Decisions
 
@@ -31,7 +31,7 @@ This needs no GitHub App, no organization approval and no cloud account, and pri
 |---|---|---|
 | Form | A local tool: one process serving a web app on localhost. The same process runs as a server with `sift serve` | Testable today by one person; nothing to deploy or approve |
 | Agent | The coding-agent command-line tool the person is already signed in to: Claude Code or GitHub Copilot CLI | Sift never handles model credentials; whatever subscription the person has just works |
-| GitHub access | The person's own token, taken from the `gh` command-line tool | No GitHub App, no sign-in screen; GitHub enforces what they can see |
+| GitHub access | The person's own token: locally from the `gh` command-line tool; on a server, from signing in through Sift's GitHub App | GitHub enforces what each person can see, and what they write is theirs |
 | Updates | Polling | Nothing on a laptop can receive webhooks |
 | Storage | One SQLite file in the person's home directory | No database server |
 | Stack | TypeScript end to end | One language; one schema shared by validator, API and UI |
@@ -89,7 +89,7 @@ fixtures/           the made-up sample pull request
 
 ## 6. GitHub integration
 
-- **Token:** from `gh auth token` for github.com, otherwise `GITHUB_TOKEN`. In this order, because a token left behind in the shell must not quietly show another account; the header says whose account it is and where the token comes from. Looked up again once a minute, so signing in, signing out or switching accounts needs no restart. Sift never stores it. The token's user is the Sift user.
+- **Token:** from `gh auth token` for github.com, otherwise `GITHUB_TOKEN`. In this order, because a token left behind in the shell must not quietly show another account; the header says whose account it is and where the token comes from. Looked up again once a minute, so signing in, signing out or switching accounts needs no restart. Sift never stores it. The token's user is the Sift user. On a server, each person's token comes from signing in (section 13).
 - **Reads and writes** all go through that token, so they are attributed to the person and limited to what they can access.
 - **Inbox:** open pull requests that involve the person (authored, review requested, assigned, reviewed by them), plus any repositories they add in settings. Sift keeps a snapshot in SQLite and refreshes it every 3 minutes (a setting) and when the window regains focus, at most once a minute. When GitHub fails, the last snapshot stays and the page says so; a rate limit is waited out.
 - **PR detail:** read live from GitHub through the local server, with a short cache. The page asks again every half minute. GitHub refuses the diff of a large PR (over 300 files or 20,000 lines); Sift then builds it from the list of files and says what is missing.
@@ -146,7 +146,7 @@ Risk: Claude Code's documentation says `--bare`, which never uses the subscripti
 
 **Not tested:** the Copilot provider, which is written from documentation and still gets Sift's validate and annotate as two commands.
 
-**What pays for the model.** A provider has a credential: the person's own login to the tool (`sift`), or an API key of the deployment (`sift serve`, section 13). The Claude Code provider with a key starts the tool with `ANTHROPIC_BASE_URL` pointing at a key proxy inside Sift and a secret made for the round as `ANTHROPIC_API_KEY`; nothing else changes, no flag included. `claude auth status` reports any key as signed in, so with a key Sift checks it with a request to the API that costs nothing (`GET /v1/models`). The tool is started from one place in the provider.
+**What pays for the model.** A provider has a credential: the person's own login to the tool (`sift`), an API key of the deployment (`sift serve`, section 13), or, for the Copilot CLI on a server, the repository's organization: each round gets a fresh installation token of Sift's GitHub App on that organization, with only the organization permission "Copilot Requests: read", as `COPILOT_GITHUB_TOKEN`. GitHub documents that token for the Copilot SDK, not for the CLI, and it has not been tried. The Claude Code provider with a key starts the tool with `ANTHROPIC_BASE_URL` pointing at a key proxy inside Sift and a secret made for the round as `ANTHROPIC_API_KEY`; nothing else changes, no flag included. `claude auth status` reports any key as signed in, so with a key Sift checks it with a request to the API that costs nothing (`GET /v1/models`). The tool is started from one place in the provider.
 
 ### Limits
 
@@ -194,7 +194,9 @@ One SQLite file. Rows that belong to a person carry their GitHub login.
 | `decision_responses` | Per decision of one triage: role (author or reviewer), answer, the triage and the head commit it was given for, linked GitHub thread if any |
 | `review_marks` | Per PR: last reviewed commit, viewed walkthrough steps and the triage they belong to |
 | `draft_comments` | Pending review comments not yet submitted to GitHub, with the head commit and the diff lines each was written on |
-| `saved_views`, `prefs` | Inbox filters and settings |
+| `tracked_repos` | The repositories each person added, whose open pull requests are all in their inbox |
+| `saved_views`, `prefs` | Inbox filters and a person's settings |
+| `sessions` | Server mode only: one row per sign-in, found by the SHA-256 of its cookie, with the person's GitHub token and refresh token encrypted, their expiry, and when it was last used. Local mode stores no token |
 
 ## 10. Web app
 
@@ -222,13 +224,13 @@ Sift writes to GitHub as the person, so that a review done in Sift is a review o
 | A file's Viewed mark | GraphQL `markFileAsViewed` and `unmarkFileAsViewed`. Sift keeps no copy: the page shows what GitHub says after each read, and GitHub clears a mark when the file changes in a later push |
 | A comment on lines, or on a file, sent at once | REST `POST /pulls/{n}/comments`, with the head commit the page showed |
 | A reply in a thread | REST `POST /pulls/{n}/comments/{id}/replies`, to the thread's first comment |
-| Resolving and unresolving a thread | GraphQL `resolveReviewThread` and `unresolveReviewThread` |
+| Resolving and unresolving a thread | GraphQL `resolveReviewThread` and `unresolveReviewThread`. Locally only: on a server, a link to the thread on GitHub (section 13) |
 | A comment on the pull request as a whole | GraphQL `addComment` |
 | A review, with its text, its verdict (Comment, Approve, Request changes) and every pending comment | GraphQL `addPullRequestReview` with `event` and `threads`, in one request, so a failure leaves nothing half-sent on GitHub |
 
 New comments and replies go over REST because GraphQL's `addPullRequestReviewThread` and `addPullRequestReviewThreadReply` put them in a pending review, and start one when there is none. GitHub allows one pending review per person and pull request. When the person has one, started on github.com, Sift says so and links to it, and does not touch it: GitHub then refuses every other review, comment on lines and reply from them, so Sift offers none of these, while comments for Sift's own review can still be written and wait in Sift.
 
-The token needs the `repo` scope (`public_repo` for public repositories) or, for a fine-grained token, Pull requests: read and write.
+Locally, the token needs the `repo` scope (`public_repo` for public repositories) or, for a fine-grained token, Pull requests: read and write. On a server, the App's permissions decide (section 13), and a refusal names them.
 
 - **Pending comments stay in Sift** (`draft_comments`) until the review is submitted. Each keeps the head commit and the diff lines it was written on. When the pull request moves on, a pending comment whose lines are the same at the same numbers in the new diff is sent; any other is shown with Move and Discard, and the review cannot be submitted until each is moved to a line of the current diff or discarded. A review is also refused when the page that submits it shows an older head than GitHub's. Nothing is sent to a line the person did not see.
 - **Comments go on the current diff only.** On the diff of an older triaged commit the controls are disabled and say why.
@@ -242,28 +244,52 @@ What else a person does in Sift (decision responses, viewed walkthrough steps, t
 - **Answers and viewed steps belong to one triage.** A new triage, of a new head or of the same one, starts with none; the old rows stay in the database.
 - **Every write** is refused when a page of another website sends it. A write that fails puts the control back as it was, with the reason next to it.
 
-**A consequence of running locally:** each person's Sift holds only their own answers, and each person runs their own triage. Two reviewers do not see each other's answers and may get slightly different triages of the same PR.
+**A consequence of running locally:** each person's Sift holds only their own answers, and each person runs their own triage. Two reviewers do not see each other's answers and may get slightly different triages of the same PR. On a server there is one triage per head commit for everyone, and answers are still each person's own.
 
 ## 12. Running
 
 - **Locally:** clone the repository, then `pnpm install`, `pnpm build` and `pnpm sift`. It starts the server on port 7438 of localhost and opens the browser. Requirements on the machine: macOS, Node 24, pnpm, git, the `gh` tool signed in, and one agent tool signed in.
 - **Without signing in to anything:** `pnpm sift --sample` serves the sample pull request in several states from a stand-in for GitHub, with a temporary data directory.
 - Settings live in `~/.sift/config.json`; data in `~/.sift/sift.db`; clones in `~/.sift/repos`. The `--data-dir` flag or the `SIFT_DATA_DIR` environment variable moves all three somewhere else.
-- The server listens on the loopback address only and refuses requests whose `Host` header is not localhost. Requests that change something are refused when a page of another website sent them. Every response carries a Content-Security-Policy that lets a page load scripts, images, fonts and data from Sift only, and no frames.
+- **As a server:** `sift serve`, usually in the container image, behind HTTPS; people sign in with GitHub (section 13).
+- Locally, the server listens on the loopback address only and refuses requests whose `Host` header is not localhost. Requests that change something are refused when a page of another website sent them. Every response carries a Content-Security-Policy that lets a page load scripts, images, fonts and data from Sift only, and no frames.
 
 ## 13. Server mode
 
-`sift serve` starts the server without opening a browser and without reading or writing `config.json`. Every setting comes from the environment and becomes the same settings object the file gives; `sift serve --help` lists the variables (`SIFT_DATA_DIR`, `SIFT_PORT`, `SIFT_LISTEN_ADDRESS`, `SIFT_CONTAINER`, `SIFT_PUBLIC_URL`, `SIFT_AGENT_PROVIDER`, `SIFT_AGENT_MODEL`, `SIFT_TRIAGE_AUTO`, `SIFT_TRIAGE_TIMEOUT_MINUTES`, `SIFT_SYNC_INTERVAL_MINUTES`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`). A missing or wrong variable stops the start with one sentence that names it. `sift serve --sample` serves the sample without a token or a key.
+`sift serve` starts the server without opening a browser and without reading or writing `config.json`. Every setting comes from the environment and becomes the same settings object the file gives; `sift serve --help` lists the variables. A missing or wrong variable stops the start with one sentence that names it, and never with a secret's value. `sift serve --sample` serves the sample without sign-in, a token or a key, and only on the loopback address.
 
 | Topic | Server mode |
 |---|---|
-| Who the person is | Whoever `GITHUB_TOKEN` belongs to. `gh` is never asked |
-| What pays for runs | The deployment's Anthropic API key, behind the key proxy. Only Claude Code: the Copilot CLI would run on one person's own login, so `copilot` is refused |
-| Addresses | Listens on `SIFT_LISTEN_ADDRESS`: a loopback address, or every address (`0.0.0.0`, `::`) only when `SIFT_CONTAINER=1`, which the image sets; a machine's own network address is refused. Listening on every address logs a warning to publish the port on the host's loopback address. The `Host` check and the check of requests from other websites accept localhost and the host of `SIFT_PUBLIC_URL` |
-| Settings page | Names the variables instead of the file, says the key pays, never shows it |
-| Logs | One JSON line per event on standard output: start and stop, the key and token checks, inbox refreshes, each run's queueing, phases and end with its tokens and cost estimate, failed requests. No code, token or key |
+| Who the person is | Whoever signed in with GitHub in the browser, through Sift's GitHub App. `gh` is never asked |
+| What pays for runs | The deployment's Anthropic API key, behind the key proxy. Or the Copilot CLI, billed to the repository's organization through an installation of the App (untested) |
+| Addresses | Listens on `SIFT_LISTEN_ADDRESS`, any address. `SIFT_PUBLIC_URL` is `https://`, or `http://` on a loopback address. The `Host` check and the check of requests from other websites accept localhost and the host of `SIFT_PUBLIC_URL`; `GET /api/health` answers any host, for a load balancer's probe, and names no file |
+| Settings page | The person's own settings, then what the deployment set, read only: the variables, never a file path or a secret |
+| Logs | One JSON line per event on standard output: start and stop, the App and key checks, sign-ins and sign-outs, inbox refreshes, each run's queueing, phases and end with its tokens and cost estimate, failed requests. No code, token or key; a person turned away is not named |
 
-**No sign-in, so no public address.** Whoever can open the page acts with `GITHUB_TOKEN`. `sift serve` refuses to start when `SIFT_PUBLIC_URL` is not a loopback address. That keeps the app from being configured for a public address, but the `Host` check does not keep out a client that can reach the port, since any client can send `Host: localhost`. What does is where the port is published: the container's port is published on the host's loopback address and reached from elsewhere through an SSH tunnel.
+### Signing in
+
+- **The App.** `SIFT_GITHUB_APP_ID`, `…_CLIENT_ID`, `…_CLIENT_SECRET` and `…_PRIVATE_KEY` (or `…_PRIVATE_KEY_FILE`) name it. `pnpm github-app` creates one from a manifest. Its permissions: Metadata read, Pull requests read and write, Contents read, Checks read, Commit statuses read. Resolving a thread would need Contents write, which also lets the App push code; the App does not ask for it, and a thread offers "Resolve on GitHub" instead.
+- **The flow.** GitHub's web flow for a GitHub App: `/auth/sign-in` sends the person to GitHub with a random `state` (also in a short-lived cookie) and a PKCE challenge; `/auth/callback` checks the state against both, trades the code for a token pair, and asks GitHub who the person is and which installations of the App reach them. `/auth/sign-in?return=` brings them back to the page they asked for, on Sift only.
+- **Who may sign in.** `SIFT_ALLOWED_USERS` (logins) and `SIFT_ALLOWED_ORGS` (organizations). A person is let in when their login is listed, or when the App's installation on a listed organization reaches them (`GET /user/installations`), which needs no organization permission, so a repository admin can still install the App. Anyone else gets a page that says so; their token is revoked at GitHub and nothing about them is stored. A person whom no installation reaches is signed in and told where to install the App. The check is repeated for every session while it is used (the installations are kept five minutes per person), so a person taken off the lists, or no longer reached by a listed organization's installation, is signed out; when GitHub cannot list the installations, the session stands.
+- **The session.** A cookie `__Host-sift-session`: HttpOnly, Secure, SameSite=Lax, path `/`, no domain. The `sessions` row is found by its SHA-256. The person's token and refresh token are stored encrypted with AES-256-GCM under `SIFT_ENCRYPTION_KEY`, bound to the row; nothing else of a session is secret. `/auth/sign-out` deletes the row and revokes the token.
+- **Renewing.** A user token lasts eight hours, its refresh token six months, and a refresh token works once: after a refresh the old pair is dead. So one refresh runs at a time per session, the new pair is stored before it is used, and requests that found the old token expired wait for it. A token is renewed shortly before it expires, and when GitHub refuses it. When GitHub refuses the refresh too, the session ends: the API answers `401` with `signed-out`, and the page loads the sign-in page.
+- **Without a session** nothing is served but the sign-in page and, under `/api`, `401` `signed-out`; `/auth/*` and `/api/health` are the exceptions.
+
+### Many people
+
+- **Per person.** `GitHubAccess` is one interface: locally the `gh` token, on a server the signed-in person's token (`auth/access.ts`). Each request finds its person from the session (`people.ts`): their access, their inbox, their page and diff caches. Inbox entries, added repositories, saved views, preferences, answers, viewed steps, drafts and the last reviewed commit carry their login, as locally.
+- **The inbox** is refreshed with each person's own token, in the background only for people who used Sift in the last 30 minutes. A user token of the App reaches the private repositories of the App's installations, as far as the person can read them, and public repositories; the inbox search silently leaves out the rest, even the person's own private repositories. The account menu names the installations and links to installing the App on more.
+- **Triage runs.** One triage per head commit for everyone. A run records who caused it; a run someone asked for, or caused by opening a page, reads and fetches with their token, or with an installation token of the App when their session has ended meanwhile. An automatic run uses an installation token, made with the App's private key (a JWT, then the repository's installation) and kept until shortly before its hour is over. Automatic triage is on for everyone when `SIFT_TRIAGE_AUTO` is, and each person can turn it off for themselves.
+- **Missing permissions** are the installation's, not the person's: what GitHub withholds (a pull request's commits, and with them the checks) is shown with the permission the App needs, and refusals of writes and of git name the App's permission instead of token scopes.
+
+### Who may see what
+
+- **One rule, in one place.** Every route under `/api/repos/{owner}/{name}/` passes one check first: GitHub, asked with this person's token (`repository(owner, name)`), says they can read the repository. The answer is kept for two minutes per person. When they cannot, the answer is `404` "not found", the same as for a repository that does not exist; it covers the pull request, its stored triage and diff, its runs, answers, drafts, comments and every write. Locally the check is skipped: there is one person, and GitHub already decides what the token reads.
+- **Caches** of what GitHub said about a pull request are per person. Stored triages and diffs are shared and sit behind the check.
+- **The queue** shows runs of repositories the person cannot read as "another run", without the repository, number, title, commit or errors.
+- **A run's log** (its folder under `runs/`) is not served to anybody.
+- **The inbox** holds only what the person's own token found, as of their last refresh.
+- **Not built:** removing one person's data on request, and an admin page.
 
 **The key proxy.** The key is in Sift's environment only. For each round of the agent Sift starts a small HTTP server on the loopback address that accepts only a random secret made for the round, forwards each request to `api.anthropic.com` with the real key and every `anthropic-*` header untouched, streams the answer without buffering it, answers Claude Code's connection check (`HEAD /api/hello`), and closes when the round ends. It asks for uncompressed answers so it can read the API's own token counts as they pass; they are stored with the run (`usage.raw.api`). An answer of 401, 402 or 403 (or a low balance) ends the run with a sentence about the key rather than about signing in; a 429 that ends a round reads as a limit that passes, like a subscription's usage limit, and does not mark the key as failed. A key in the agent tool's own environment could be read from that process by anything the tool runs; the run secret is worth nothing once the round ends.
 

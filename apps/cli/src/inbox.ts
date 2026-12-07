@@ -5,7 +5,7 @@ import type { ApiError, InboxResponse, InboxRow, RepoRef, UserRef } from "@sift/
 import { GitHubError, type PullRequestSnapshot } from "@sift/github";
 import { and, desc, eq, notInArray } from "drizzle-orm";
 import type { Db, Store } from "./db/open.ts";
-import { inboxEntries, prefs, pullRequests, repos } from "./db/schema.ts";
+import { inboxEntries, prefs, pullRequests, repos, trackedRepos } from "./db/schema.ts";
 import { githubApiError, type GitHubAccess, type GitHubSession } from "./github-access.ts";
 import { silent, type Logger } from "./log.ts";
 import { saveRepo, saveSnapshot } from "./pull-request-store.ts";
@@ -119,9 +119,16 @@ export class Inbox {
 
   /** Show all open pull requests of a repository. */
   async track(owner: string, name: string): Promise<void> {
-    const identity = await this.#access.use(({ client }) => client.repository(owner, name));
+    const { identity, login } = await this.#access.use(async ({ client, viewer }) => ({
+      identity: await client.repository(owner, name),
+      login: viewer.login,
+    }));
     const repo = saveRepo(this.#store.db, identity);
-    this.#store.db.update(repos).set({ tracked: true }).where(eq(repos.id, repo.id)).run();
+    this.#store.db
+      .insert(trackedRepos)
+      .values({ userLogin: login, repoId: repo.id })
+      .onConflictDoNothing()
+      .run();
     void this.#syncAfresh();
   }
 
@@ -139,7 +146,9 @@ export class Inbox {
     if (!repo) return;
     this.#repoProblems.delete(repo.id);
     db.transaction((tx) => {
-      tx.update(repos).set({ tracked: false }).where(eq(repos.id, repo.id)).run();
+      tx.delete(trackedRepos)
+        .where(and(eq(trackedRepos.userLogin, viewer.login), eq(trackedRepos.repoId, repo.id)))
+        .run();
       for (const { entry } of memberships(tx, viewer.login)) {
         const { pullRequestId, authored, reviewRequested, assigned, reviewed } = entry;
         if (authored || reviewRequested || assigned || reviewed) continue;
@@ -156,7 +165,7 @@ export class Inbox {
   async #refresh({ client, viewer }: GitHubSession): Promise<void> {
     if (this.#closed) return;
     const { db } = this.#store;
-    const tracked = db.select().from(repos).where(eq(repos.tracked, true)).all();
+    const tracked = trackedBy(db, viewer.login);
 
     const repoProblems = new Map<number, string>();
     const [involved, ...openIn] = await Promise.all([
@@ -304,7 +313,7 @@ export class Inbox {
   #repos(viewer: UserRef): InboxResponse["repos"] {
     const { db } = this.#store;
     const counts = new Map<number, { repo: RepoRef; count: number; tracked: boolean }>();
-    for (const repo of db.select().from(repos).where(eq(repos.tracked, true)).all()) {
+    for (const repo of trackedBy(db, viewer.login)) {
       counts.set(repo.id, { repo, count: 0, tracked: true });
     }
     const listed = db
@@ -317,7 +326,7 @@ export class Inbox {
     for (const { repo } of listed) {
       const seen = counts.get(repo.id);
       if (seen) seen.count++;
-      else counts.set(repo.id, { repo, count: 1, tracked: repo.tracked });
+      else counts.set(repo.id, { repo, count: 1, tracked: false });
     }
     return [...counts]
       .map(([id, { repo, count, tracked }]) => ({
@@ -329,6 +338,17 @@ export class Inbox {
       }))
       .sort((a, b) => `${a.owner}/${a.name}`.localeCompare(`${b.owner}/${b.name}`));
   }
+}
+
+/** The repositories a person added. */
+function trackedBy(db: Db, login: string) {
+  return db
+    .select({ repo: repos })
+    .from(trackedRepos)
+    .innerJoin(repos, eq(repos.id, trackedRepos.repoId))
+    .where(eq(trackedRepos.userLogin, login))
+    .all()
+    .map((row) => row.repo);
 }
 
 function memberships(db: Db, login: string) {

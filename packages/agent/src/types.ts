@@ -151,8 +151,11 @@ export interface AgentProvider {
   readonly defaultModel: string;
   /** How the agent gets Sift's tools. */
   readonly toolMode: ToolMode;
-  /** What pays for the model. Never the key itself. */
-  readonly credential: AgentCredential["kind"];
+  /**
+   * What pays for the model. Never the key itself. "organization": an
+   * organization's Copilot, through an installation of Sift's GitHub App.
+   */
+  readonly credential: AgentCredential["kind"] | "organization";
   /** Installed, new enough, signed in. */
   check(): Promise<CheckResult>;
   session(options: SessionOptions): AgentSession;
