@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { AppSettings } from "./auth/github-app.ts";
 import { parseEncryptionKey } from "./auth/secrets.ts";
 import type { DataPaths } from "./paths.ts";
+import { LIMIT_NAMES, type RunLimits } from "./triage/limits.ts";
 
 /** 7438 spells SIFT on a phone keypad. */
 export const DEFAULT_PORT = 7438;
@@ -149,7 +150,21 @@ export interface ServerSettings {
   signIn: SignInSettings | null;
   /** The Anthropic API key; null in sample mode and with the Copilot provider. */
   apiKey: string | null;
+  /**
+   * What surrounds the agent tool during a run: a boundary of the Linux
+   * kernel, or nothing, which is accepted only on a loopback address.
+   */
+  boundary: "landlock" | "none";
+  /** How many runs, and how much money, a day allows. */
+  limits: RunLimits;
 }
+
+/** The limits of a deployment that sets none. */
+export const DEFAULT_LIMITS: RunLimits = {
+  runsPerDay: 200,
+  runsPerPersonPerDay: 50,
+  usdPerDay: 20,
+};
 
 /** Every variable `sift serve` reads, for its help. */
 export const SERVER_VARIABLES: { name: string; value: string; about: string }[] = [
@@ -211,6 +226,27 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
     name: "SIFT_SYNC_INTERVAL_MINUTES",
     value: "3",
     about: "Minutes between inbox refreshes; 0 for none",
+  },
+  {
+    name: "SIFT_RUN_BOUNDARY",
+    value: "landlock",
+    about:
+      "What keeps a run's agent to its folders: landlock (Linux 6.12 or newer), or none, only with a loopback SIFT_PUBLIC_URL",
+  },
+  {
+    name: LIMIT_NAMES.runsPerDay,
+    value: String(DEFAULT_LIMITS.runsPerDay),
+    about: "Runs a day for everybody together; 0 for no limit",
+  },
+  {
+    name: LIMIT_NAMES.runsPerPersonPerDay,
+    value: String(DEFAULT_LIMITS.runsPerPersonPerDay),
+    about: "Runs a day that one person may cause; 0 for no limit",
+  },
+  {
+    name: LIMIT_NAMES.usdPerDay,
+    value: String(DEFAULT_LIMITS.usdPerDay),
+    about: "Dollars a day for runs, by the costs the agent tool reports; 0 for no limit",
   },
   {
     name: "ANTHROPIC_API_KEY",
@@ -359,6 +395,36 @@ export function serverSettingsFromEnv(
     );
   }
 
+  // 0 turns a limit off. Days are those of UTC.
+  const limit = (name: string, fallback: number | null, whole: boolean): number | null => {
+    const value = number(name, fallback ?? 0, 0, 1_000_000, whole);
+    return value === 0 ? null : value;
+  };
+  const limits: RunLimits = {
+    runsPerDay: limit(LIMIT_NAMES.runsPerDay, DEFAULT_LIMITS.runsPerDay, true),
+    runsPerPersonPerDay: limit(
+      LIMIT_NAMES.runsPerPersonPerDay,
+      DEFAULT_LIMITS.runsPerPersonPerDay,
+      true,
+    ),
+    usdPerDay: limit(LIMIT_NAMES.usdPerDay, DEFAULT_LIMITS.usdPerDay, false),
+  };
+
+  const boundaryRaw = read("SIFT_RUN_BOUNDARY") ?? "landlock";
+  let boundary: ServerSettings["boundary"] = "landlock";
+  if (boundaryRaw === "none") {
+    // Without it, the agent tool runs with Sift's own rights: for trying Sift
+    // on one's own machine, never for a deployment other people reach.
+    if (isLoopbackHost(publicUrl.hostname)) boundary = "none";
+    else {
+      problems.push(
+        "SIFT_RUN_BOUNDARY can be none only when SIFT_PUBLIC_URL is a loopback address: a Sift that other people reach must keep its runs inside the boundary.",
+      );
+    }
+  } else if (boundaryRaw !== "landlock") {
+    problems.push(`SIFT_RUN_BOUNDARY must be landlock or none (got "${boundaryRaw}").`);
+  }
+
   const apiKey = provider === "claude" ? (read("ANTHROPIC_API_KEY") ?? null) : null;
   if (!sample && provider === "claude" && apiKey === null) {
     problems.push("ANTHROPIC_API_KEY is not set: triage runs are paid for with this key.");
@@ -381,6 +447,8 @@ export function serverSettingsFromEnv(
     poll: interval > 0,
     signIn,
     apiKey,
+    boundary,
+    limits,
   };
 }
 

@@ -13,6 +13,15 @@ export {
   copilotProvider,
   type CopilotOptions,
 } from "./copilot.ts";
+export {
+  BOUNDARY_LAUNCHER,
+  landlockBoundary,
+  noBoundary,
+  runGrants,
+  type Boundary,
+  type BoundaryCheck,
+  type BoundaryGrants,
+} from "./boundary.ts";
 export { fakeProvider, type FakeProvider, type FakeRound, type FakeScript } from "./fake.ts";
 export { checkApiKey, keyFailure } from "./api-key.ts";
 export { addUsage, emptyUsage, startKeyProxy, type ApiUsage, type KeyProxy } from "./key-proxy.ts";

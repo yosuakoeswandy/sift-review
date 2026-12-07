@@ -79,6 +79,19 @@ jobs:
           docker stop sift
           docker logs sift
 
+      # Sift's own checks are absent here: the boundary alone must hold.
+      - name: Nothing gets out of a run's boundary
+        run: docker run --rm --entrypoint node sift:ci /app/scripts/boundary/attempts.ts shell
+
+      - name: A backup leaves the container and goes into a fresh one
+        run: |
+          docker run --rm --entrypoint sh -v sift-ci-a:/data sift:ci -c \
+            'node -e "const { openStore } = await import(\"/app/apps/cli/src/db/open.ts\"); openStore(\"/data/sift.db\").close()"'
+          docker run --rm -v sift-ci-a:/data sift:ci backup - > sift-backup.db
+          docker run --rm -i -v sift-ci-b:/data sift:ci restore - < sift-backup.db
+          docker run --rm -i -v sift-ci-b:/data sift:ci restore - < sift-backup.db 2> again.txt && exit 1
+          grep -q 'There is already a database' again.txt
+
       - name: It refuses to start without its sign-in settings, and with a plain-HTTP public address
         run: |
           set +e
@@ -89,3 +102,6 @@ jobs:
           docker run --rm -e SIFT_PUBLIC_URL=http://sift.example.com sift:ci 2> public.txt; code=$?
           cat public.txt
           [ "$code" = 1 ] && grep -q '^SIFT_PUBLIC_URL must start with https://' public.txt || exit 1
+          docker run --rm -e SIFT_RUN_BOUNDARY=none -e SIFT_PUBLIC_URL=https://sift.example.com sift:ci 2> boundary.txt; code=$?
+          cat boundary.txt
+          [ "$code" = 1 ] && grep -q '^SIFT_RUN_BOUNDARY can be none only when' boundary.txt || exit 1

@@ -1,5 +1,6 @@
 // What Sift needs from a coding-agent command-line tool, whichever it is.
 
+import type { Boundary } from "./boundary.ts";
 import type { ApiUsage } from "./key-proxy.ts";
 
 export type ProviderName = "claude" | "copilot";
@@ -91,6 +92,12 @@ export interface SessionOptions {
   model: string;
   /** Where to keep the tool's event stream, one file per round. Outside what the agent may read. */
   logDir: string;
+  /**
+   * Folders of the run for the tool's own files and its temporary ones, used
+   * as its home folder when its credential does not live in the person's: the
+   * tool's session transcripts hold the code it read.
+   */
+  home?: { dir: string; tmp: string };
   /** Stops the running round. The reason given to `abort` is reported back. */
   signal?: AbortSignal;
   /** Each event of the tool's output as it comes. */
@@ -156,6 +163,8 @@ export interface AgentProvider {
    * organization's Copilot, through an installation of Sift's GitHub App.
    */
   readonly credential: AgentCredential["kind"] | "organization";
+  /** What surrounds the tool's process: nothing, or a boundary of the operating system. */
+  readonly boundary: Boundary;
   /** Installed, new enough, signed in. */
   check(): Promise<CheckResult>;
   session(options: SessionOptions): AgentSession;

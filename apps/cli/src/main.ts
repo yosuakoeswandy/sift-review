@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { backupCommand } from "./backup.ts";
 import { ConfigError } from "./config.ts";
 import { openBrowser } from "./open-browser.ts";
 import { resolveDataDir } from "./paths.ts";
@@ -13,11 +14,15 @@ const HELP = `sift ${VERSION}: pull request review on your own machine.
 Usage: sift [options]
        sift triage <pull request> [options]
        sift serve [--sample]
+       sift backup <file>
+       sift restore <file>
 
 Starts a local server and opens the app in your browser. \`sift triage\` runs
 the triage agent on one pull request; \`sift triage --help\` says more.
 \`sift serve\` runs Sift as a server configured by its environment, for a
-container; \`sift serve --help\` says more.
+container; \`sift serve --help\` says more. \`sift backup\` copies the database
+to one file while Sift runs, and \`sift restore\` puts it back; \`sift backup
+--help\` says more.
 
 Options:
   --data-dir <path>  Where settings and data live. Default: $SIFT_DATA_DIR, else ~/.sift
@@ -40,6 +45,10 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (argv[0] === "triage") {
     process.exitCode = await triageCommand(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "backup" || argv[0] === "restore") {
+    process.exitCode = await backupCommand(argv[0], argv.slice(1));
     return;
   }
   if (argv[0] === "serve") {

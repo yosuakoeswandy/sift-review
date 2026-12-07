@@ -645,6 +645,64 @@ export interface SettingsResponse {
    * when Sift runs for one person, whose settings are all in `source`.
    */
   personal: PersonalSettings | null;
+  /** What surrounds the agent tool's process during a run. */
+  boundary: RunBoundary;
+  /**
+   * What the deployment's runs cost and who caused them. Null when Sift runs
+   * for one person, on their own subscription.
+   */
+  spending: Spending | null;
+}
+
+/**
+ * What keeps a run's agent to its folders besides the tool's own rules and
+ * Sift's checks: nothing more, or a boundary of the operating system.
+ */
+export interface RunBoundary {
+  name: "none" | "landlock";
+  /** False when the host cannot set it up; runs then fail to start. */
+  ok: boolean;
+  /** What holds, such as the kernel's Landlock version, or what the host lacks. */
+  detail: string | null;
+}
+
+/** Runs and what the agent tool reported they cost, over a day or a month (UTC). */
+export interface SpendingTotals {
+  /** Runs that count: waiting, running, or whose agent ran. */
+  runs: number;
+  /** The sum of the costs the agent tool reported, at list prices. */
+  costUsd: number;
+  /** Of `runs`, those that ended without a reported cost, such as one stopped mid-round. */
+  runsWithoutCost: number;
+}
+
+/** The runs one person caused. No repository, pull request or title. */
+export interface PersonSpending {
+  login: string;
+  runsToday: number;
+  runsThisMonth: number;
+  /** Of `runsThisMonth`, those started by automatic triage for this person. */
+  automaticThisMonth: number;
+  costUsdThisMonth: number;
+}
+
+export interface Spending {
+  today: SpendingTotals;
+  month: SpendingTotals;
+  /** Everybody who caused a run this month, most runs first. */
+  people: PersonSpending[];
+  /** The deployment's limits for a day; null for none. */
+  limits: {
+    runsPerDay: number | null;
+    runsPerPersonPerDay: number | null;
+    usdPerDay: number | null;
+  };
+  /** The variable each limit is changed by. */
+  limitNames: { runsPerDay: string; runsPerPersonPerDay: string; usdPerDay: string };
+  /** Automatic runs stop at this share of each limit, from 0 to 1. */
+  automaticShare: number;
+  /** When today's counts start again: the next midnight in UTC. */
+  dayEnds: IsoDateTime;
 }
 
 /** What one person sets for themselves on a shared Sift. */
@@ -718,6 +776,8 @@ export type ApiErrorCode =
   | "github-pending-review"
   /** On a shared Sift: there is no session, or it ended. Sign in again. */
   | "signed-out"
+  /** The deployment's limit of runs or of money for the day is reached. */
+  | "limit-reached"
   /** No token, or GitHub does not accept it. */
   | "github-auth"
   /** The token may not read this, for example because it lacks a scope or an SSO approval. */

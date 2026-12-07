@@ -44,6 +44,7 @@ import {
   saveView,
 } from "./preferences.ts";
 import { RefusedError, setResponse, setStepViewed } from "./review-marks.ts";
+import { LimitReachedError } from "./triage/limits.ts";
 import type { TriageQueue } from "./triage/queue.ts";
 
 export interface ApiDeps {
@@ -111,6 +112,10 @@ export function errorResponse(c: Context, error: Error): Response {
       { error: error.message, ...(error.code && { code: error.code }) },
       error.status,
     );
+  }
+  if (error instanceof LimitReachedError) {
+    c.header("Retry-After", String(error.reached.retryAfterSeconds));
+    return c.json<ApiError>({ error: error.message, code: "limit-reached" }, 429);
   }
   if (error instanceof HTTPException) {
     return c.json<ApiError>({ error: error.message || "Bad request" }, error.status);

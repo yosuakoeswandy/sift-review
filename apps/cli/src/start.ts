@@ -46,7 +46,7 @@ export interface StartOptions {
   /** Called with the open database before anything is served. */
   prepare?: (store: Store) => void;
   /** Replaces how triage runs reach the agent and git, for tests. */
-  triage?: Pick<QueueOptions, "providers" | "remote" | "tools" | "skillDir">;
+  triage?: Pick<QueueOptions, "providers" | "remote" | "tools" | "skillDir" | "limits">;
   /**
    * Settings already read, from the environment (`sift serve`). Without
    * them, Sift reads config.json in the data directory, creating it.

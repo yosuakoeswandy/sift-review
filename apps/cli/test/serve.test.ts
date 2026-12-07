@@ -19,12 +19,12 @@ import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeProvider } from "@sift/agent";
+import { claudeProvider, type Boundary, type BoundaryGrants } from "@sift/agent";
 import type { SettingsResponse, TriageState } from "@sift/api-types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, serverSettingsFromEnv } from "../src/config.ts";
 import { serve } from "../src/serve.ts";
-import type { Running } from "../src/start.ts";
+import { StartError, type Running } from "../src/start.ts";
 import { FIXTURE, fileRemote, HEAD, MAIN, sampleSource } from "./fake-agent.ts";
 import { FakeApp, privateKey } from "./fake-app.ts";
 import { snapshot, type FakeGitHub } from "./fake-github.ts";
@@ -120,6 +120,38 @@ describe("settings from the environment", () => {
       SIFT_GITHUB_APP_PRIVATE_KEY: privateKey().replaceAll("\n", "\\n"),
     });
     expect(escaped.signIn?.app.privateKey).toBe(privateKey());
+  });
+
+  it("reads the limits of a day, with defaults, and 0 as none", () => {
+    expect(serverSettingsFromEnv(base()).limits).toEqual({
+      runsPerDay: 200,
+      runsPerPersonPerDay: 50,
+      usdPerDay: 20,
+    });
+    const set = serverSettingsFromEnv({
+      ...base(),
+      SIFT_LIMIT_RUNS_PER_DAY: "30",
+      SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY: "0",
+      SIFT_LIMIT_USD_PER_DAY: "2.5",
+    });
+    expect(set.limits).toEqual({ runsPerDay: 30, runsPerPersonPerDay: null, usdPerDay: 2.5 });
+    expect(problems({ SIFT_LIMIT_RUNS_PER_DAY: "many" })[0]).toMatch(
+      /^SIFT_LIMIT_RUNS_PER_DAY must be a whole number/,
+    );
+    expect(problems({ SIFT_LIMIT_USD_PER_DAY: "-1" })[0]).toMatch(
+      /^SIFT_LIMIT_USD_PER_DAY must be a number/,
+    );
+  });
+
+  it("keeps runs inside the boundary unless the address is this machine's", () => {
+    expect(serverSettingsFromEnv(base()).boundary).toBe("landlock");
+    expect(serverSettingsFromEnv({ ...base(), SIFT_RUN_BOUNDARY: "none" }).boundary).toBe("none");
+    expect(
+      problems({ SIFT_RUN_BOUNDARY: "none", SIFT_PUBLIC_URL: "https://sift.example.com" })[0],
+    ).toMatch(/^SIFT_RUN_BOUNDARY can be none only when SIFT_PUBLIC_URL is a loopback address/);
+    expect(problems({ SIFT_RUN_BOUNDARY: "docker" })[0]).toMatch(
+      /^SIFT_RUN_BOUNDARY must be landlock or none/,
+    );
   });
 
   it("takes Copilot without an API key", () => {
@@ -293,6 +325,10 @@ const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("2.1.332 (Claude Code)"); process.exit(0); }
 fs.readFileSync(0, "utf8");
 fs.appendFileSync(path.join(dir, "envs.jsonl"), JSON.stringify(process.env) + "\\n");
+// As the real tool does: a transcript of the session, with the code it read, in its own folder.
+const own = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(dir, "no-config"), "projects");
+fs.mkdirSync(own, { recursive: true });
+fs.writeFileSync(path.join(own, "session.jsonl"), "THE-CODE-IT-READ\\n");
 const answer = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
   method: "POST",
   headers: { "x-api-key": process.env.ANTHROPIC_API_KEY, "content-type": "application/json" },
@@ -334,6 +370,17 @@ describe("sift serve", () => {
   let running: Running | null;
   /** The session cookie of the person signed in, "name=value". */
   let cookie: string;
+  /** What each round was granted inside the boundary. */
+  let granted: BoundaryGrants[];
+  /** A boundary that surrounds nothing and records what it was asked for. */
+  const recording: Boundary = {
+    name: "landlock",
+    check: () => Promise.resolve({ ok: true, detail: "a stand-in" }),
+    wrap: (command, args, grants) => {
+      granted.push(grants);
+      return { command, args };
+    },
+  };
 
   beforeEach(async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), "sift-serve-")));
@@ -347,6 +394,7 @@ describe("sift serve", () => {
     lines = [];
     running = null;
     cookie = "";
+    granted = [];
   });
 
   afterEach(async () => {
@@ -377,12 +425,14 @@ describe("sift serve", () => {
       app: fake.app(serverSettingsFromEnv(settings).signIn ?? undefined),
       createClient: fake.createClient,
       webDir,
-      provider: (settings) =>
+      boundary: recording,
+      provider: (settings, boundary) =>
         claudeProvider({
           command: bin,
           env: { PATH: process.env.PATH ?? "", HOME: dir },
           credential: { kind: "api-key", key: settings.apiKey ?? "" },
           apiUpstream: api.url,
+          boundary,
         }),
       triage: { remote: fileRemote(dir) },
     });
@@ -549,6 +599,68 @@ describe("sift serve", () => {
       const content = readFileSync(file);
       for (const secret of secrets) expect(content.includes(secret), file).toBe(false);
     }
+  });
+
+  it("puts each round inside the boundary with the run's folders and Sift's two ports, and deletes the tool's own files after the run", async () => {
+    await startServe();
+    const settings = (await (await call("/api/settings")).json()) as SettingsResponse;
+    expect(settings.boundary).toEqual({ name: "landlock", ok: true, detail: "a stand-in" });
+    await call("/api/repos/acme/shop/pulls/88/triage", {
+      method: "POST",
+      headers: { origin: "http://127.0.0.1:7999" },
+    });
+    expect((await waitForRun()).lastRun?.status).toBe("succeeded");
+    await running?.triage.idle();
+
+    const run = join(realpathSync(join(dir, "data")), "runs", "1");
+    expect(granted).toHaveLength(1);
+    expect(granted[0]?.read).toEqual([
+      join(run, "checkout"),
+      join(run, "input"),
+      join(run, "out"),
+      join(run, "skill"),
+    ]);
+    expect(granted[0]?.write).toEqual([join(run, "out"), join(run, "home"), join(run, "tmp")]);
+    // Sift's tool server and the key proxy, and nothing else on the network.
+    const agentEnv = JSON.parse(
+      readFileSync(join(dir, "envs.jsonl"), "utf8").split("\n")[0] ?? "{}",
+    ) as Record<string, string>;
+    const proxyPort = Number(new URL(agentEnv.ANTHROPIC_BASE_URL ?? "").port);
+    expect(new Set(granted[0]?.connect).size).toBe(2);
+    expect(granted[0]?.connect).toContain(proxyPort);
+    expect(granted[0]?.openNetwork).toBeUndefined();
+
+    // The tool's home was the run's, and went with the checkout.
+    expect(agentEnv.HOME).toBe(join(run, "home"));
+    expect(agentEnv.TMPDIR).toBe(join(run, "tmp"));
+    expect(agentEnv.CLAUDE_CONFIG_DIR).toBe(join(run, "home", ".claude"));
+    expect(readdirSync(run).sort()).toEqual(["input", "log", "out", "skill"]);
+    for (const file of filesUnder(join(dir, "data"))) {
+      expect(readFileSync(file).includes("THE-CODE-IT-READ"), file).toBe(false);
+    }
+  });
+
+  it("refuses to start on a host that cannot set the boundary up, and says what the host lacks", async () => {
+    const lacking: Boundary = {
+      ...recording,
+      check: () =>
+        Promise.resolve({
+          ok: false,
+          message: "This host cannot set up the boundary: no Landlock.",
+        }),
+    };
+    const settings = env();
+    const refused = serve(false, {
+      env: settings,
+      log: () => undefined,
+      app: fake.app(serverSettingsFromEnv(settings).signIn ?? undefined),
+      createClient: fake.createClient,
+      boundary: lacking,
+    });
+    await expect(refused).rejects.toThrow(StartError);
+    await expect(refused).rejects.toThrow(/no Landlock\.\nTo try Sift on this machine/);
+    // Nothing was opened or created.
+    expect(existsSync(join(dir, "data"))).toBe(false);
   });
 
   it("reads a wrong key as the key's fault, on the settings page and for a run", async () => {

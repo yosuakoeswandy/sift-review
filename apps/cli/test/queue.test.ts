@@ -19,6 +19,7 @@ import { saveSnapshot } from "../src/pull-request-store.ts";
 import { startSample } from "../src/sample.ts";
 import { createApp } from "../src/server.ts";
 import { personFrom } from "../src/people.ts";
+import { limitReached, LimitReachedError, type RunLimits } from "../src/triage/limits.ts";
 import { SENTENCES, TriageQueue } from "../src/triage/queue.ts";
 import {
   fakeAgentByPullRequest,
@@ -613,7 +614,176 @@ describe("the routes", () => {
       timeoutMinutes: 20,
       check: { ok: true, version: "1.0.0", message: null },
       triageDisabled: null,
+      // One person's Sift: nothing surrounds the agent, and nothing is counted.
+      boundary: { name: "none", ok: true, detail: null },
+      spending: null,
     });
+  });
+});
+
+describe("the limits of a day", () => {
+  let now: Date;
+  const NONE: RunLimits = { runsPerDay: null, runsPerPersonPerDay: null, usdPerDay: null };
+
+  function limited(limits: Partial<RunLimits>) {
+    queue = makeQueue({ limits: { ...NONE, ...limits }, now: () => now });
+    queue.start();
+  }
+  const done = async (...numbers: number[]) => {
+    for (const number of numbers) await ask(number);
+    await queue.idle();
+  };
+
+  beforeEach(() => {
+    now = new Date("2026-12-07T19:00:00Z");
+  });
+
+  it("refuse a run that is asked for, say when the day ends, and start again the next day", async () => {
+    limited({ runsPerDay: 2 });
+    await done(88, 89);
+    const refused = ask(90);
+    await expect(refused).rejects.toThrow(LimitReachedError);
+    await expect(refused).rejects.toThrow(
+      "This Sift has reached its limit of 2 runs a day, so it starts no more today. It starts runs again at 00:00 UTC, in 5 hours.",
+    );
+    expect(runs(90)).toEqual([]);
+
+    // Opening a page starts none either, without a word: asking says why.
+    know(91);
+    await queue.opened(prRow(91), "dnovak");
+    expect(runs(91)).toEqual([]);
+
+    now = new Date("2026-12-08T00:00:01Z");
+    await done(90);
+    expect(runs(90).map((run) => run.status)).toEqual(["succeeded"]);
+  });
+
+  it("stop automatic runs first, and leave the rest of the day to runs people ask for", async () => {
+    limited({ runsPerDay: 5 });
+    // Four runs: at four fifths of the limit.
+    await done(88, 89);
+    await done(88, 89);
+    config.triage.auto = true;
+    know(90);
+    store.db
+      .insert(schema.inboxEntries)
+      .values({
+        userLogin: "dnovak",
+        pullRequestId: prRow(90).id,
+        authored: false,
+        reviewRequested: true,
+        assigned: false,
+      })
+      .run();
+    await queue.refreshed("dnovak");
+    expect(runs(90)).toEqual([]);
+
+    await done(90);
+    expect(runs(90).map((run) => [run.trigger, run.status])).toEqual([["asked", "succeeded"]]);
+    await expect(ask(91)).rejects.toThrow(/limit of 5 runs a day/);
+  });
+
+  it("count each person's own runs", async () => {
+    limited({ runsPerPersonPerDay: 1 });
+    await done(88);
+    await expect(ask(89)).rejects.toThrow(
+      "You have reached this Sift's limit of 1 run a day for one person. You can start runs again at 00:00 UTC, in 5 hours.",
+    );
+    // Somebody else still may.
+    const limits = { ...NONE, runsPerPersonPerDay: 1 };
+    expect(limitReached(store.db, limits, { login: "ruth", trigger: "asked" }, now)).toBeNull();
+    expect(limitReached(store.db, limits, { login: "DNovak", trigger: "asked" }, now)?.limit).toBe(
+      "runsPerPersonPerDay",
+    );
+  });
+
+  it("count the money the agent tool reported", async () => {
+    limited({ usdPerDay: 0.02 });
+    // The fake agent reports a cent a run.
+    await done(88, 89);
+    await expect(ask(90)).rejects.toThrow(
+      "This Sift has spent $0.02 on runs today, and its limit is $0.02 a day, so it starts no more today. It starts runs again at 00:00 UTC, in 5 hours.",
+    );
+  });
+
+  it("do not count a run that ended before its agent started, and join a run that waits", async () => {
+    limited({ runsPerDay: 1 });
+    behaviour.set(88, [held(88)]);
+    await ask(88);
+    await until(() => expect(running()).toBeDefined());
+    // The same head again is the same run.
+    await expect(ask(88)).resolves.toBeDefined();
+    expect(runs(88)).toHaveLength(1);
+    gates.get(88)?.open();
+    await queue.idle();
+
+    // The next day, GitHub's git cannot be read: that run spent nothing.
+    now = new Date("2026-12-08T10:00:00Z");
+    rmSync(source, { recursive: true, force: true });
+    await done(89);
+    expect(runs(89)[0]).toMatchObject({ status: "failed", failureKind: "git" });
+    await expect(ask(90)).resolves.toBeDefined();
+    await queue.idle();
+  });
+
+  it("answer a refused request with 429 and show the day's and the month's runs in the settings", async () => {
+    limited({ runsPerDay: 2, usdPerDay: 5 });
+    const app = createApp({
+      version: "0.0.0",
+      store,
+      webDir: dir,
+      person: personFrom(
+        store,
+        fake.access,
+        new Inbox(store, fake.access, fake.now, queue),
+        new PullRequestDetails(store, fake.access, fake.now, queue),
+      ),
+      triage: queue,
+    });
+    const call = (method: string, path: string) =>
+      Promise.resolve(app.request(`/api${path}`, { method, headers: { host: "localhost" } }));
+    // One run last month, by somebody else.
+    now = new Date("2026-11-30T23:00:00Z");
+    await done(91);
+    store.db.update(schema.triageRuns).set({ requestedBy: "ruth", trigger: "automatic" }).run();
+    now = new Date("2026-12-06T12:00:00Z");
+    await done(88);
+    now = new Date("2026-12-07T19:00:00Z");
+    await done(88, 89);
+
+    const refused = await call("POST", "/repos/acme/shop/pulls/90/triage");
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe(String(5 * 60 * 60));
+    expect(await refused.json()).toEqual({
+      error:
+        "This Sift has reached its limit of 2 runs a day, so it starts no more today. It starts runs again at 00:00 UTC, in 5 hours.",
+      code: "limit-reached",
+    });
+
+    const settings = (await (await call("GET", "/settings")).json()) as SettingsResponse;
+    expect(settings.spending).toEqual({
+      today: { runs: 2, costUsd: 0.02, runsWithoutCost: 0 },
+      month: { runs: 3, costUsd: 0.03, runsWithoutCost: 0 },
+      people: [
+        {
+          login: "dnovak",
+          runsToday: 2,
+          runsThisMonth: 3,
+          automaticThisMonth: 0,
+          costUsdThisMonth: 0.03,
+        },
+      ],
+      limits: { runsPerDay: 2, runsPerPersonPerDay: null, usdPerDay: 5 },
+      limitNames: {
+        runsPerDay: "SIFT_LIMIT_RUNS_PER_DAY",
+        runsPerPersonPerDay: "SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY",
+        usdPerDay: "SIFT_LIMIT_USD_PER_DAY",
+      },
+      automaticShare: 0.8,
+      dayEnds: "2026-12-08T00:00:00.000Z",
+    });
+    // Nothing of a repository in it.
+    expect(JSON.stringify(settings.spending)).not.toMatch(/acme|shop|title/i);
   });
 });
 

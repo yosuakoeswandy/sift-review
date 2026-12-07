@@ -9,7 +9,10 @@ import {
   claudeProvider,
   COPILOT_DEFAULT_MODEL,
   copilotProvider,
+  landlockBoundary,
+  noBoundary,
   type AgentProvider,
+  type Boundary,
 } from "@sift/agent";
 import { GitHubError } from "@sift/github";
 import type { ClientFactory } from "./auth/access.ts";
@@ -22,6 +25,7 @@ import {
   type ServerSettings,
 } from "./config.ts";
 import { jsonLines, type Logger } from "./log.ts";
+import { APP_DIR } from "./paths.ts";
 import { startSample } from "./sample.ts";
 import { start, StartError, VERSION, type Running } from "./start.ts";
 import type { QueueOptions } from "./triage/queue.ts";
@@ -50,7 +54,9 @@ export interface ServeOptions {
   env?: Record<string, string | undefined>;
   log?: Logger;
   /** Replaces the agent provider, for tests. */
-  provider?: (settings: ServerSettings) => AgentProvider;
+  provider?: (settings: ServerSettings, boundary: Boundary) => AgentProvider;
+  /** Replaces the boundary around a run that the settings name, for tests. */
+  boundary?: Boundary;
   /** Replaces Sift's GitHub App, for tests. */
   app?: GitHubApp;
   /** Replaces the GitHub client of a token, for tests. */
@@ -76,16 +82,36 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     ...(options.webDir ? { webDir: options.webDir } : {}),
   };
   let running: Running;
+  let boundaryState: { name: string; detail: string | null } | null = null;
   if (sample) {
     running = await startSample(common);
   } else {
     const signIn = settings.signIn;
     if (!signIn) throw new ConfigError("Sign-in is not configured.");
+    // Runs of a shared Sift stay inside a boundary of the operating system.
+    // A host that cannot set it up is refused here, before anything is served.
+    const boundary =
+      options.boundary ?? (settings.boundary === "none" ? noBoundary : landlockBoundary());
+    const bounded = await boundary.check();
+    if (!bounded.ok) {
+      throw new StartError(
+        `${bounded.message}\nTo try Sift on this machine without the boundary, set SIFT_RUN_BOUNDARY=none; that is accepted only with a loopback SIFT_PUBLIC_URL.`,
+      );
+    }
+    boundaryState = { name: boundary.name, detail: bounded.detail };
+    // The Copilot CLI's commands load Sift's validator, so it reads Sift's own code.
+    const copilotBounds = { boundary, boundaryReadDirs: [APP_DIR] };
     const agent =
-      options.provider?.(settings) ??
+      options.provider?.(settings, boundary) ??
       (copilot
-        ? copilotProvider({ githubToken: () => Promise.reject(new Error("No repository.")) })
-        : claudeProvider({ credential: { kind: "api-key", key: settings.apiKey ?? "" } }));
+        ? copilotProvider({
+            githubToken: () => Promise.reject(new Error("No repository.")),
+            ...copilotBounds,
+          })
+        : claudeProvider({
+            credential: { kind: "api-key", key: settings.apiKey ?? "" },
+            boundary,
+          }));
     running = await start({
       ...common,
       dataDir: settings.dataDir,
@@ -103,11 +129,12 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
                       permissions: { organization_copilot_requests: "read" },
                       organizationOnly: true,
                     }),
+                  ...copilotBounds,
                 }),
             }
           : {}),
       },
-      triage: { ...options.triage, providers: () => agent },
+      triage: { ...options.triage, providers: () => agent, limits: settings.limits },
     });
   }
 
@@ -123,7 +150,18 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
       : (running.config.agent.model ?? (copilot ? COPILOT_DEFAULT_MODEL : CLAUDE_DEFAULT_MODEL)),
     credential: sample ? null : copilot ? "organization" : "api-key",
     signIn: !sample,
+    boundary: boundaryState?.name ?? null,
+    boundaryDetail: boundaryState?.detail ?? null,
+    limitRunsPerDay: sample ? null : settings.limits.runsPerDay,
+    limitRunsPerPersonPerDay: sample ? null : settings.limits.runsPerPersonPerDay,
+    limitUsdPerDay: sample ? null : settings.limits.usdPerDay,
   });
+  if (boundaryState?.name === "none") {
+    log("sift.warning", {
+      message:
+        "SIFT_RUN_BOUNDARY is none: the agent tool runs with Sift's own rights, and only its own rules and Sift's checks keep a run in its folders. Do not let other people reach this Sift.",
+    });
+  }
   if (sample && isWildcardAddress(settings.listenAddress)) {
     log("sift.warning", {
       message: `Sift listens on every address of the container. Publish its port on the host's loopback address only, such as -p 127.0.0.1:${running.port}:${running.port}.`,

@@ -3,6 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { noBoundary, runGrants, type Boundary } from "./boundary.ts";
 import { capture, minimalEnv, parseLine, spawnLogged, stopFailure } from "./process.ts";
 import type {
   AgentEvent,
@@ -26,6 +27,14 @@ export interface CopilotOptions {
    * Copilot SDK, not for the CLI; nobody has tried it.
    */
   githubToken?: () => Promise<string>;
+  /**
+   * What surrounds each round's process; nothing by default. The tool reaches
+   * GitHub itself, so a boundary keeps it to the run's folders and leaves its
+   * network open.
+   */
+  boundary?: Boundary;
+  /** Folders the tool's commands read besides the run's, such as Sift's own code, inside a boundary. */
+  boundaryReadDirs?: string[];
 }
 
 /** Where the Copilot CLI finds its login and its host. */
@@ -33,6 +42,7 @@ const COPILOT_ENV = ["COPILOT_GITHUB_TOKEN", "COPILOT_HOME", "COPILOT_GH_HOST", 
 
 export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
   const command = options.command ?? "copilot";
+  const boundary = options.boundary ?? noBoundary;
   const env = {
     ...minimalEnv(COPILOT_ENV, options.env ?? process.env),
     COPILOT_AUTO_UPDATE: "false",
@@ -45,6 +55,7 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
     defaultModel: COPILOT_DEFAULT_MODEL,
     toolMode: "commands",
     credential: options.githubToken ? "organization" : "login",
+    boundary,
 
     async check(): Promise<CheckResult> {
       const version = await capture(command, ["--version"], env);
@@ -102,9 +113,17 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
               };
             }
           }
+          if (session.home) {
+            roundEnv = { ...roundEnv, HOME: session.home.dir, TMPDIR: session.home.tmp };
+          }
+          const grants = runGrants(session);
+          const start = boundary.wrap(command, copilotArgs(session, id, prompt), {
+            ...grants,
+            read: [...grants.read, ...(options.boundaryReadDirs ?? [])],
+            openNetwork: true,
+          });
           const spawned = await spawnLogged({
-            command,
-            args: copilotArgs(session, id, prompt),
+            ...start,
             cwd: session.cwd,
             env: roundEnv,
             stdin: "",

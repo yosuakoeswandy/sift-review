@@ -10,9 +10,13 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
 
 # ---------------------------------------------------------------------------
-# Build: the web app, and the production dependencies of the command.
+# Build: the web app, the production dependencies of the command, and the
+# launcher that puts each run's agent inside a boundary of the kernel.
 FROM ${NODE_IMAGE} AS build
-RUN npm install -g pnpm@10.25.0 && npm cache clean --force
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install -g pnpm@10.25.0 && npm cache clean --force
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .node-version ./
 COPY apps/cli/package.json apps/cli/
@@ -25,6 +29,13 @@ COPY packages/schema/package.json packages/schema/
 COPY packages/validator/package.json packages/validator/
 RUN pnpm install --frozen-lockfile
 COPY . .
+# Static, so the run stage needs nothing for them. The second makes the
+# network attempts of scripts/boundary that a script cannot make.
+RUN mkdir -p packages/agent/boundary/build \
+    && for program in sift-boundary sift-boundary-attempt; do \
+         gcc -O2 -Wall -Wextra -Werror -static \
+           -o packages/agent/boundary/build/$program packages/agent/boundary/$program.c || exit 1; \
+       done
 RUN pnpm build
 # What the command needs at run time, and nothing for building or testing.
 RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules \
@@ -50,6 +61,11 @@ COPY --from=build /src/apps/web/dist ./apps/web/dist
 COPY --from=build /src/packages ./packages
 COPY --from=build /src/skills ./skills
 COPY --from=build /src/fixtures/acme-shop-88 ./fixtures/acme-shop-88
+# The attempts to get out of a run, to check the boundary on the host it runs on.
+COPY --from=build /src/scripts/boundary ./scripts/boundary
+# `sift` as a command, for `docker exec sift sift backup -`.
+RUN printf '#!/bin/sh\nexec node /app/apps/cli/bin/sift.js "$@"\n' > /usr/local/bin/sift \
+    && chmod 755 /usr/local/bin/sift
 
 # Not root. The data directory belongs to the image's own user.
 RUN mkdir -p /data && chown node:node /data && chmod 700 /data

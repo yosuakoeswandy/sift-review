@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { noBoundary, type Boundary } from "./boundary.ts";
 import type { ApiUsage } from "./key-proxy.ts";
 import { stopFailure } from "./process.ts";
 import type {
@@ -48,6 +49,8 @@ export interface FakeScript {
   toolMode?: ToolMode;
   /** What pays for the model; `login` by default. */
   credential?: AgentCredential["kind"];
+  /** What surrounds a run; nothing by default. It starts no process, so the boundary is only reported. */
+  boundary?: Boundary;
 }
 
 export interface FakeProvider extends AgentProvider {
@@ -76,6 +79,7 @@ export function fakeProvider(script: FakeScript): FakeProvider {
     defaultModel: "fake-default",
     toolMode: script.toolMode ?? "mcp",
     credential: script.credential ?? "login",
+    boundary: script.boundary ?? noBoundary,
     sessions,
     async check() {
       return script.check ?? { ok: true, version: "1.0.0", account: null };
