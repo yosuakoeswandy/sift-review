@@ -136,7 +136,7 @@ A missing or wrong variable stops the start with a sentence that names it. `dock
 | `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day for everybody together; `0` for no limit |
 | `SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY` | `50` | Runs a day that one person may cause; `0` for no limit |
 | `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the costs the agent tool reports; `0` for no limit |
-| `SIFT_RUN_BOUNDARY` | `landlock` | `none` starts runs without the boundary of the kernel. Accepted only when `SIFT_PUBLIC_URL` is a loopback address: for trying Sift on one machine |
+| `SIFT_RUN_BOUNDARY` | `landlock` | `none` starts runs without the boundary of the kernel. Accepted only when `SIFT_PUBLIC_URL` and `SIFT_LISTEN_ADDRESS` are loopback addresses (inside the image, `0.0.0.0` with the port published on the host's loopback address): for trying Sift on one machine |
 | `SIFT_SYNC_INTERVAL_MINUTES` | `3` | Minutes between inbox refreshes; `0` for none |
 | `SIFT_DATA_DIR` | `/data` in the image | Database, clones and runs |
 | `SIFT_PORT` | `7438` | |

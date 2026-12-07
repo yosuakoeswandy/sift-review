@@ -414,13 +414,20 @@ export function serverSettingsFromEnv(
   let boundary: ServerSettings["boundary"] = "landlock";
   if (boundaryRaw === "none") {
     // Without it, the agent tool runs with Sift's own rights: for trying Sift
-    // on one's own machine, never for a deployment other people reach.
-    if (isLoopbackHost(publicUrl.hostname)) boundary = "none";
-    else {
+    // on one's own machine, never for a deployment other people reach. So it
+    // listens as the sample does: on a loopback address, or on every address
+    // of the container image, whose port is published on the host's loopback.
+    const listenLocal =
+      isLoopbackAddress(listenAddress) || (inContainer && isWildcardAddress(listenAddress));
+    if (!isLoopbackHost(publicUrl.hostname)) {
       problems.push(
         "SIFT_RUN_BOUNDARY can be none only when SIFT_PUBLIC_URL is a loopback address: a Sift that other people reach must keep its runs inside the boundary.",
       );
-    }
+    } else if (!listenLocal) {
+      problems.push(
+        `SIFT_RUN_BOUNDARY can be none only when SIFT_LISTEN_ADDRESS is a loopback address such as 127.0.0.1, or ${listenAddress} inside Sift's container image: a Sift that other people reach must keep its runs inside the boundary.`,
+      );
+    } else boundary = "none";
   } else if (boundaryRaw !== "landlock") {
     problems.push(`SIFT_RUN_BOUNDARY must be landlock or none (got "${boundaryRaw}").`);
   }

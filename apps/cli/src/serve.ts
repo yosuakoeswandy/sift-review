@@ -162,7 +162,7 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
         "SIFT_RUN_BOUNDARY is none: the agent tool runs with Sift's own rights, and only its own rules and Sift's checks keep a run in its folders. Do not let other people reach this Sift.",
     });
   }
-  if (sample && isWildcardAddress(settings.listenAddress)) {
+  if ((sample || boundaryState?.name === "none") && isWildcardAddress(settings.listenAddress)) {
     log("sift.warning", {
       message: `Sift listens on every address of the container. Publish its port on the host's loopback address only, such as -p 127.0.0.1:${running.port}:${running.port}.`,
     });

@@ -2,7 +2,15 @@
 // has it open, and putting it back into another data directory.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +65,12 @@ describe("a backup", () => {
     }
     // The running Sift was not disturbed.
     expect(views(store)).toEqual(["before", "after"]);
+  });
+
+  it("is readable by its owner only", () => {
+    const file = join(dir, "sift-backup.db");
+    backupDatabase(live, file);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 
   it("does not replace a file, and says when there is nothing to copy", () => {

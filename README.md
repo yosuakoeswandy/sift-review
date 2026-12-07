@@ -54,7 +54,7 @@ Put HTTPS in front of it (a reverse proxy or a load balancer) and set `SIFT_PUBL
 
 **`docs/deploy.md` is the whole guide**: what the host must provide, every step, backup and restore, updating, and removing everything. `docs/deploy-azure.md` is the same on Azure, as commands to paste.
 
-Each run's agent is started inside a boundary of the Linux kernel (Landlock and a seccomp filter): it reaches the run's folders, Sift's own tools and the proxy that adds the API key, and nothing else on the disk or the network, even if a pull request talks it into trying. That needs Linux 6.12 or newer, and Sift does not start on a host that cannot set it up. `docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell` tries about forty ways out on the host it runs on.
+Each run's agent is started inside a boundary of the Linux kernel (Landlock and a seccomp filter): it reaches the run's folders and nothing else on the disk, and on the network only the port numbers of Sift's own tools and of the proxy that adds the API key, even if a pull request talks it into trying. That needs Linux 6.12 or newer, and Sift does not start on a host that cannot set it up. `docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell` tries about forty ways out on the host it runs on.
 
 | Variable | Default | |
 |---|---|---|
@@ -77,7 +77,7 @@ Each run's agent is started inside a boundary of the Linux kernel (Landlock and 
 | `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day (UTC) for everybody together; `0` for no limit |
 | `SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY` | `50` | Runs a day that one person may cause; `0` for no limit |
 | `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the costs the agent tool reports; `0` for no limit |
-| `SIFT_RUN_BOUNDARY` | `landlock` | `none` runs without the boundary; accepted only with a loopback `SIFT_PUBLIC_URL`, for trying Sift on one machine such as a Mac |
+| `SIFT_RUN_BOUNDARY` | `landlock` | `none` runs without the boundary; accepted only with a loopback `SIFT_PUBLIC_URL` and a loopback `SIFT_LISTEN_ADDRESS` (or `0.0.0.0` inside the image), for trying Sift on one machine such as a Mac |
 | `SIFT_SYNC_INTERVAL_MINUTES` | `3` | `0` for no background refresh. Only the inboxes of people who used Sift in the last half hour are refreshed |
 
 A missing or wrong variable stops the start with a sentence that names it; `sift serve --help` lists them all. `docker run … sift serve --sample` serves the made-up sample without sign-in, a token or a key; it stays on the loopback address.

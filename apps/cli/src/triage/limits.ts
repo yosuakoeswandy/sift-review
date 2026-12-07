@@ -171,6 +171,38 @@ function dollars(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
+/** A limit reached on the day of `now`, with the message `say` gives for the time it ends. */
+function reachedOn(
+  limit: keyof RunLimits,
+  now: Date,
+  say: (again: string) => string,
+): LimitReached {
+  const day = dayOf(now);
+  return {
+    limit,
+    message: say(`at 00:00 UTC, ${fromNow(day.until, now)}`),
+    resetsAt: day.until,
+    retryAfterSeconds: Math.max(1, Math.ceil((day.until.getTime() - now.getTime()) / 1000)),
+  };
+}
+
+function moneyReached(
+  limits: RunLimits,
+  today: Counted[],
+  share: number,
+  now: Date,
+): LimitReached | null {
+  const spent = today.reduce((sum, run) => sum + (run.costUsd ?? 0), 0);
+  if (limits.usdPerDay === null || spent < limits.usdPerDay * share) return null;
+  const limit = limits.usdPerDay;
+  return reachedOn(
+    "usdPerDay",
+    now,
+    (again) =>
+      `This Sift has spent ${dollars(spent)} on runs today, and its limit is ${dollars(limit)} a day, so it starts no more today. It starts runs again ${again}.`,
+  );
+}
+
 /**
  * The limit that refuses one more run caused by this person, or null. An
  * automatic run is refused earlier, at `AUTOMATIC_SHARE` of each limit.
@@ -187,37 +219,47 @@ export function limitReached(
     limits.usdPerDay === null
   )
     return null;
-  const day = dayOf(now);
-  const today = countedRuns(db, day.since, now);
+  const today = countedRuns(db, dayOf(now).since, now);
   const share = cause.trigger === "automatic" ? AUTOMATIC_SHARE : 1;
-  const again = `at 00:00 UTC, ${fromNow(day.until, now)}`;
-  const reached = (limit: keyof RunLimits, message: string): LimitReached => ({
-    limit,
-    message,
-    resetsAt: day.until,
-    retryAfterSeconds: Math.max(1, Math.ceil((day.until.getTime() - now.getTime()) / 1000)),
-  });
 
-  if (limits.runsPerDay !== null && today.length >= limits.runsPerDay * share) {
-    return reached(
+  const perDay = limits.runsPerDay;
+  if (perDay !== null && today.length >= perDay * share) {
+    return reachedOn(
       "runsPerDay",
-      `This Sift has reached its limit of ${runsADay(limits.runsPerDay)}, so it starts no more today. It starts runs again ${again}.`,
+      now,
+      (again) =>
+        `This Sift has reached its limit of ${runsADay(perDay)}, so it starts no more today. It starts runs again ${again}.`,
     );
   }
-  const spent = today.reduce((sum, run) => sum + (run.costUsd ?? 0), 0);
-  if (limits.usdPerDay !== null && spent >= limits.usdPerDay * share) {
-    return reached(
-      "usdPerDay",
-      `This Sift has spent ${dollars(spent)} on runs today, and its limit is ${dollars(limits.usdPerDay)} a day, so it starts no more today. It starts runs again ${again}.`,
-    );
-  }
+  const money = moneyReached(limits, today, share, now);
+  if (money) return money;
+  const perPerson = limits.runsPerPersonPerDay;
   const login = cause.login.toLowerCase();
   const own = today.filter((run) => run.login.toLowerCase() === login).length;
-  if (limits.runsPerPersonPerDay !== null && own >= limits.runsPerPersonPerDay * share) {
-    return reached(
+  if (perPerson !== null && own >= perPerson * share) {
+    return reachedOn(
       "runsPerPersonPerDay",
-      `You have reached this Sift's limit of ${runsADay(limits.runsPerPersonPerDay)} for one person. You can start runs again ${again}.`,
+      now,
+      (again) =>
+        `You have reached this Sift's limit of ${runsADay(perPerson)} for one person. You can start runs again ${again}.`,
     );
   }
   return null;
+}
+
+/**
+ * Whether the day's money is spent, for a run that waited in the queue and
+ * is about to start. Runs are counted when they are queued, but their cost
+ * only when they end, so runs queued together could otherwise all start past
+ * the limit.
+ */
+export function startRefused(
+  db: Db,
+  limits: RunLimits,
+  trigger: TriageTrigger,
+  now: Date,
+): LimitReached | null {
+  if (limits.usdPerDay === null) return null;
+  const share = trigger === "automatic" ? AUTOMATIC_SHARE : 1;
+  return moneyReached(limits, countedRuns(db, dayOf(now).since, now), share, now);
 }

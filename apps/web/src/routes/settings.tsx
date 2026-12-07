@@ -223,13 +223,11 @@ function Boundary({ settings }: { settings: SettingsResponse }) {
     <>
       A boundary of the operating system{boundary.detail ? `: ${boundary.detail}` : ""}
       <span className="block text-[13px] text-muted-foreground">
-        The agent tool reaches the run's folders
+        The agent tool reaches the run's folders and nothing else on this machine
         {settings.credential === "organization"
-          ? " and the network"
-          : ", Sift's tools and the key proxy"}
-        , and nothing else on this machine
-        {settings.credential === "organization" ? "" : " or the network"}, even if a pull request
-        talks it into trying.
+          ? ", and the network"
+          : ", and on the network only the port numbers of Sift's tools and the key proxy"}
+        , even if a pull request talks it into trying.
       </span>
     </>
   );

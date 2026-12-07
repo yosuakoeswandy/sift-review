@@ -149,6 +149,20 @@ describe("settings from the environment", () => {
     expect(
       problems({ SIFT_RUN_BOUNDARY: "none", SIFT_PUBLIC_URL: "https://sift.example.com" })[0],
     ).toMatch(/^SIFT_RUN_BOUNDARY can be none only when SIFT_PUBLIC_URL is a loopback address/);
+    // Nor when it listens where other machines reach it, outside the container image.
+    for (const address of ["0.0.0.0", "192.168.1.20"]) {
+      expect(problems({ SIFT_RUN_BOUNDARY: "none", SIFT_LISTEN_ADDRESS: address })[0]).toMatch(
+        /^SIFT_RUN_BOUNDARY can be none only when SIFT_LISTEN_ADDRESS is a loopback address/,
+      );
+    }
+    expect(
+      serverSettingsFromEnv({
+        ...base(),
+        SIFT_RUN_BOUNDARY: "none",
+        SIFT_LISTEN_ADDRESS: "0.0.0.0",
+        SIFT_CONTAINER: "1",
+      }).boundary,
+    ).toBe("none");
     expect(problems({ SIFT_RUN_BOUNDARY: "docker" })[0]).toMatch(
       /^SIFT_RUN_BOUNDARY must be landlock or none/,
     );

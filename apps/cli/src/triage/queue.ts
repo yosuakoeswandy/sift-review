@@ -37,6 +37,7 @@ import {
   limitReached,
   LimitReachedError,
   spending,
+  startRefused,
   type LimitReached,
   type RunLimits,
 } from "./limits.ts";
@@ -230,7 +231,8 @@ export class TriageQueue {
       // Read again: another trigger may have started one meanwhile.
       const fresh = this.#db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
       if (fresh && fresh.headSha === pr.headSha && this.#wanted(fresh)) {
-        this.#enqueue(fresh, "automatic", login);
+        // The limits are the same for the rest: one refusal says it for all.
+        if (typeof this.#enqueue(fresh, "automatic", login) !== "number") return;
       }
     }
   }
@@ -301,8 +303,31 @@ export class TriageQueue {
    * Returns its id, or the limit that refused a new run.
    */
   #enqueue(pr: PullRequestRow, trigger: TriageTrigger, login: string): number | LimitReached {
-    const db = this.#db;
-    const id = db.transaction((tx): number | LimitReached => {
+    let id: number | LimitReached;
+    try {
+      id = this.#insert(pr, trigger, login);
+    } catch (error) {
+      // Refused: the transaction is rolled back, so runs of other heads stay queued.
+      if (!(error instanceof LimitReachedError)) throw error;
+      id = error.reached;
+    }
+    if (typeof id !== "number") {
+      this.#log("run.refused", { pullRequest: pr.id, trigger, limit: id.limit });
+      return id;
+    }
+    this.#log("run.queued", { run: id, pullRequest: pr.id, head: pr.headSha, trigger });
+    const current = this.#current;
+    if (current?.pullRequestId === pr.id && current.headSha !== pr.headSha && !current.stopping) {
+      current.stopping = "replaced";
+      current.controller.abort();
+    }
+    this.#kick();
+    return id;
+  }
+
+  /** The transaction of `#enqueue`. @throws LimitReachedError, which rolls it back */
+  #insert(pr: PullRequestRow, trigger: TriageTrigger, login: string): number {
+    return this.#db.transaction((tx): number => {
       tx.update(triageRuns)
         .set({ status: "superseded", finishedAt: this.#now() })
         .where(
@@ -334,7 +359,7 @@ export class TriageQueue {
         return active.id;
       }
       const refused = this.#limit(login, trigger);
-      if (refused) return refused;
+      if (refused) throw new LimitReachedError(refused);
       const agent = this.#provider();
       return tx
         .insert(triageRuns)
@@ -351,18 +376,6 @@ export class TriageQueue {
         .returning({ id: triageRuns.id })
         .get().id;
     });
-    if (typeof id !== "number") {
-      this.#log("run.refused", { pullRequest: pr.id, trigger, limit: id.limit });
-      return id;
-    }
-    this.#log("run.queued", { run: id, pullRequest: pr.id, head: pr.headSha, trigger });
-    const current = this.#current;
-    if (current?.pullRequestId === pr.id && current.headSha !== pr.headSha && !current.stopping) {
-      current.stopping = "replaced";
-      current.controller.abort();
-    }
-    this.#kick();
-    return id;
   }
 
   // -------------------------------------------------------------------------
@@ -380,9 +393,35 @@ export class TriageQueue {
       .get();
   }
 
+  /** The limit that keeps a queued run from starting: the day's money, spent while it waited. */
+  #startRefused(trigger: TriageTrigger): LimitReached | null {
+    const limits = this.#options.limits;
+    return limits ? startRefused(this.#db, limits, trigger, this.#now()) : null;
+  }
+
   #kick(): void {
     if (this.disabled || !this.#started || this.#closed || this.#current) return;
-    const next = this.#nextRow();
+    let next = this.#nextRow();
+    let refused: LimitReached | null;
+    while (next && (refused = this.#startRefused(next.run.trigger))) {
+      this.#db
+        .update(triageRuns)
+        .set({
+          status: "failed",
+          failureKind: "usage-limit",
+          error: refused.message,
+          finishedAt: this.#now(),
+        })
+        .where(eq(triageRuns.id, next.run.id))
+        .run();
+      this.#log("run.refused", {
+        run: next.run.id,
+        pullRequest: next.pr.id,
+        trigger: next.run.trigger,
+        limit: refused.limit,
+      });
+      next = this.#nextRow();
+    }
     if (!next) {
       for (const resolve of this.#idle.splice(0)) resolve();
       return;

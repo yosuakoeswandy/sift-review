@@ -594,6 +594,8 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
               startedAt: roundStart,
             },
       );
+      // Set before the round: the run counts toward the day's limits once its agent may have run.
+      timings.agent ??= 0;
       const result: RoundResult = await session.send(text);
       state.model ??= result.model;
       // Claude Code reports the session's totals after each round.

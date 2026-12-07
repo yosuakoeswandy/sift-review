@@ -706,6 +706,94 @@ describe("the limits of a day", () => {
     );
   });
 
+  it("start no waiting run once the money of the day is spent", async () => {
+    limited({ usdPerDay: 0.02 });
+    // Three runs queued while nothing is spent yet; each costs a cent.
+    behaviour.set(88, [held(88)]);
+    await ask(88);
+    await until(() => expect(running()).toBeDefined());
+    await ask(89);
+    await ask(90);
+    expect(runs().map((run) => run.status)).toEqual(["running", "queued", "queued"]);
+    gates.get(88)?.open();
+    await queue.idle();
+    expect(runs(88)[0]?.status).toBe("succeeded");
+    expect(runs(89)[0]?.status).toBe("succeeded");
+    expect(runs(90)[0]).toMatchObject({
+      status: "failed",
+      failureKind: "usage-limit",
+      error:
+        "This Sift has spent $0.02 on runs today, and its limit is $0.02 a day, so it starts no more today. It starts runs again at 00:00 UTC, in 5 hours.",
+    });
+    expect(agent.started).toEqual([88, 89]);
+  });
+
+  it("leave a waiting run of an older head in place when a new one is refused", async () => {
+    // Not started, so what is asked for waits.
+    queue = makeQueue({ limits: { ...NONE, usdPerDay: 1 }, now: () => now });
+    await ask(89);
+    // Then a run of another pull request spends the day's money.
+    know(88);
+    store.db
+      .insert(schema.triageRuns)
+      .values({
+        pullRequestId: prRow(88).id,
+        headSha: HEAD,
+        status: "succeeded",
+        requestedBy: "dnovak",
+        provider: "claude",
+        usage: { costUsd: 1 },
+        timings: { agent: 1 },
+        startedAt: now,
+        finishedAt: now,
+      })
+      .run();
+    setHead(89, "f".repeat(40));
+    await expect(ask(89)).rejects.toThrow(/its limit is \$1.00 a day/);
+    expect(runs(89).map((run) => [run.headSha, run.status])).toEqual([[HEAD, "queued"]]);
+  });
+
+  it("try one automatic run a refresh once a limit refuses them", async () => {
+    const lines: string[] = [];
+    queue = makeQueue({
+      limits: { ...NONE, runsPerDay: 1 },
+      now: () => now,
+      log: (event) => lines.push(event),
+    });
+    queue.start();
+    await done(88);
+    config.triage.auto = true;
+    know(89, 90, 91);
+    for (const number of [89, 90, 91]) {
+      store.db
+        .insert(schema.inboxEntries)
+        .values({
+          userLogin: "dnovak",
+          pullRequestId: prRow(number).id,
+          authored: false,
+          reviewRequested: true,
+          assigned: false,
+        })
+        .run();
+    }
+    await queue.refreshed("dnovak");
+    expect(lines.filter((line) => line === "run.refused")).toHaveLength(1);
+  });
+
+  it("count a run whose agent started, even when its round failed unexpectedly", async () => {
+    limited({ runsPerDay: 1 });
+    behaviour.set(88, [
+      {
+        onStart: () => {
+          throw new Error("The tool's process could not be watched.");
+        },
+      },
+    ]);
+    await done(88);
+    expect(runs(88)[0]).toMatchObject({ status: "failed", failureKind: "agent-error" });
+    await expect(ask(89)).rejects.toThrow(/limit of 1 run a day/);
+  });
+
   it("do not count a run that ended before its agent started, and join a run that waits", async () => {
     limited({ runsPerDay: 1 });
     behaviour.set(88, [held(88)]);

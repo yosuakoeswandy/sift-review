@@ -14,6 +14,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -89,6 +90,9 @@ export function backupDatabase(dataDir: string, target: string): void {
     throw new BackupError(`${target} already exists. Name a file that does not.`);
   }
   mkdirSync(dirname(target), { recursive: true });
+  // It holds private repository data: readable by its owner only. SQLite
+  // writes into an empty file that is already there, keeping its mode.
+  writeFileSync(target, "", { flag: "wx", mode: 0o600 });
   const db = new Database(source, { readonly: true, fileMustExist: true });
   try {
     db.prepare("VACUUM INTO ?").run(target);
