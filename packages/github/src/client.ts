@@ -64,6 +64,8 @@ export interface PullRequestFull {
   viewedFiles: string[];
   /** The viewer's own unsubmitted review, started on GitHub. */
   pendingReview: { url: string } | null;
+  /** Parts GitHub withheld because the token may not read them: "commits" (and with them the checks). */
+  withheld: string[];
 }
 
 /** Where a comment goes: lines of one side, or with `line` null the file as a whole. */
@@ -153,7 +155,15 @@ export interface GitHubClient {
 export interface ClientOptions {
   /** Replaces the global fetch, for tests. */
   fetch?: typeof fetch;
+  /**
+   * What kind of token it is: a person's own ("personal", from `gh` or
+   * GITHUB_TOKEN), or a user token of Sift's GitHub App ("app"). It decides
+   * what a refusal tells the person to change.
+   */
+  tokenKind?: TokenKind;
 }
+
+export type TokenKind = "personal" | "app";
 
 /** Pull requests per search. A longer inbox is not one anybody reads. */
 const MAX_SEARCH_RESULTS = 300;
@@ -167,6 +177,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 
 export function createGitHubClient(token: string, options: ClientOptions = {}): GitHubClient {
   const doFetch = options.fetch ?? fetch;
+  const tokenKind = options.tokenKind ?? "personal";
   const octokit = new Octokit({
     auth: token,
     userAgent: "sift",
@@ -242,7 +253,7 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
   /** A request of a write. What GitHub refuses is said in words that fit a write. */
   function refused<T>(request: Promise<T>): Promise<T> {
     return request.catch((error: unknown) => {
-      throw writeRefusal(error);
+      throw writeRefusal(error, tokenKind);
     });
   }
 
@@ -474,6 +485,7 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
           .filter((file) => file.viewerViewedState === "VIEWED")
           .map((file) => file.path),
         pendingReview: present(pr.pendingReview?.nodes)[0] ?? null,
+        withheld: pr.allCommits === null ? ["commits"] : [],
       };
     },
 
@@ -482,7 +494,7 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
         result: { pullRequest: { id: string } | null } | null;
       }>(viewed ? q.MARK_FILE_VIEWED : q.UNMARK_FILE_VIEWED, { pullRequestId, path }).catch(
         (error: unknown) => {
-          throw viewedRefusal(error);
+          throw viewedRefusal(error, tokenKind);
         },
       );
       if (!data.result?.pullRequest) {
@@ -621,33 +633,32 @@ function orNotFound(error: unknown, replacement: GitHubError): GitHubError {
 }
 
 /** What a person needs to know when GitHub refuses to change a file's viewed mark. */
-function viewedRefusal(error: unknown): GitHubError {
+function viewedRefusal(error: unknown, tokenKind: TokenKind = "personal"): GitHubError {
   const problem = toGitHubError(error);
   if (problem.kind !== "forbidden") return problem;
-  return new GitHubError(
-    "forbidden",
-    "GitHub did not let your token mark files as viewed. A classic token needs the repo scope " +
-      "(public_repo is enough for public repositories; with gh, run `gh auth refresh -s repo`); " +
-      "a fine-grained token needs Pull requests: read and write on this repository.",
-    { status: problem.status },
-  );
+  return new GitHubError("forbidden", refusal("mark files as viewed", tokenKind), {
+    status: problem.status,
+  });
+}
+
+/** Why GitHub refused a write, and what to change, for the kind of token. */
+function refusal(what: string, tokenKind: TokenKind): string {
+  return tokenKind === "app"
+    ? `GitHub did not let Sift ${what} for you. Sift's GitHub App needs the permission Pull requests: read and write on this repository: whoever installed the App can grant it in the App's settings on GitHub.`
+    : `GitHub did not let your token ${what}. A classic token needs the repo scope ` +
+        "(public_repo is enough for public repositories; with gh, run `gh auth refresh -s repo`); " +
+        "a fine-grained token needs Pull requests: read and write on this repository.";
 }
 
 /** What a person needs to know when GitHub refuses a comment or a review. */
-export function writeRefusal(error: unknown): GitHubError {
+export function writeRefusal(error: unknown, tokenKind: TokenKind = "personal"): GitHubError {
   const problem = toGitHubError(error);
   const { status } = problem;
   // GitHub's reason of a refused REST request is in the error's own message.
   const said = error instanceof RequestError ? restReason(error) : null;
   const message = said ?? problem.message;
   if (problem.kind === "forbidden") {
-    return new GitHubError(
-      "forbidden",
-      "GitHub did not let your token comment or review. A classic token needs the repo scope " +
-        "(public_repo is enough for public repositories; with gh, run `gh auth refresh -s repo`); " +
-        "a fine-grained token needs Pull requests: read and write on this repository.",
-      { status },
-    );
+    return new GitHubError("forbidden", refusal("comment or review", tokenKind), { status });
   }
   // GitHub says these in its own words only; it gives them no error type of their own.
   if (/pending review/i.test(message)) return writeProblem("pending-review", { status });

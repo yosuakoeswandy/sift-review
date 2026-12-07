@@ -14,7 +14,7 @@ import {
   type PullRequestSnapshot,
 } from "@sift/github";
 import { commentLines } from "../src/comment-lines.ts";
-import { GitHubAccess } from "../src/github-access.ts";
+import { TokenAccess, type GitHubAccess } from "../src/github-access.ts";
 import { memoryWrites } from "../src/memory-writes.ts";
 
 export const user = (login: string): UserRef => ({ login, avatarUrl: null });
@@ -115,6 +115,7 @@ export class FakeGitHub implements GitHubClient {
       threads,
       viewedFiles: [...this.#viewedOf(snapshot.nodeId)],
       pendingReview: this.pendingReview,
+      withheld: [],
       ...this.fullOver,
     };
   }
@@ -245,7 +246,7 @@ export function fakeAccess(): FakeSetup {
   let token: string | null = "token";
   let time = Date.parse("2026-12-01T12:00:00Z");
   const now = () => time;
-  const access = new GitHubAccess({
+  const access = new TokenAccess({
     findToken: () =>
       token === null
         ? Promise.reject(new GitHubError("auth", "No token."))
@@ -263,7 +264,7 @@ export function fakeAccess(): FakeSetup {
   };
 }
 
-function proxy(github: FakeGitHub): GitHubClient {
+export function proxy(github: FakeGitHub): GitHubClient {
   return {
     viewer: () => github.viewer(),
     involvedPullRequests: () => github.involvedPullRequests(),

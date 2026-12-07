@@ -20,7 +20,8 @@
     "sift": "node apps/cli/bin/sift.js",
     "sift-validate": "node packages/validator/bin/sift-validate.js",
     "sift-annotate": "node packages/validator/bin/sift-annotate.js",
-    "dummy-pr": "node scripts/dummy-pr.ts"
+    "dummy-pr": "node scripts/dummy-pr.ts",
+    "github-app": "node scripts/github-app.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

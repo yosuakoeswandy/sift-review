@@ -19,6 +19,13 @@ export const COPILOT_DEFAULT_MODEL = "claude-haiku-5.5";
 export interface CopilotOptions {
   command?: string;
   env?: NodeJS.ProcessEnv;
+  /**
+   * A token for each round, in place of the person's own login: on a shared
+   * Sift, an installation token of its GitHub App on an organization, which
+   * that organization's Copilot pays for. GitHub documents this for the
+   * Copilot SDK, not for the CLI; nobody has tried it.
+   */
+  githubToken?: () => Promise<string>;
 }
 
 /** Where the Copilot CLI finds its login and its host. */
@@ -37,7 +44,7 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
     tested: false,
     defaultModel: COPILOT_DEFAULT_MODEL,
     toolMode: "commands",
-    credential: "login",
+    credential: options.githubToken ? "organization" : "login",
 
     async check(): Promise<CheckResult> {
       const version = await capture(command, ["--version"], env);
@@ -74,11 +81,32 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
           const logFile = join(session.logDir, `round-${round}.jsonl`);
           round++;
           const events: Record<string, unknown>[] = [];
+          let roundEnv: Record<string, string> = env;
+          if (options.githubToken) {
+            try {
+              // An installation token lives an hour: a fresh one per round.
+              roundEnv = { ...env, COPILOT_GITHUB_TOKEN: await options.githubToken() };
+            } catch (error) {
+              return {
+                sessionId: id,
+                model: null,
+                usage: null,
+                apiUsage: null,
+                denied: [],
+                durationMs: 0,
+                failure: {
+                  kind: "github",
+                  message: `Sift could not get a token for Copilot from its GitHub App: ${error instanceof Error ? error.message : String(error)}`,
+                },
+                text: null,
+              };
+            }
+          }
           const spawned = await spawnLogged({
             command,
             args: copilotArgs(session, id, prompt),
             cwd: session.cwd,
-            env,
+            env: roundEnv,
             stdin: "",
             logFile,
             signal: session.signal,

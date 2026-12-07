@@ -8,7 +8,7 @@ import type { Attention, Triage, TriageRunStatus } from "@sift/api-types";
 import { eq } from "drizzle-orm";
 import type { Db } from "./db/open.ts";
 import { decisionResponses, diffs, reviewMarks, triageRuns, triages } from "./db/schema.ts";
-import { GitHubAccess } from "./github-access.ts";
+import { TokenAccess, type GitHubAccess } from "./github-access.ts";
 import { dataPaths, resolveDataDir } from "./paths.ts";
 import { saveSnapshot, type PullRequestRow } from "./pull-request-store.ts";
 import {
@@ -71,7 +71,7 @@ export async function startSample(options: SampleOptions = {}): Promise<Running>
 /** The stand-in for GitHub, with a made-up token. */
 export function sampleAccess(): GitHubAccess {
   const client = createSampleClient();
-  return new GitHubAccess({
+  return new TokenAccess({
     findToken: () => Promise.resolve({ token: "sample", source: "gh" }),
     createClient: () => client,
   });

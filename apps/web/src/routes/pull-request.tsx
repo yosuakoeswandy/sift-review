@@ -157,6 +157,13 @@ function PullRequestFrame({
           {problem} This page is from {relativeTime(pr.fetchedAt)}.
         </Notice>
       )}
+      {session?.mode === "server" && pr.withheld.includes("commits") && (
+        <Notice>
+          GitHub did not let Sift read this pull request's commits, so commits and checks are
+          missing. Sift's GitHub App needs Contents: read, Checks: read and Commit statuses: read on
+          this repository; whoever installed the App can grant them in its settings on GitHub.
+        </Notice>
+      )}
       <div className="flex flex-wrap items-center gap-x-5 border-b">
         <nav aria-label="Pull request" className="flex flex-wrap gap-x-5">
           <TabLink params={params} icon={List}>

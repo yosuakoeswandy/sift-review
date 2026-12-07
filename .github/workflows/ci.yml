@@ -79,13 +79,13 @@ jobs:
           docker stop sift
           docker logs sift
 
-      - name: It refuses to start without its secrets, and with a public address
+      - name: It refuses to start without its sign-in settings, and with a plain-HTTP public address
         run: |
           set +e
           docker run --rm sift:ci 2> missing.txt; code=$?
           cat missing.txt
-          [ "$code" = 1 ] && grep -q '^GITHUB_TOKEN is not set' missing.txt || exit 1
-          docker run --rm -e GITHUB_TOKEN=x -e ANTHROPIC_API_KEY=x \
-            -e SIFT_PUBLIC_URL=https://sift.example.com sift:ci 2> public.txt; code=$?
+          [ "$code" = 1 ] && grep -q '^SIFT_GITHUB_APP_ID is not set' missing.txt || exit 1
+          grep -q '^SIFT_ENCRYPTION_KEY is not set' missing.txt || exit 1
+          docker run --rm -e SIFT_PUBLIC_URL=http://sift.example.com sift:ci 2> public.txt; code=$?
           cat public.txt
-          [ "$code" = 1 ] && grep -q '^SIFT_PUBLIC_URL must be a loopback address' public.txt || exit 1
+          [ "$code" = 1 ] && grep -q '^SIFT_PUBLIC_URL must start with https://' public.txt || exit 1

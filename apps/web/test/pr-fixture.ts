@@ -107,6 +107,7 @@ export function prOf(over: Partial<PrDetail> = {}): PrDetail {
     triage: triageOf(),
     liveDiff: null,
     liveDiffError: null,
+    withheld: [],
     fetchedAt: "2026-11-24T15:52:00Z",
     ...over,
   };

@@ -160,6 +160,7 @@ export class PullRequestDetails {
         triage,
         liveDiff,
         liveDiffError,
+        withheld: pr.withheld,
         fetchedAt: new Date(live.at).toISOString(),
       };
     });

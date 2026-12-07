@@ -572,6 +572,11 @@ export interface PrDetail {
   liveDiff: PrDiff | null;
   /** Why `liveDiff` is needed but missing; null otherwise. */
   liveDiffError: string | null;
+  /**
+   * Parts GitHub withheld because the token may not read them, such as
+   * "commits" (and with them the checks). Empty when nothing was withheld.
+   */
+  withheld: string[];
   /** When the GitHub part of this response was read. */
   fetchedAt: IsoDateTime;
 }
@@ -581,9 +586,10 @@ export interface PrDetail {
 
 /** An active run with the pull request it is for. */
 export interface QueuedRun {
-  repo: RepoRef;
-  number: number;
-  title: string;
+  /** Null, with `number` and `title`, for a run of a repository the person cannot read: "another run". */
+  repo: RepoRef | null;
+  number: number | null;
+  title: string | null;
   run: TriageRun;
 }
 
@@ -616,8 +622,8 @@ export interface SettingsResponse {
   configFile: string | null;
   /** The name of each setting where it is changed: a key of config.json or an environment variable. */
   names: { provider: string; model: string; autoTriage: string; timeoutMinutes: string };
-  /** What pays for the model: the person's login to the tool, or the deployment's API key. */
-  credential: "login" | "api-key";
+  /** What pays for the model: the person's login to the tool, the deployment's API key, or an organization's Copilot through Sift's GitHub App. */
+  credential: "login" | "api-key" | "organization";
   provider: AgentProviderName;
   /** The tool's name as people know it. */
   providerLabel: string;
@@ -634,6 +640,25 @@ export interface SettingsResponse {
   check: ProviderCheck | null;
   /** Why Sift starts no runs, such as sample data; null when it does. */
   triageDisabled: string | null;
+  /**
+   * The signed-in person's own settings, which they change on the page. Null
+   * when Sift runs for one person, whose settings are all in `source`.
+   */
+  personal: PersonalSettings | null;
+}
+
+/** What one person sets for themselves on a shared Sift. */
+export interface PersonalSettings {
+  /**
+   * Triage the pull requests that request this person's review. Only offered
+   * when the deployment turns automatic triage on; null when it is off.
+   */
+  autoTriage: boolean | null;
+}
+
+/** PUT /api/settings/personal */
+export interface PersonalSettingsInput {
+  autoTriage: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -646,8 +671,8 @@ export interface HealthResponse {
   version: string;
   database: {
     status: "ok" | "error";
-    /** Absolute path of the SQLite file. */
-    path: string;
+    /** Absolute path of the SQLite file; null on a shared Sift, which names no path. */
+    path: string | null;
     /** Number of migrations applied to it. */
     migrations: number;
     /** Set when status is "error". */
@@ -658,8 +683,22 @@ export interface HealthResponse {
 /** GET /api/session: whose token Sift uses. */
 export interface SessionResponse {
   viewer: UserRef | null;
-  /** Where the token comes from; null when there is no viewer and for sample data. */
-  tokenSource: "gh" | "GITHUB_TOKEN" | null;
+  /**
+   * Where the token comes from: the `gh` login or GITHUB_TOKEN of one
+   * person's Sift, or a sign-in through Sift's GitHub App on a shared one.
+   * Null when there is no viewer and for sample data.
+   */
+  tokenSource: "gh" | "GITHUB_TOKEN" | "sign-in" | null;
+  /** "local" for one person's Sift; "server" for a shared one that people sign in to. */
+  mode: "local" | "server";
+  /**
+   * On a shared Sift: the accounts that installed Sift's GitHub App where this
+   * person can read something. Private repositories elsewhere are invisible to it.
+   * Null on one person's Sift.
+   */
+  installations: { account: string; type: "User" | "Organization" }[] | null;
+  /** Where to install the App on more accounts; null on one person's Sift. */
+  installUrl: string | null;
   /** True for `sift --sample`: everything shown is made up, and the viewer is not the person. */
   sample: boolean;
   /** Why there is no viewer; null when there is one. */
@@ -677,6 +716,8 @@ export type ApiErrorCode =
   | "github-own-pull-request"
   /** The person has an unsubmitted review on GitHub, and GitHub allows one. */
   | "github-pending-review"
+  /** On a shared Sift: there is no session, or it ended. Sign in again. */
+  | "signed-out"
   /** No token, or GitHub does not accept it. */
   | "github-auth"
   /** The token may not read this, for example because it lacks a scope or an SSO approval. */

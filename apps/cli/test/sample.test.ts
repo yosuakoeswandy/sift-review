@@ -61,6 +61,9 @@ describe("sample mode", () => {
     expect(session).toEqual({
       viewer: { login: "dnovak", avatarUrl: null },
       tokenSource: null,
+      mode: "local",
+      installations: null,
+      installUrl: null,
       sample: true,
       problem: null,
     });

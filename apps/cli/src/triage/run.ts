@@ -275,10 +275,12 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     progress({ phase: "reading" });
     let full: PullRequestFull;
     let login: string;
+    let app = false;
     try {
-      ({ full, login } = await deps.github.use(async (session) => ({
+      ({ full, login, app } = await deps.github.use(async (session) => ({
         full: await session.client.pullRequest(request.owner, request.name, request.number),
         login: session.viewer.login,
+        app: session.tokenSource === "sign-in",
       })));
     } catch (error) {
       if (error instanceof GitHubError) return fail({ kind: "github", message: error.message });
@@ -385,7 +387,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       clone = fetched.clone;
     } catch (error) {
       if (signal.aborted) return fail(stopFailure());
-      if (error instanceof GitError) return fail(gitFailure(error, request));
+      if (error instanceof GitError) return fail(gitFailure(error, request, app));
       throw error;
     }
     db.update(repos).set({ clonePath: fetched.clone }).where(eq(repos.id, pr.repoId)).run();
@@ -421,7 +423,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       );
     } catch (error) {
       if (signal.aborted) return fail(stopFailure());
-      if (error instanceof GitError) return fail(gitFailure(error, request));
+      if (error instanceof GitError) return fail(gitFailure(error, request, app));
       throw error;
     }
     const parsed = parseDiff(diffText);
@@ -465,7 +467,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       await addWorktree(fetched.clone, dirs.checkout, headSha, remote, signal);
     } catch (error) {
       if (signal.aborted) return fail(stopFailure());
-      if (error instanceof GitError) return fail(gitFailure(error, request));
+      if (error instanceof GitError) return fail(gitFailure(error, request, app));
       throw error;
     }
     const promptPaths = {
@@ -665,13 +667,20 @@ function withApiUsage(usage: Usage | null, api: ApiUsage): Usage {
   return { ...base, raw: { ...base.raw, api } };
 }
 
-function gitFailure(error: GitError, target: TriageTarget): AgentFailure {
+function gitFailure(error: GitError, target: TriageTarget, app: boolean): AgentFailure {
   const repo = `${target.owner}/${target.name}`;
   const toolMessage = error.stderr
     .split("\n")
     .filter((l) => l.trim() && !l.startsWith("hint:"))
     .slice(-3)
     .join("\n");
+  if (error.kind === "access" && app) {
+    return {
+      kind: "git",
+      message: `Git could not read ${repo} with a token of Sift's GitHub App. The App needs Contents: read on this repository; whoever installed it can grant that in the App's settings on GitHub.`,
+      toolMessage,
+    };
+  }
   if (error.kind === "access") {
     return {
       kind: "git",

@@ -3,11 +3,14 @@
 // so a person's edits are safe. `sift serve` reads its environment and writes
 // nothing. Both give the same Config to the rest of the code.
 
+import { createPrivateKey } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { CLAUDE_DEFAULT_MODEL } from "@sift/agent";
 import { z } from "zod";
+import type { AppSettings } from "./auth/github-app.ts";
+import { parseEncryptionKey } from "./auth/secrets.ts";
 import type { DataPaths } from "./paths.ts";
 
 /** 7438 spells SIFT on a phone keypad. */
@@ -122,6 +125,17 @@ export function settingNames(origin: SettingsOrigin): SettingNames {
   return origin.source === "file" ? FILE_SETTING_NAMES : ENV_SETTING_NAMES;
 }
 
+/** How people sign in to a shared Sift, and who may. */
+export interface SignInSettings {
+  app: AppSettings;
+  /** Encrypts the tokens Sift stores. 32 bytes. */
+  encryptionKey: Buffer;
+  /** GitHub logins that may sign in, lower case. */
+  allowedUsers: string[];
+  /** Organizations whose people may sign in, lower case. */
+  allowedOrgs: string[];
+}
+
 export interface ServerSettings {
   config: Config;
   dataDir: string;
@@ -132,8 +146,8 @@ export interface ServerSettings {
   /** Refresh the inbox in the background. */
   poll: boolean;
   /** Null only in sample mode. */
-  githubToken: string | null;
-  /** Null only in sample mode. */
+  signIn: SignInSettings | null;
+  /** The Anthropic API key; null in sample mode and with the Copilot provider. */
   apiKey: string | null;
 }
 
@@ -144,19 +158,52 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
   {
     name: "SIFT_LISTEN_ADDRESS",
     value: "127.0.0.1",
-    about: "Address to listen on: a loopback address, or 0.0.0.0 inside the container image",
+    about: "Address to listen on, such as 0.0.0.0 for every address",
   },
   {
     name: "SIFT_CONTAINER",
     value: "unset; 1 in the image",
-    about: "Says Sift runs in its container image, which allows SIFT_LISTEN_ADDRESS=0.0.0.0",
+    about: "Says Sift runs in its container image, which allows --sample on 0.0.0.0",
   },
   {
     name: "SIFT_PUBLIC_URL",
     value: "http://localhost:<port>",
-    about: "The address people open. Must be a loopback address",
+    about: "The address people open: https://, or http:// on a loopback address",
   },
-  { name: "SIFT_AGENT_PROVIDER", value: "claude", about: "The agent tool. Only claude" },
+  { name: "SIFT_GITHUB_APP_ID", value: "required", about: "The id of Sift's GitHub App" },
+  { name: "SIFT_GITHUB_APP_CLIENT_ID", value: "required", about: "The App's client id" },
+  { name: "SIFT_GITHUB_APP_CLIENT_SECRET", value: "required", about: "The App's client secret" },
+  {
+    name: "SIFT_GITHUB_APP_PRIVATE_KEY",
+    value: "required, or the _FILE variable",
+    about: "The App's private key (PEM)",
+  },
+  {
+    name: "SIFT_GITHUB_APP_PRIVATE_KEY_FILE",
+    value: "unset",
+    about: "A file holding the App's private key, in place of the variable",
+  },
+  {
+    name: "SIFT_ENCRYPTION_KEY",
+    value: "required",
+    about: "32 random bytes, base64 (openssl rand -base64 32), that encrypt stored tokens",
+  },
+  {
+    name: "SIFT_ALLOWED_USERS",
+    value: "unset",
+    about: "GitHub logins that may sign in, separated by commas",
+  },
+  {
+    name: "SIFT_ALLOWED_ORGS",
+    value: "unset",
+    about:
+      "Organizations whose people may sign in, separated by commas. One of the two lists is required",
+  },
+  {
+    name: "SIFT_AGENT_PROVIDER",
+    value: "claude",
+    about: "The agent tool: claude, or copilot billed to an organization (untested)",
+  },
   { name: "SIFT_AGENT_MODEL", value: CLAUDE_DEFAULT_MODEL, about: "The model each run uses" },
   { name: "SIFT_TRIAGE_AUTO", value: "false", about: "Triage pull requests that request review" },
   { name: "SIFT_TRIAGE_TIMEOUT_MINUTES", value: "20", about: "Time limit of one run" },
@@ -165,8 +212,11 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
     value: "3",
     about: "Minutes between inbox refreshes; 0 for none",
   },
-  { name: "GITHUB_TOKEN", value: "required", about: "The GitHub token Sift acts with" },
-  { name: "ANTHROPIC_API_KEY", value: "required", about: "The API key that pays for runs" },
+  {
+    name: "ANTHROPIC_API_KEY",
+    value: "required with claude",
+    about: "The API key that pays for runs",
+  },
 ];
 
 const LOOPBACK_V4 = /^127(?:\.\d{1,3}){3}$/;
@@ -231,24 +281,25 @@ export function serverSettingsFromEnv(
 
   const port = number("SIFT_PORT", DEFAULT_PORT, 0, 65535, true);
 
-  // Server mode has no sign-in: whoever reaches the port acts with GITHUB_TOKEN.
-  // Only a loopback address, or every address inside the container image,
-  // whose port is published on the host's loopback address.
+  const sample = options.sample === true;
+  // The sample has no sign-in and nothing private. A loopback address, or
+  // every address inside the container image, whose port is published on the
+  // host's loopback address. With sign-in, any address.
   const listenAddress = read("SIFT_LISTEN_ADDRESS") ?? "127.0.0.1";
   const inContainer = read("SIFT_CONTAINER") === "1";
   if (isIP(listenAddress) === 0) {
     problems.push(
       `SIFT_LISTEN_ADDRESS must be an IP address, such as 127.0.0.1 (got "${listenAddress}").`,
     );
-  } else if (isWildcardAddress(listenAddress)) {
+  } else if (sample && isWildcardAddress(listenAddress)) {
     if (!inContainer) {
       problems.push(
-        `SIFT_LISTEN_ADDRESS can be ${listenAddress} only inside Sift's container image: anywhere else it lets every machine on the network act with GITHUB_TOKEN, because server mode has no sign-in. Use 127.0.0.1.`,
+        `SIFT_LISTEN_ADDRESS can be ${listenAddress} with --sample only inside Sift's container image. Use 127.0.0.1.`,
       );
     }
-  } else if (!isLoopbackAddress(listenAddress)) {
+  } else if (sample && !isLoopbackAddress(listenAddress)) {
     problems.push(
-      `SIFT_LISTEN_ADDRESS must be a loopback address such as 127.0.0.1, because server mode has no sign-in (got "${listenAddress}").`,
+      `SIFT_LISTEN_ADDRESS must be a loopback address such as 127.0.0.1 with --sample (got "${listenAddress}").`,
     );
   }
 
@@ -262,9 +313,13 @@ export function serverSettingsFromEnv(
       problems.push(
         `SIFT_PUBLIC_URL must be an address without a path, such as http://localhost:${port} (got "${publicRaw}").`,
       );
-    } else if (!isLoopbackHost(parsed.hostname)) {
+    } else if (sample && !isLoopbackHost(parsed.hostname)) {
       problems.push(
-        `SIFT_PUBLIC_URL must be a loopback address, such as http://localhost:${port}: server mode has no sign-in, so it must not be reachable from other machines (got "${publicRaw}").`,
+        `SIFT_PUBLIC_URL must be a loopback address, such as http://localhost:${port}, with --sample (got "${publicRaw}").`,
+      );
+    } else if (parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname)) {
+      problems.push(
+        `SIFT_PUBLIC_URL must start with https:// unless it is a loopback address: the sign-in cookie is only sent over HTTPS (got "${publicRaw}").`,
       );
     } else {
       publicUrl = parsed;
@@ -273,14 +328,12 @@ export function serverSettingsFromEnv(
     problems.push(`SIFT_PUBLIC_URL is not an address (got "${publicRaw}").`);
   }
 
-  const provider = read("SIFT_AGENT_PROVIDER") ?? "claude";
-  if (provider === "copilot") {
-    problems.push(
-      "SIFT_AGENT_PROVIDER cannot be copilot in server mode: the Copilot CLI would run on one person's own login. Use claude.",
-    );
-  } else if (provider !== "claude") {
-    problems.push(`SIFT_AGENT_PROVIDER must be claude (got "${provider}").`);
-  }
+  const signIn = sample ? null : signInFromEnv(read, problems);
+
+  const providerRaw = read("SIFT_AGENT_PROVIDER") ?? "claude";
+  let provider: "claude" | "copilot" = "claude";
+  if (providerRaw === "claude" || providerRaw === "copilot") provider = providerRaw;
+  else problems.push(`SIFT_AGENT_PROVIDER must be claude or copilot (got "${providerRaw}").`);
 
   const model = read("SIFT_AGENT_MODEL") ?? null;
   if (model !== null && !/^[\w.:@/-]+$/.test(model)) {
@@ -306,15 +359,9 @@ export function serverSettingsFromEnv(
     );
   }
 
-  const githubToken = read("GITHUB_TOKEN") ?? null;
-  const apiKey = read("ANTHROPIC_API_KEY") ?? null;
-  if (!options.sample) {
-    if (githubToken === null) {
-      problems.push("GITHUB_TOKEN is not set: Sift reads and writes GitHub with this token.");
-    }
-    if (apiKey === null) {
-      problems.push("ANTHROPIC_API_KEY is not set: triage runs are paid for with this key.");
-    }
+  const apiKey = provider === "claude" ? (read("ANTHROPIC_API_KEY") ?? null) : null;
+  if (!sample && provider === "claude" && apiKey === null) {
+    problems.push("ANTHROPIC_API_KEY is not set: triage runs are paid for with this key.");
   }
 
   if (problems.length > 0) throw new ConfigError(problems.join("\n"));
@@ -323,7 +370,7 @@ export function serverSettingsFromEnv(
     port,
     openBrowser: false,
     sync: { intervalMinutes: Math.max(interval, 1) },
-    agent: { provider: "claude", model },
+    agent: { provider, model },
     triage: { auto, timeoutMinutes },
   });
   return {
@@ -332,7 +379,100 @@ export function serverSettingsFromEnv(
     listenAddress,
     publicUrl,
     poll: interval > 0,
-    githubToken,
+    signIn,
     apiKey,
+  };
+}
+
+/** A comma-separated list of GitHub names, lower case. */
+function names(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((one) => one.trim().toLowerCase())
+    .filter((one) => one.length > 0);
+}
+
+const GITHUB_NAME = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
+
+/** The GitHub App and who may sign in, adding a sentence to `problems` for each one wrong. */
+function signInFromEnv(
+  read: (name: string) => string | undefined,
+  problems: string[],
+): SignInSettings | null {
+  const before = problems.length;
+  const required = (name: string, what: string): string => {
+    const value = read(name);
+    if (value === undefined) problems.push(`${name} is not set: ${what}.`);
+    return value ?? "";
+  };
+  const appId = required("SIFT_GITHUB_APP_ID", "the id of Sift's GitHub App, on its settings page");
+  if (appId && !/^\d+$/.test(appId)) {
+    problems.push(`SIFT_GITHUB_APP_ID must be the App's number (got "${appId}").`);
+  }
+  const clientId = required("SIFT_GITHUB_APP_CLIENT_ID", "the App's client id, for signing in");
+  const clientSecret = required(
+    "SIFT_GITHUB_APP_CLIENT_SECRET",
+    "a client secret of the App, for signing in",
+  );
+
+  let privateKey = read("SIFT_GITHUB_APP_PRIVATE_KEY")?.replace(/\\n/g, "\n");
+  const keyFile = read("SIFT_GITHUB_APP_PRIVATE_KEY_FILE");
+  if (privateKey === undefined && keyFile !== undefined) {
+    try {
+      privateKey = readFileSync(keyFile, "utf8");
+    } catch {
+      problems.push(
+        `SIFT_GITHUB_APP_PRIVATE_KEY_FILE names a file Sift cannot read ("${keyFile}").`,
+      );
+    }
+  } else if (privateKey === undefined) {
+    problems.push(
+      "SIFT_GITHUB_APP_PRIVATE_KEY is not set: the App's private key (PEM), or name its file in SIFT_GITHUB_APP_PRIVATE_KEY_FILE.",
+    );
+  }
+  if (privateKey !== undefined) {
+    try {
+      createPrivateKey(privateKey);
+    } catch {
+      problems.push(
+        `${read("SIFT_GITHUB_APP_PRIVATE_KEY") !== undefined ? "SIFT_GITHUB_APP_PRIVATE_KEY" : "SIFT_GITHUB_APP_PRIVATE_KEY_FILE"} is not a private key in PEM, as GitHub gives it.`,
+      );
+    }
+  }
+
+  const keyText = required(
+    "SIFT_ENCRYPTION_KEY",
+    "32 random bytes that encrypt the tokens Sift stores; make one with `openssl rand -base64 32`",
+  );
+  const encryptionKey = keyText ? parseEncryptionKey(keyText) : null;
+  if (keyText && !encryptionKey) {
+    problems.push(
+      "SIFT_ENCRYPTION_KEY must be 32 bytes as base64 or as 64 hexadecimal digits; make one with `openssl rand -base64 32`.",
+    );
+  }
+
+  const allowedUsers = names(read("SIFT_ALLOWED_USERS"));
+  const allowedOrgs = names(read("SIFT_ALLOWED_ORGS"));
+  if (allowedUsers.length === 0 && allowedOrgs.length === 0) {
+    problems.push(
+      "SIFT_ALLOWED_USERS and SIFT_ALLOWED_ORGS are both empty: name the GitHub logins, or the organizations, whose people may sign in.",
+    );
+  }
+  for (const [variable, list] of [
+    ["SIFT_ALLOWED_USERS", allowedUsers],
+    ["SIFT_ALLOWED_ORGS", allowedOrgs],
+  ] as const) {
+    const wrong = list.filter((one) => !GITHUB_NAME.test(one));
+    if (wrong.length > 0) {
+      problems.push(`${variable} must hold GitHub names separated by commas (got "${wrong[0]}").`);
+    }
+  }
+
+  if (problems.length > before || !privateKey || !encryptionKey) return null;
+  return {
+    app: { appId, clientId, clientSecret, privateKey },
+    encryptionKey,
+    allowedUsers,
+    allowedOrgs,
   };
 }

@@ -12,6 +12,7 @@ import type {
   InboxFilters,
   InboxPreferences,
   InboxResponse,
+  PersonalSettingsInput,
   PrDetail,
   RepoRef,
   SavedView,
@@ -61,9 +62,20 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
     } catch {
       // Not JSON; keep the generic message.
     }
+    // A shared Sift whose session ended: loading the page again shows its sign-in.
+    if (code === "signed-out") signedOut();
     throw new ApiRequestError(response.status, message, code);
   }
   return response;
+}
+
+let leaving = false;
+
+/** Go to the sign-in page, once, coming back here afterwards. */
+function signedOut(): void {
+  if (leaving || typeof window === "undefined") return;
+  leaving = true;
+  window.location.reload();
 }
 
 async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -76,6 +88,13 @@ const repoPath = ({ owner, name }: RepoRef) =>
 export const api = {
   health: () => json<HealthResponse>("GET", "/api/health"),
   session: () => json<SessionResponse>("GET", "/api/session"),
+  /** End the session of a shared Sift. */
+  signOut: async () => {
+    await send("POST", "/auth/sign-out");
+  },
+  savePersonalSettings: async (settings: PersonalSettingsInput) => {
+    await send("PUT", "/api/settings/personal", settings);
+  },
   inbox: () => json<InboxResponse>("GET", "/api/inbox"),
   /** Refresh the inbox from GitHub. The server skips it when it has just done so. */
   syncInbox: (reason: "asked" | "automatic") =>

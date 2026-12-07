@@ -1,13 +1,13 @@
-// Settings, read only: what config.json or the environment says about
-// triage, what pays for the agent, whether the agent tool can run, and the
-// runs in the queue.
+// Settings: what config.json or the environment says about triage, what
+// pays for the agent, whether the agent tool can run, and the runs in the
+// queue, all read only; on a shared Sift also the person's own settings.
 
 import type { ProviderCheck, SettingsResponse } from "@sift/api-types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Problem } from "@/components/problem";
+import { Problem, WriteError } from "@/components/problem";
 import { ProviderState } from "@/components/provider-state";
 import { CopyButton } from "@/components/pull-request/copy-button";
 import { RunProgress } from "@/components/pull-request/triage-control";
@@ -52,7 +52,13 @@ function Settings({ settings }: { settings: SettingsResponse }) {
         )}
       </header>
 
-      <Section title="Triage">
+      {settings.personal && (
+        <Section title="Your settings">
+          <Personal autoTriage={settings.personal.autoTriage} />
+        </Section>
+      )}
+
+      <Section title={settings.personal ? "Set by this deployment" : "Triage"}>
         <dl className="m-0 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-6 gap-y-3">
           <Item name="Agent tool" setting={settings.names.provider}>
             {settings.providerLabel}
@@ -68,7 +74,15 @@ function Settings({ settings }: { settings: SettingsResponse }) {
               name="Paid by"
               setting={settings.credential === "api-key" ? "ANTHROPIC_API_KEY" : null}
             >
-              {settings.credential === "api-key" ? (
+              {settings.credential === "organization" ? (
+                <>
+                  The organization of each repository, through Sift's GitHub App
+                  <span className="block text-[13px] text-muted-foreground">
+                    Its Copilot pays for the run. The App must be installed on the organization with
+                    Copilot Requests: read.
+                  </span>
+                </>
+              ) : settings.credential === "api-key" ? (
                 <>
                   The API key of this deployment
                   <span className="block text-[13px] text-muted-foreground">
@@ -97,7 +111,7 @@ function Settings({ settings }: { settings: SettingsResponse }) {
             {settings.autoTriage ? "On" : "Off"}
             <span className="block text-[13px] text-muted-foreground">
               {settings.autoTriage
-                ? `Each inbox refresh triages the pull requests that request your review. Runs spend ${settings.credential === "api-key" ? "the deployment's API key" : "your agent subscription"}.`
+                ? `Each inbox refresh triages the pull requests that request your review. Runs spend ${settings.credential === "login" ? "your agent subscription" : "the deployment's money"}.`
                 : "Sift triages a pull request when you open it or ask. Turn this on to triage every pull request that requests your review."}
             </span>
           </Item>
@@ -120,6 +134,51 @@ function Settings({ settings }: { settings: SettingsResponse }) {
           <Queue />
         </Section>
       )}
+    </div>
+  );
+}
+
+function Personal({ autoTriage }: { autoTriage: boolean | null }) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (autoTriage === null) {
+    return (
+      <p className="m-0 text-muted-foreground">
+        Nothing to set: this Sift triages a pull request when someone opens it or asks.
+      </p>
+    );
+  }
+  const change = async (next: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.savePersonalSettings({ autoTriage: next });
+      await queryClient.invalidateQueries({ queryKey: settingsQuery.queryKey });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <label className="flex items-start gap-2.5">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={autoTriage}
+          disabled={busy}
+          onChange={(event) => void change(event.target.checked)}
+        />
+        <span>
+          Triage the pull requests that request my review
+          <span className="block text-[13px] text-muted-foreground">
+            Each refresh of your inbox starts a run for them, paid for by this deployment. Off: Sift
+            triages a pull request when you open it or ask.
+          </span>
+        </span>
+      </label>
+      {error && <WriteError>The setting was not saved. {error}</WriteError>}
     </div>
   );
 }
@@ -192,16 +251,22 @@ function Queue() {
     <ol aria-label="Runs" className="m-0 flex list-none flex-col gap-2 p-0">
       {data.runs.map(({ repo, number, title, run }) => (
         <li key={run.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Link
-            to="/$owner/$repo/pull/$number"
-            params={{ owner: repo.owner, repo: repo.name, number: String(number) }}
-            className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere] underline-offset-[3px] hover:underline"
-          >
-            {title}{" "}
-            <span className="font-normal text-muted-foreground">
-              {repo.owner}/{repo.name} #{number}
+          {repo === null || number === null ? (
+            <span className="min-w-0 flex-1 text-muted-foreground">
+              Another run, of a repository you cannot read
             </span>
-          </Link>
+          ) : (
+            <Link
+              to="/$owner/$repo/pull/$number"
+              params={{ owner: repo.owner, repo: repo.name, number: String(number) }}
+              className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere] underline-offset-[3px] hover:underline"
+            >
+              {title}{" "}
+              <span className="font-normal text-muted-foreground">
+                {repo.owner}/{repo.name} #{number}
+              </span>
+            </Link>
+          )}
           <RunProgress run={run} className="text-muted-foreground" />
           {run.trigger === "automatic" && (
             <span className="text-xs text-muted-foreground">automatic</span>

@@ -2,7 +2,7 @@
 
 Sift is a pull request review tool. It helps a reviewer spend attention where it matters: it shows how risky a change is, which files to read closely and which to skim, which decisions the PR makes that a person should confirm, and a walkthrough that regroups the diff into reading order. A triage agent (also part of Sift) produces that information as one JSON file per PR; the Sift app stores it and displays it next to the live GitHub pull request.
 
-Sift runs on the reviewer's own machine: one `sift` command serves the app on localhost, using their own GitHub token and their own coding-agent subscription.
+Sift runs on the reviewer's own machine: one `sift` command serves the app on localhost, using their own GitHub token and their own coding-agent subscription. `sift serve` runs it as a server that a team signs in to with GitHub, through Sift's GitHub App.
 
 ## Read this before doing anything
 
@@ -22,7 +22,7 @@ Sift runs on the reviewer's own machine: one `sift` command serves the app on lo
 | `packages/github` | GitHub client: token lookup, queries, error kinds. Nothing else talks to GitHub |
 | `packages/agent` | The `AgentProvider` interface; the Claude Code and Copilot CLI providers; the API-key proxy; a fake provider for tests |
 | `packages/api-types` | Types shared by the web app and the server. Types only |
-| `apps/cli` | The `sift` command: settings (from config.json, or the environment for `sift serve`), SQLite (Drizzle) and migrations, the Hono server, the inbox sync, triage runs (`src/triage/`) |
+| `apps/cli` | The `sift` command: settings (from config.json, or the environment for `sift serve`), SQLite (Drizzle) and migrations, the Hono server, the inbox sync, triage runs (`src/triage/`), signing in to a shared Sift (`src/auth/`) and who a request is from (`src/people.ts`) |
 | `apps/web` | The React app: Vite, TanStack Router and Query, Tailwind, shadcn/ui |
 
 ## Commands
@@ -36,7 +36,7 @@ Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything 
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm test` | All tests (Vitest). One file or folder: `pnpm vitest run packages/diff` |
 | `pnpm vitest run apps/web` | The web app's tests. A component test is a `.tsx` file that starts with `// @vitest-environment jsdom` |
-| `pnpm e2e` | End-to-end tests (Playwright) against `sift --sample`, and the triage-run tests against `apps/cli/test/e2e-server.ts` (the sample with the queue on and a fake agent). Needs `pnpm build` first, and once `pnpm exec playwright install chromium` |
+| `pnpm e2e` | End-to-end tests (Playwright) against `sift --sample`, the triage-run tests against `apps/cli/test/e2e-server.ts` (the sample with the queue on and a fake agent), and the sign-in tests against `apps/cli/test/e2e-shared-server.ts` (the sample behind sign-in, with a stand-in for GitHub's sign-in page). Needs `pnpm build` first, and once `pnpm exec playwright install chromium` |
 | `pnpm build` | Build the web app into `apps/web/dist`. Nothing else has a build step |
 | `pnpm sift` | Run Sift on http://localhost:7438 with data in `~/.sift`. Needs `pnpm build` first |
 | `pnpm sift --data-dir local/try --port 7439 --no-open` | The same with throwaway data. `SIFT_DATA_DIR` also sets the data directory |
@@ -45,6 +45,7 @@ Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything 
 | `pnpm dev` | Server with reload plus the Vite dev server on http://localhost:5173; data in `local/dev-data` |
 | `pnpm sift serve` | Sift as a server, configured only by environment variables (`sift serve --help` lists them); `--sample` needs none. What the container image runs |
 | `docker build -t sift .` | Build the container image of `sift serve`. README.md says how to run it |
+| `pnpm github-app --url <address>` | Create the GitHub App a shared Sift signs people in with (`--org` for an organization's), and write its settings to `local/sift.env` |
 | `SIFT_E2E_SAMPLE_URL=… SIFT_E2E_WRITES_URL=… pnpm e2e` | The end-to-end tests against Sifts already running in sample mode, such as two containers, instead of starting their own |
 | `pnpm sift triage <pull request>` | Run the triage agent on one pull request (`owner/name#123` or its GitHub address) and store the result. Spends the person's agent subscription. `--provider`, `--model`, `--data-dir` |
 | `pnpm dummy-pr [feature]` | Open a throwaway draft pull request in your private sandbox repository (`<login>/sift-sandbox`, holding Tab, a small made-up app), to try Sift end to end. The features are patches in `scripts/dummy-pr/`; `--list` names them. `--dry-run` pushes nothing; `--close` closes every open one and deletes its branch; `--repo` or `SIFT_SANDBOX_REPO` picks another sandbox |
@@ -57,7 +58,7 @@ Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything 
 - **Node runs the TypeScript source directly** (type stripping); `apps/cli` and `packages/*` are not compiled. So in those folders: write relative imports with the `.ts` extension, and use no `enum`, `namespace` or constructor parameter properties. The compiler enforces the second rule (`erasableSyntaxOnly`); a missing extension only fails when the code runs under Node.
 - **Packages export their source** (`"exports": "./src/index.ts"`). Import them by name, for example `@sift/diff`.
 - **One implementation of line ranges.** Anything that places an anchor, focus range or slice on diff lines calls `resolveRange` or `linesInRange` from `@sift/diff`.
-- **No test uses the person's token or the network.** Server tests pass `fakeAccess()` (`apps/cli/test/fake-github.ts`); client tests pass a fake `fetch`. No test starts a real agent tool: use `fakeProvider` from `@sift/agent`, or a stand-in executable as `packages/agent/test/claude.test.ts` does.
+- **No test uses the person's token or the network.** Server tests pass `fakeAccess()` (`apps/cli/test/fake-github.ts`), or for a shared Sift `FakeApp` (`apps/cli/test/fake-app.ts`), a stand-in for GitHub's sign-in and the App; client tests pass a fake `fetch`. No test starts a real agent tool: use `fakeProvider` from `@sift/agent`, or a stand-in executable as `packages/agent/test/claude.test.ts` does.
 - **The Python validator stays the reference** until the skill stops shipping it. A change to `validate_triage.py` must be ported to `packages/validator`; `packages/validator/test/agreement.test.ts` fails until it is.
 
 ## Working rules

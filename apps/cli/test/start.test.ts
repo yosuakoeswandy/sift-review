@@ -20,6 +20,7 @@ import { ConfigError, DEFAULT_PORT, defaultConfig } from "../src/config.ts";
 import * as schema from "../src/db/schema.ts";
 import { resolveDataDir } from "../src/paths.ts";
 import { CONTENT_SECURITY_POLICY, createApp } from "../src/server.ts";
+import { personFrom } from "../src/people.ts";
 import { Inbox } from "../src/inbox.ts";
 import { PullRequestDetails } from "../src/pull-request-detail.ts";
 import { start, StartError, VERSION, type Running } from "../src/start.ts";
@@ -85,7 +86,7 @@ describe("start", () => {
     expect(health).toEqual({
       status: "ok",
       version: VERSION,
-      database: { status: "ok", path: running.paths.databaseFile, migrations: 1, error: null },
+      database: { status: "ok", path: running.paths.databaseFile, migrations: 2, error: null },
     });
     expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
@@ -103,6 +104,8 @@ describe("start", () => {
       "repos",
       "review_marks",
       "saved_views",
+      "sessions",
+      "tracked_repos",
       "triage_runs",
       "triages",
     ]);
@@ -129,7 +132,6 @@ describe("start", () => {
       id: 1,
       owner: "acme",
       name: "shop",
-      tracked: false,
       clonePath: null,
     });
     expect(repo?.createdAt).toBeInstanceOf(Date);
@@ -165,7 +167,7 @@ describe("start", () => {
     expect(readFileSync(second.paths.configFile, "utf8")).toBe(edited);
     expect(second.store.db.select().from(schema.repos).all()).toHaveLength(1);
     const health = (await (await fetch(`${second.url}/api/health`)).json()) as HealthResponse;
-    expect(health.database.migrations).toBe(1);
+    expect(health.database.migrations).toBe(2);
   });
 
   it("refreshes the inbox by itself when told to poll", async () => {
@@ -284,18 +286,25 @@ describe("the API", () => {
       version: VERSION,
       store,
       webDir: fakeWebDir(),
-      access,
-      inbox: new Inbox(store, access),
-      details: new PullRequestDetails(store, access),
+      person: personFrom(
+        store,
+        access,
+        new Inbox(store, access),
+        new PullRequestDetails(store, access),
+      ),
       triage: running.triage,
     });
-    const ask = (host: string) => app.request("/api/health", { headers: { host } });
-    expect((await ask("localhost:7438")).status).toBe(200);
-    expect((await ask("127.0.0.1:7438")).status).toBe(200);
-    expect((await ask("[::1]:7438")).status).toBe(200);
+    // An unknown path: 404 when the host is right, 403 before that.
+    const ask = (host: string) => app.request("/api/nope", { headers: { host } });
+    expect((await ask("localhost:7438")).status).toBe(404);
+    expect((await ask("127.0.0.1:7438")).status).toBe(404);
+    expect((await ask("[::1]:7438")).status).toBe(404);
     expect((await ask("sift.example.com")).status).toBe(403);
     expect((await ask("localhost.example.com:7438")).status).toBe(403);
-    expect((await app.request("/api/health")).status).toBe(403);
+    expect((await app.request("/api/nope")).status).toBe(403);
+    // A load balancer's health probe uses its own name for Sift.
+    const probe = await app.request("/api/health", { headers: { host: "10.0.0.4:7438" } });
+    expect(probe.status).toBe(200);
   });
 });
 

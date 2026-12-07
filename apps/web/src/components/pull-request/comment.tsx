@@ -1,6 +1,7 @@
 // Comments and review threads from GitHub.
 
 import type { PrComment, ReviewThread } from "@sift/api-types";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, MessageSquare } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Avatar } from "@/components/avatar";
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { formKey, resolveKey, useCommentState, useComments } from "@/lib/comments";
 import { plural, relativeTime } from "@/lib/format";
 import { threadPlace } from "@/lib/pr-view";
+import { sessionQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 const REVIEWS = {
@@ -76,6 +78,9 @@ export function ThreadBody({ thread, base }: { thread: ReviewThread; base: strin
     single ?? undefined,
     "h-8 min-w-0 flex-[1_1_200px] cursor-text rounded-md border border-input bg-background px-3 text-left text-[13px] text-muted-foreground disabled:opacity-60",
   );
+  // A shared Sift's GitHub App may not resolve threads: GitHub does it.
+  const shared = useQuery(sessionQuery).data?.mode === "server";
+  const onGitHub = thread.comments[0]?.url ?? null;
   const resolve = actionProps(
     comments && !resolving
       ? () => comments.actions.setResolved(thread.id, !thread.isResolved)
@@ -103,9 +108,22 @@ export function ThreadBody({ thread, base }: { thread: ReviewThread; base: strin
           <button type="button" {...reply}>
             Reply…
           </button>
-          <Button type="button" variant="outline" size="sm" {...resolve}>
-            {thread.isResolved ? "Unresolve" : "Resolve"}
-          </Button>
+          {shared ? (
+            onGitHub && (
+              <a
+                href={onGitHub}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[13px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+              >
+                {thread.isResolved ? "Unresolve on GitHub" : "Resolve on GitHub"}
+              </a>
+            )
+          ) : (
+            <Button type="button" variant="outline" size="sm" {...resolve}>
+              {thread.isResolved ? "Unresolve" : "Resolve"}
+            </Button>
+          )}
         </div>
       )}
       {resolveError !== null && (

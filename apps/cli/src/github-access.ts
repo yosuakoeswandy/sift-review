@@ -1,7 +1,6 @@
-// Whose GitHub account Sift uses right now.
-//
-// The token is looked up again once a minute, so signing in, signing out or
-// switching accounts with `gh` takes effect without restarting Sift.
+// Whose GitHub account Sift acts as. One person's Sift uses the token of
+// `gh` or GITHUB_TOKEN (`TokenAccess`); a shared Sift uses each signed-in
+// person's own token (`auth/person-access.ts`). Both are a `GitHubAccess`.
 
 import type { ApiError, UserRef } from "@sift/api-types";
 import {
@@ -15,7 +14,24 @@ import {
 export interface GitHubSession {
   client: GitHubClient;
   viewer: UserRef;
-  tokenSource: FoundToken["source"];
+  tokenSource: FoundToken["source"] | "sign-in";
+}
+
+/** How Sift reaches GitHub as one person. */
+export interface GitHubAccess {
+  /**
+   * The current session.
+   * @throws GitHubError when there is no usable token or GitHub cannot say whose it is
+   */
+  session(): Promise<GitHubSession>;
+  /**
+   * The token itself, for Sift's own git commands, which take it in their
+   * environment. Never store it, log it or pass it to the agent.
+   * @throws GitHubError when there is no usable token
+   */
+  token(): Promise<string>;
+  /** Run something with the session. After GitHub refuses the token, the next call looks again. */
+  use<T>(work: (session: GitHubSession) => Promise<T>): Promise<T>;
 }
 
 export interface GitHubAccessOptions {
@@ -26,7 +42,12 @@ export interface GitHubAccessOptions {
 
 const RECHECK_MS = 60_000;
 
-export class GitHubAccess {
+/**
+ * The token of one person's Sift. It is looked up again once a minute, so
+ * signing in, signing out or switching accounts with `gh` takes effect without
+ * restarting Sift. It is never stored.
+ */
+export class TokenAccess implements GitHubAccess {
   readonly #findToken: () => Promise<FoundToken>;
   readonly #createClient: (token: string) => GitHubClient;
   readonly #now: () => number;

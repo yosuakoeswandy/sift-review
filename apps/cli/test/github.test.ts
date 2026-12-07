@@ -21,6 +21,7 @@ import { Inbox } from "../src/inbox.ts";
 import { PullRequestDetails } from "../src/pull-request-detail.ts";
 import { saveRepo, saveSnapshot } from "../src/pull-request-store.ts";
 import { createApp } from "../src/server.ts";
+import { personFrom } from "../src/people.ts";
 import { TriageQueue } from "../src/triage/queue.ts";
 import { defaultConfig } from "../src/config.ts";
 import { dataPaths } from "../src/paths.ts";
@@ -44,9 +45,12 @@ beforeEach(() => {
     version: "0.0.0",
     store,
     webDir: dir,
-    access: fake.access,
-    inbox,
-    details: new PullRequestDetails(store, fake.access, fake.now),
+    person: personFrom(
+      store,
+      fake.access,
+      inbox,
+      new PullRequestDetails(store, fake.access, fake.now),
+    ),
     // These tests are about GitHub; tests/queue.test.ts is about triage runs.
     triage: new TriageQueue({
       store,
@@ -98,6 +102,9 @@ describe("the session", () => {
     expect(await get<SessionResponse>("/session")).toEqual({
       viewer: user("dnovak"),
       tokenSource: "gh",
+      mode: "local",
+      installations: null,
+      installUrl: null,
       sample: false,
       problem: null,
     });
@@ -119,6 +126,9 @@ describe("the session", () => {
     expect(await get("/session")).toEqual({
       viewer: null,
       tokenSource: null,
+      mode: "local",
+      installations: null,
+      installUrl: null,
       sample: false,
       problem: { error: "No token.", code: "github-auth" },
     });
