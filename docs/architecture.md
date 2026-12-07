@@ -21,13 +21,15 @@ Sift does not review for bugs and does not recommend approval.
 
 That machine is a Mac. Sift is run and tested on macOS; its automated tests also run on Linux; it does not start on Windows.
 
+**Server mode.** `sift serve` runs the same app as a server, configured only by its environment, in a container image (`Dockerfile`) that runs on Linux. It is still one person's Sift: the GitHub token and an Anthropic API key come from the environment, and there is no sign-in. Section 13 describes it.
+
 This needs no GitHub App, no organization approval and no cloud account, and private code stays on the machine it is already on.
 
 ## 3. Decisions
 
 | Topic | Decision | Reason |
 |---|---|---|
-| Form | A local tool: one process serving a web app on localhost | Testable today by one person; nothing to deploy or approve |
+| Form | A local tool: one process serving a web app on localhost. The same process runs as a server with `sift serve` | Testable today by one person; nothing to deploy or approve |
 | Agent | The coding-agent command-line tool the person is already signed in to: Claude Code or GitHub Copilot CLI | Sift never handles model credentials; whatever subscription the person has just works |
 | GitHub access | The person's own token, taken from the `gh` command-line tool | No GitHub App, no sign-in screen; GitHub enforces what they can see |
 | Updates | Polling | Nothing on a laptop can receive webhooks |
@@ -142,7 +144,9 @@ What was checked against the real tool, and what follows from it:
 
 Risk: Claude Code's documentation says `--bare`, which never uses the subscription login, will become the default for `-p`. Check at each upgrade, with the findings above.
 
-**Not tested:** the Copilot provider, which is written from documentation and still gets Sift's validate and annotate as two commands; a triage run on Linux, where only the automated tests run.
+**Not tested:** the Copilot provider, which is written from documentation and still gets Sift's validate and annotate as two commands.
+
+**What pays for the model.** A provider has a credential: the person's own login to the tool (`sift`), or an API key of the deployment (`sift serve`, section 13). The Claude Code provider with a key starts the tool with `ANTHROPIC_BASE_URL` pointing at a key proxy inside Sift and a secret made for the round as `ANTHROPIC_API_KEY`; nothing else changes, no flag included. `claude auth status` reports any key as signed in, so with a key Sift checks it with a request to the API that costs nothing (`GET /v1/models`). The tool is started from one place in the provider.
 
 ### Limits
 
@@ -242,7 +246,28 @@ What else a person does in Sift (decision responses, viewed walkthrough steps, t
 
 ## 12. Running
 
-- **Now:** clone the repository, then `pnpm install`, `pnpm build` and `pnpm sift`. It starts the server on port 7438 of localhost and opens the browser. Requirements on the machine: macOS, Node 24, pnpm, git, the `gh` tool signed in, and one agent tool signed in.
+- **Locally:** clone the repository, then `pnpm install`, `pnpm build` and `pnpm sift`. It starts the server on port 7438 of localhost and opens the browser. Requirements on the machine: macOS, Node 24, pnpm, git, the `gh` tool signed in, and one agent tool signed in.
 - **Without signing in to anything:** `pnpm sift --sample` serves the sample pull request in several states from a stand-in for GitHub, with a temporary data directory.
 - Settings live in `~/.sift/config.json`; data in `~/.sift/sift.db`; clones in `~/.sift/repos`. The `--data-dir` flag or the `SIFT_DATA_DIR` environment variable moves all three somewhere else.
 - The server listens on the loopback address only and refuses requests whose `Host` header is not localhost. Requests that change something are refused when a page of another website sent them. Every response carries a Content-Security-Policy that lets a page load scripts, images, fonts and data from Sift only, and no frames.
+
+## 13. Server mode
+
+`sift serve` starts the server without opening a browser and without reading or writing `config.json`. Every setting comes from the environment and becomes the same settings object the file gives; `sift serve --help` lists the variables (`SIFT_DATA_DIR`, `SIFT_PORT`, `SIFT_LISTEN_ADDRESS`, `SIFT_CONTAINER`, `SIFT_PUBLIC_URL`, `SIFT_AGENT_PROVIDER`, `SIFT_AGENT_MODEL`, `SIFT_TRIAGE_AUTO`, `SIFT_TRIAGE_TIMEOUT_MINUTES`, `SIFT_SYNC_INTERVAL_MINUTES`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`). A missing or wrong variable stops the start with one sentence that names it. `sift serve --sample` serves the sample without a token or a key.
+
+| Topic | Server mode |
+|---|---|
+| Who the person is | Whoever `GITHUB_TOKEN` belongs to. `gh` is never asked |
+| What pays for runs | The deployment's Anthropic API key, behind the key proxy. Only Claude Code: the Copilot CLI would run on one person's own login, so `copilot` is refused |
+| Addresses | Listens on `SIFT_LISTEN_ADDRESS`: a loopback address, or every address (`0.0.0.0`, `::`) only when `SIFT_CONTAINER=1`, which the image sets; a machine's own network address is refused. Listening on every address logs a warning to publish the port on the host's loopback address. The `Host` check and the check of requests from other websites accept localhost and the host of `SIFT_PUBLIC_URL` |
+| Settings page | Names the variables instead of the file, says the key pays, never shows it |
+| Logs | One JSON line per event on standard output: start and stop, the key and token checks, inbox refreshes, each run's queueing, phases and end with its tokens and cost estimate, failed requests. No code, token or key |
+
+**No sign-in, so no public address.** Whoever can open the page acts with `GITHUB_TOKEN`. `sift serve` refuses to start when `SIFT_PUBLIC_URL` is not a loopback address. That keeps the app from being configured for a public address, but the `Host` check does not keep out a client that can reach the port, since any client can send `Host: localhost`. What does is where the port is published: the container's port is published on the host's loopback address and reached from elsewhere through an SSH tunnel.
+
+**The key proxy.** The key is in Sift's environment only. For each round of the agent Sift starts a small HTTP server on the loopback address that accepts only a random secret made for the round, forwards each request to `api.anthropic.com` with the real key and every `anthropic-*` header untouched, streams the answer without buffering it, answers Claude Code's connection check (`HEAD /api/hello`), and closes when the round ends. It asks for uncompressed answers so it can read the API's own token counts as they pass; they are stored with the run (`usage.raw.api`). An answer of 401, 402 or 403 (or a low balance) ends the run with a sentence about the key rather than about signing in; a 429 that ends a round reads as a limit that passes, like a subscription's usage limit, and does not mark the key as failed. A key in the agent tool's own environment could be read from that process by anything the tool runs; the run secret is worth nothing once the round ends.
+
+**The image.** A build stage builds the web app and installs the command's production dependencies; the run stage has Node 24, git, tini and Claude Code at the pinned version whose flags were tested (2.1.332). It runs as the image's `node` user, keeps all data in the `/data` volume, has a health check on `/api/health`, and passes `SIGTERM` to Sift, which stops a running run and marks it interrupted, as Ctrl+C does. The data directory must be a disk that behaves like a local one (a Docker volume; not a network file share, where SQLite's locking fails, and not a folder of a Mac shared into Docker Desktop).
+
+Claude Code keeps its session transcripts, with the code it read, under the home folder of the container's user, outside `/data`; they go when the container is removed.
+

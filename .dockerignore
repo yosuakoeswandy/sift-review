@@ -1,0 +1,17 @@
+# Only what the image needs. Never private notes, local data or secrets.
+.git
+.github
+.claude
+internal
+local
+CLAUDE.local.md
+**/node_modules
+**/.env
+**/.env.*
+apps/web/dist
+test-results
+playwright-report
+Dockerfile
+.dockerignore
+*.pem
+**/__pycache__

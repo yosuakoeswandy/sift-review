@@ -17,8 +17,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  addUsage,
+  emptyUsage,
   provider as realProvider,
   type AgentEvent,
+  type ApiUsage,
   type AgentFailure,
   type AgentProvider,
   type AllowedCommand,
@@ -32,7 +35,7 @@ import { parseDiff } from "@sift/diff";
 import { GitHubError, type PullRequestFull } from "@sift/github";
 import { agentTools, type AgentTools, type ValidationSummary } from "@sift/validator";
 import { eq, inArray } from "drizzle-orm";
-import type { Config } from "../config.ts";
+import { FILE_SETTING_NAMES, type Config, type SettingNames } from "../config.ts";
 import type { Store } from "../db/open.ts";
 import { repos, triageRuns } from "../db/schema.ts";
 import type { GitHubAccess } from "../github-access.ts";
@@ -73,6 +76,8 @@ export interface TriageDeps {
   paths: DataPaths;
   config: Config;
   github: GitHubAccess;
+  /** Where each setting is changed, for messages; config.json by default. */
+  names?: SettingNames;
   /** The provider of a name; the real ones by default. */
   providers?: (name: ProviderName) => AgentProvider;
   /** Where git fetches a repository from; github.com with the token by default. */
@@ -189,6 +194,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   const agent = (deps.providers ?? realProvider)(providerName);
   const model = request.model ?? config.agent.model ?? agent.defaultModel;
   const timeLimitMs = config.triage.timeoutMinutes * 60_000;
+  const names = deps.names ?? FILE_SETTING_NAMES;
 
   // One signal for a stop from outside and for the time limit.
   const controller = new AbortController();
@@ -227,11 +233,18 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     signal.reason === "time-limit"
       ? {
           kind: "time-limit",
-          message: `The run reached its time limit of ${config.triage.timeoutMinutes} minutes and was stopped. For a large pull request, raise triage.timeoutMinutes in config.json.`,
+          message: `The run reached its time limit of ${config.triage.timeoutMinutes} minutes and was stopped. For a large pull request, raise ${names.timeoutMinutes}.`,
         }
       : { kind: "stopped", message: "The run was stopped." };
 
-  const fail = (failure: AgentFailure): TriageOutcome => {
+  const fail = (given: AgentFailure): TriageOutcome => {
+    const failure: AgentFailure =
+      given.kind === "unknown-model"
+        ? {
+            ...given,
+            message: `${agent.label} cannot use the model ${model}. Set ${names.model} to a model it offers.`,
+          }
+        : given;
     const ended = signal.aborted && failure.kind !== "usage-limit" ? stopFailure() : failure;
     // Stopped from outside: whoever stopped it says what the row should say.
     const outside = signal.reason === "stopped" ? request.stopped?.() : undefined;
@@ -549,6 +562,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       onEvent: (event) => progress({ phase: "event", event }),
     });
     let text = prompt;
+    let apiUsage: ApiUsage | null = null;
     for (let round = 0; round <= MAX_REPAIRS; round++) {
       const roundStart = Date.now();
       progress(
@@ -565,6 +579,9 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       state.model ??= result.model;
       // Claude Code reports the session's totals after each round.
       state.usage = result.usage ?? state.usage;
+      // What the API itself reported to Sift's key proxy is added up over the rounds.
+      if (result.apiUsage) apiUsage = addUsage(apiUsage ?? emptyUsage(), result.apiUsage);
+      if (apiUsage) state.usage = withApiUsage(state.usage, apiUsage);
       if (result.denied.length > 0) {
         state.notes.push(`Round ${round}: the tool refused ${result.denied.join("; ")}`);
       }
@@ -631,6 +648,21 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     }
     await pruneRuns(deps).catch(ignore);
   }
+}
+
+/** The tool's usage with the API's own token counts in `raw.api`. */
+function withApiUsage(usage: Usage | null, api: ApiUsage): Usage {
+  const base: Usage = usage ?? {
+    costUsd: null,
+    turns: null,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    planUtilization: null,
+    raw: null,
+  };
+  return { ...base, raw: { ...base.raw, api } };
 }
 
 function gitFailure(error: GitError, target: TriageTarget): AgentFailure {

@@ -4,6 +4,7 @@ import { apiRoutes, errorResponse } from "./api.ts";
 import { databaseState, type Store } from "./db/open.ts";
 import type { GitHubAccess } from "./github-access.ts";
 import type { Inbox } from "./inbox.ts";
+import { silent, type Logger } from "./log.ts";
 import type { PullRequestDetails } from "./pull-request-detail.ts";
 import { staticFiles } from "./static.ts";
 import type { TriageQueue } from "./triage/queue.ts";
@@ -19,6 +20,9 @@ export interface AppDeps {
   triage: TriageQueue;
   /** True when `access` is the stand-in of sample mode. */
   sample?: boolean;
+  /** The address people open, when it is not localhost. Its host is answered too. */
+  publicUrl?: URL;
+  log?: Logger;
 }
 
 /**
@@ -55,12 +59,16 @@ function hostName(header: string | undefined): string {
 }
 
 /** True for a request that a page of another website sent through the person's browser. */
-function fromAnotherSite(site: string | undefined, origin: string | undefined): boolean {
+function fromAnotherSite(
+  site: string | undefined,
+  origin: string | undefined,
+  hosts: ReadonlySet<string>,
+): boolean {
   // Browsers set this header themselves. "none" is the person, for example typing an address.
   if (site !== undefined) return site !== "same-origin" && site !== "none";
   if (origin === undefined) return false;
   try {
-    return !LOCAL_HOSTS.has(new URL(origin).hostname);
+    return !hosts.has(new URL(origin).hostname.toLowerCase());
   } catch {
     return true;
   }
@@ -71,12 +79,19 @@ function fromAnotherSite(site: string | undefined, origin: string | undefined): 
  */
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
+  const log = deps.log ?? silent;
+  // Localhost, and the host of the address people open.
+  const hosts = new Set(LOCAL_HOSTS);
+  if (deps.publicUrl) hosts.add(deps.publicUrl.hostname.toLowerCase());
+  const refusal = deps.publicUrl
+    ? `Sift only answers at ${deps.publicUrl.origin}.`
+    : "Sift only answers on localhost.";
 
-  // Sift only answers requests addressed to this machine. This stops another
-  // website from reaching the local API through a DNS name that points here.
+  // Sift only answers requests addressed to it. This stops another website
+  // from reaching the API through a DNS name that points here.
   app.use(async (c, next) => {
-    if (!LOCAL_HOSTS.has(hostName(c.req.header("host")))) {
-      return c.json<ApiError>({ error: "Sift only answers on localhost." }, 403);
+    if (!hosts.has(hostName(c.req.header("host")).toLowerCase())) {
+      return c.json<ApiError>({ error: refusal }, 403);
     }
     await next();
     c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
@@ -86,7 +101,7 @@ export function createApp(deps: AppDeps): Hono {
   // answers, but it must not be able to change anything either.
   app.use("/api/*", async (c, next) => {
     const changes = c.req.method !== "GET" && c.req.method !== "HEAD";
-    if (changes && fromAnotherSite(c.req.header("sec-fetch-site"), c.req.header("origin"))) {
+    if (changes && fromAnotherSite(c.req.header("sec-fetch-site"), c.req.header("origin"), hosts)) {
       return c.json<ApiError>({ error: "Sift only takes requests from its own page." }, 403);
     }
     await next();
@@ -107,7 +122,13 @@ export function createApp(deps: AppDeps): Hono {
   app.get("*", staticFiles(deps.webDir));
 
   app.notFound((c) => c.json<ApiError>({ error: "Not found" }, 404));
-  app.onError((error, c) => errorResponse(c, error));
+  app.onError((error, c) => {
+    const response = errorResponse(c, error);
+    if (response.status >= 500) {
+      log("request.failed", { method: c.req.method, path: c.req.path, status: response.status });
+    }
+    return response;
+  });
 
   return app;
 }

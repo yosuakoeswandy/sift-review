@@ -4,8 +4,10 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ApiUsage } from "./key-proxy.ts";
 import { stopFailure } from "./process.ts";
 import type {
+  AgentCredential,
   AgentEvent,
   AgentFailure,
   AgentProvider,
@@ -28,6 +30,10 @@ export interface FakeRound {
   hang?: boolean;
   /** Called when the round starts, before anything is written. */
   onStart?: (options: SessionOptions) => void | Promise<void>;
+  /** What the tool reports it used; a made-up count when undefined. */
+  usage?: Usage | null;
+  /** What a key proxy counted; none when undefined. */
+  apiUsage?: ApiUsage;
 }
 
 export interface FakeScript {
@@ -40,6 +46,8 @@ export interface FakeScript {
   name?: ProviderName;
   /** How it takes Sift's tools; `mcp` by default. */
   toolMode?: ToolMode;
+  /** What pays for the model; `login` by default. */
+  credential?: AgentCredential["kind"];
 }
 
 export interface FakeProvider extends AgentProvider {
@@ -67,6 +75,7 @@ export function fakeProvider(script: FakeScript): FakeProvider {
     tested: script.tested ?? true,
     defaultModel: "fake-default",
     toolMode: script.toolMode ?? "mcp",
+    credential: script.credential ?? "login",
     sessions,
     async check() {
       return script.check ?? { ok: true, version: "1.0.0", account: null };
@@ -85,7 +94,9 @@ export function fakeProvider(script: FakeScript): FakeProvider {
           const done = (failure: AgentFailure | null): RoundResult => ({
             sessionId: id,
             model,
-            usage: { ...USAGE, costUsd: 0.01 * (index + 1) },
+            usage:
+              round.usage !== undefined ? round.usage : { ...USAGE, costUsd: 0.01 * (index + 1) },
+            apiUsage: round.apiUsage ?? null,
             denied: [],
             durationMs: Date.now() - started,
             failure,

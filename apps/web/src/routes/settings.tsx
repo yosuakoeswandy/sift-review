@@ -1,5 +1,6 @@
-// Settings, read only: what config.json says about triage, whether the agent
-// tool can run, and the runs in the queue.
+// Settings, read only: what config.json or the environment says about
+// triage, what pays for the agent, whether the agent tool can run, and the
+// runs in the queue.
 
 import type { ProviderCheck, SettingsResponse } from "@sift/api-types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,21 +31,30 @@ function Settings({ settings }: { settings: SettingsResponse }) {
     <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6">
       <header className="flex flex-col gap-1.5">
         <h1 className="m-0 text-[22px] font-semibold tracking-[-0.02em]">Settings</h1>
-        <p className="m-0 text-muted-foreground">
-          Sift reads these from its settings file when it starts. To change one, edit the file and
-          start Sift again.
-        </p>
-        <p className="m-0 flex min-w-0 items-center gap-1 text-[13px]">
-          <code className="min-w-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[12.5px] [overflow-wrap:anywhere]">
-            {settings.configFile}
-          </code>
-          <CopyButton text={settings.configFile} label="Copy the path of config.json" />
-        </p>
+        {settings.configFile === null ? (
+          <p className="m-0 text-muted-foreground">
+            Sift reads these from its environment when it starts. To change one, change the variable
+            and start Sift again.
+          </p>
+        ) : (
+          <>
+            <p className="m-0 text-muted-foreground">
+              Sift reads these from its settings file when it starts. To change one, edit the file
+              and start Sift again.
+            </p>
+            <p className="m-0 flex min-w-0 items-center gap-1 text-[13px]">
+              <code className="min-w-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[12.5px] [overflow-wrap:anywhere]">
+                {settings.configFile}
+              </code>
+              <CopyButton text={settings.configFile} label="Copy the path of config.json" />
+            </p>
+          </>
+        )}
       </header>
 
       <Section title="Triage">
         <dl className="m-0 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-6 gap-y-3">
-          <Item name="Agent tool" setting="agent.provider">
+          <Item name="Agent tool" setting={settings.names.provider}>
             {settings.providerLabel}
             {!settings.providerTested && (
               <span className="mt-0.5 block text-[13px] text-warn">
@@ -53,7 +63,29 @@ function Settings({ settings }: { settings: SettingsResponse }) {
               </span>
             )}
           </Item>
-          <Item name="Model" setting="agent.model">
+          {!settings.triageDisabled && (
+            <Item
+              name="Paid by"
+              setting={settings.credential === "api-key" ? "ANTHROPIC_API_KEY" : null}
+            >
+              {settings.credential === "api-key" ? (
+                <>
+                  The API key of this deployment
+                  <span className="block text-[13px] text-muted-foreground">
+                    Every run is charged to it. The agent tool never sees the key.
+                  </span>
+                </>
+              ) : (
+                <>
+                  Your own sign-in to {settings.providerLabel}
+                  <span className="block text-[13px] text-muted-foreground">
+                    Runs use your subscription.
+                  </span>
+                </>
+              )}
+            </Item>
+          )}
+          <Item name="Model" setting={settings.names.model}>
             <code className="font-mono text-[13px]">{settings.model}</code>
             {settings.modelIsDefault && (
               <span className="block text-[13px] text-muted-foreground">
@@ -61,15 +93,15 @@ function Settings({ settings }: { settings: SettingsResponse }) {
               </span>
             )}
           </Item>
-          <Item name="Automatic triage" setting="triage.auto">
+          <Item name="Automatic triage" setting={settings.names.autoTriage}>
             {settings.autoTriage ? "On" : "Off"}
             <span className="block text-[13px] text-muted-foreground">
               {settings.autoTriage
-                ? "Each inbox refresh triages the pull requests that request your review. Runs spend your agent subscription."
+                ? `Each inbox refresh triages the pull requests that request your review. Runs spend ${settings.credential === "api-key" ? "the deployment's API key" : "your agent subscription"}.`
                 : "Sift triages a pull request when you open it or ask. Turn this on to triage every pull request that requests your review."}
             </span>
           </Item>
-          <Item name="Time limit" setting="triage.timeoutMinutes">
+          <Item name="Time limit" setting={settings.names.timeoutMinutes}>
             {settings.timeoutMinutes} minutes per run
           </Item>
         </dl>
@@ -101,12 +133,20 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Item({ name, setting, children }: { name: string; setting: string; children: ReactNode }) {
+function Item({
+  name,
+  setting,
+  children,
+}: {
+  name: string;
+  setting: string | null;
+  children: ReactNode;
+}) {
   return (
     <>
       <dt className="text-muted-foreground">
         {name}
-        <code className="block font-mono text-[11.5px]">{setting}</code>
+        {setting && <code className="block font-mono text-[11.5px]">{setting}</code>}
       </dt>
       <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{children}</dd>
     </>

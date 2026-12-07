@@ -41,6 +41,8 @@ export default defineConfig(
     // Commands print to the terminal.
     files: [
       "apps/cli/src/main.ts",
+      "apps/cli/src/serve.ts",
+      "apps/cli/src/log.ts",
       "apps/cli/src/triage-command.ts",
       "packages/validator/src/cli.ts",
       "scripts/**/*.ts",
