@@ -108,8 +108,10 @@ export function signInRoutes(deps: SignInDeps): Hono {
     let installations: Installation[];
     try {
       pair = await deps.app.exchange(code, started.verifier, redirectUri);
-      viewer = await deps.app.user(pair.accessToken);
-      installations = await deps.app.userInstallations(pair.accessToken);
+      [viewer, installations] = await Promise.all([
+        deps.app.user(pair.accessToken),
+        deps.app.userInstallations(pair.accessToken),
+      ]);
     } catch (error) {
       if (error instanceof SignInRefused) {
         return failed(c, "GitHub did not accept this sign-in. Start again.");
@@ -134,10 +136,7 @@ export function signInRoutes(deps: SignInDeps): Hono {
     // Signing in again replaces this browser's session; the old one would
     // otherwise keep a renewable token that no cookie reaches any more.
     const previous = deps.sessions.find(getCookie(c, SESSION_COOKIE));
-    if (previous) {
-      const token = deps.sessions.end(previous.id);
-      if (token) await deps.app.revoke(token);
-    }
+    if (previous) await deps.sessions.endAndRevoke(previous.id);
     const secret = deps.sessions.create(viewer, pair);
     setCookie(c, SESSION_COOKIE, secret, cookieOptions(182 * 24 * 3600));
     log("sign-in", { login: viewer.login, installations: installations.length });
@@ -158,8 +157,7 @@ export function signInRoutes(deps: SignInDeps): Hono {
     if (secret) {
       const found = deps.sessions.find(secret);
       if (found) {
-        const token = deps.sessions.end(found.id);
-        if (token) await deps.app.revoke(token);
+        await deps.sessions.endAndRevoke(found.id);
         log("sign-out", { login: found.userLogin });
       }
     }

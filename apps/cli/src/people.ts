@@ -44,38 +44,36 @@ interface Deps {
   now?: () => number;
 }
 
-function makePerson(access: GitHubAccess, deps: Deps, canRead: Person["canRead"]): Person {
-  const now = deps.now ?? Date.now;
-  const inbox = new Inbox(deps.store, access, now, deps.triage, deps.log ?? silent);
-  const details = new PullRequestDetails(deps.store, access, now, deps.triage);
-  return { access, inbox, details, comments: new Comments(deps.store, details), canRead };
-}
+/** Whatever GitHub lets the token read: one person's Sift asks nothing more. */
+const readsAll: Person["canRead"] = () => Promise.resolve(true);
 
-/** A person made of parts made elsewhere, such as in tests. Reads whatever GitHub lets the token read. */
+/** A person made of parts made elsewhere, such as in tests. */
 export function personFrom(
   store: Store,
   access: GitHubAccess,
   inbox: Inbox,
   details: PullRequestDetails,
+  canRead: Person["canRead"] = readsAll,
 ): Person {
-  return {
-    access,
-    inbox,
-    details,
-    comments: new Comments(store, details),
-    canRead: () => Promise.resolve(true),
-  };
+  return { access, inbox, details, comments: new Comments(store, details), canRead };
 }
 
-/** The one person of a local Sift. GitHub decides what their token reads; Sift asks nothing more. */
+function makePerson(access: GitHubAccess, deps: Deps, canRead: Person["canRead"]): Person {
+  const now = deps.now ?? Date.now;
+  const inbox = new Inbox(deps.store, access, now, deps.triage, deps.log ?? silent);
+  const details = new PullRequestDetails(deps.store, access, now, deps.triage);
+  return personFrom(deps.store, access, inbox, details, canRead);
+}
+
+/** The one person of a local Sift. GitHub decides what their token reads. */
 export function onePerson(access: GitHubAccess, deps: Deps): Person {
-  return makePerson(access, deps, () => Promise.resolve(true));
+  return makePerson(access, deps, readsAll);
 }
 
 /** How long GitHub's answer about reading a repository is reused. */
 const READABLE_MS = 2 * 60_000;
 /** A person not seen for this long has no inbox refreshed and their caches dropped. */
-export const ACTIVE_MS = 30 * 60_000;
+const ACTIVE_MS = 30 * 60_000;
 
 /** The people of a shared Sift, made when they are first seen. */
 export class People {
@@ -99,22 +97,29 @@ export class People {
       return known.person;
     }
     const access = this.#accessFor(login);
-    const readable = new Map<string, { ok: boolean; at: number }>();
-    const canRead = async (owner: string, name: string): Promise<boolean> => {
+    // The answer in progress is shared: a page asks for one repository several times at once.
+    const readable = new Map<string, { ok: Promise<boolean>; at: number }>();
+    const canRead = (owner: string, name: string): Promise<boolean> => {
       const repo = `${owner}/${name}`.toLowerCase();
       const cached = readable.get(repo);
       if (cached && this.#now() - cached.at < READABLE_MS) return cached.ok;
-      let ok: boolean;
-      try {
-        await access.use(({ client }) => client.repository(owner, name));
-        ok = true;
-      } catch (error) {
-        if (!(error instanceof GitHubError)) throw error;
-        if (error.kind !== "not-found" && error.kind !== "forbidden") throw error;
-        ok = false;
-      }
+      const ok = access
+        .use(({ client }) => client.repository(owner, name))
+        .then(
+          () => true,
+          (error: unknown) => {
+            if (!(error instanceof GitHubError)) throw error;
+            if (error.kind !== "not-found" && error.kind !== "forbidden") throw error;
+            return false;
+          },
+        );
+      const entry = { ok, at: this.#now() };
       readable.delete(repo);
-      readable.set(repo, { ok, at: this.#now() });
+      readable.set(repo, entry);
+      // Not kept when GitHub could not say.
+      ok.catch(() => {
+        if (readable.get(repo) === entry) readable.delete(repo);
+      });
       for (const oldest of readable.keys()) {
         if (readable.size <= 500) break;
         readable.delete(oldest);
@@ -124,11 +129,6 @@ export class People {
     const person = makePerson(access, this.#deps, canRead);
     this.#people.set(key, { person, seenAt: this.#now() });
     return person;
-  }
-
-  /** The person of a login if Sift has seen them since it started; nobody is made. */
-  known(login: string): Person | null {
-    return this.#people.get(login.toLowerCase())?.person ?? null;
   }
 
   /** Refresh the inboxes of the people seen lately; forget the others. */

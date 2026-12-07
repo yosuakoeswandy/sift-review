@@ -3,7 +3,7 @@
 // queue, all read only; on a shared Sift also the person's own settings.
 
 import type { ProviderCheck, SettingsResponse } from "@sift/api-types";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -140,8 +140,10 @@ function Settings({ settings }: { settings: SettingsResponse }) {
 
 function Personal({ autoTriage }: { autoTriage: boolean | null }) {
   const queryClient = useQueryClient();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: api.savePersonalSettings,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQuery.queryKey }),
+  });
   if (autoTriage === null) {
     return (
       <p className="m-0 text-muted-foreground">
@@ -149,17 +151,6 @@ function Personal({ autoTriage }: { autoTriage: boolean | null }) {
       </p>
     );
   }
-  const change = async (next: boolean) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.savePersonalSettings({ autoTriage: next });
-      await queryClient.invalidateQueries({ queryKey: settingsQuery.queryKey });
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    }
-    setBusy(false);
-  };
   return (
     <div className="flex flex-col gap-2">
       <label className="flex items-start gap-2.5">
@@ -167,8 +158,8 @@ function Personal({ autoTriage }: { autoTriage: boolean | null }) {
           type="checkbox"
           className="mt-1"
           checked={autoTriage}
-          disabled={busy}
-          onChange={(event) => void change(event.target.checked)}
+          disabled={save.isPending}
+          onChange={(event) => save.mutate({ autoTriage: event.target.checked })}
         />
         <span>
           Triage the pull requests that request my review
@@ -178,7 +169,7 @@ function Personal({ autoTriage }: { autoTriage: boolean | null }) {
           </span>
         </span>
       </label>
-      {error && <WriteError>The setting was not saved. {error}</WriteError>}
+      {save.error && <WriteError>The setting was not saved. {save.error.message}</WriteError>}
     </div>
   );
 }

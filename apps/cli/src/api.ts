@@ -60,7 +60,7 @@ export interface ApiDeps {
 /** What only a shared Sift has. */
 export interface SharedDeps {
   /** The App's installations where the person can read something. */
-  installations: (person: Person) => Promise<Installation[]>;
+  installations: (person: Person, login: string) => Promise<Installation[]>;
   installUrl: () => Promise<string>;
   /** Whether the deployment lets people turn on automatic triage. */
   autoTriage: boolean;
@@ -219,18 +219,18 @@ export function apiRoutes({ store, person, triage, sample = false, shared = null
       const me = person(c);
       const { viewer, tokenSource } = await me.access.session();
       // Unknown when GitHub cannot say: the menu then leaves the note out.
-      const installations = shared
-        ? ((await shared.installations(me).catch(() => null))?.map(({ account, type }) => ({
-            account,
-            type,
-          })) ?? null)
-        : null;
+      const [found, installUrl] = shared
+        ? await Promise.all([
+            shared.installations(me, viewer.login).catch(() => null),
+            shared.installUrl().catch(() => null),
+          ])
+        : [null, null];
       return c.json<SessionResponse>({
         viewer,
         tokenSource: sample ? null : tokenSource,
         mode,
-        installations,
-        installUrl: shared ? await shared.installUrl().catch(() => null) : null,
+        installations: found?.map(({ account, type }) => ({ account, type })) ?? null,
+        installUrl,
         sample,
         problem: null,
       });

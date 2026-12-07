@@ -65,6 +65,7 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
   const env = options.env ?? process.env;
   const log = options.log ?? jsonLines();
   const settings = serverSettingsFromEnv(env, { sample });
+  const copilot = settings.config.agent.provider === "copilot";
   const common = {
     port: settings.config.port,
     hostname: settings.listenAddress,
@@ -80,7 +81,6 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
   } else {
     const signIn = settings.signIn;
     if (!signIn) throw new ConfigError("Sign-in is not configured.");
-    const copilot = settings.config.agent.provider === "copilot";
     const agent =
       options.provider?.(settings) ??
       (copilot
@@ -120,15 +120,8 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     provider: sample ? null : running.config.agent.provider,
     model: sample
       ? null
-      : (running.config.agent.model ??
-        (running.config.agent.provider === "copilot"
-          ? COPILOT_DEFAULT_MODEL
-          : CLAUDE_DEFAULT_MODEL)),
-    credential: sample
-      ? null
-      : running.config.agent.provider === "copilot"
-        ? "github-app"
-        : "api-key",
+      : (running.config.agent.model ?? (copilot ? COPILOT_DEFAULT_MODEL : CLAUDE_DEFAULT_MODEL)),
+    credential: sample ? null : copilot ? "organization" : "api-key",
     signIn: !sample,
   });
   if (sample && isWildcardAddress(settings.listenAddress)) {
@@ -136,7 +129,7 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
       message: `Sift listens on every address of the container. Publish its port on the host's loopback address only, such as -p 127.0.0.1:${running.port}:${running.port}.`,
     });
   }
-  if (!sample && running.shared) {
+  if (running.shared) {
     // Check the agent and the App once at start: the log says, and the settings page shows it.
     void running.triage.check(true).catch(() => undefined);
     void checkApp(running.shared.signIn.app, log);

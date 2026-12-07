@@ -4,7 +4,7 @@
 
 import type { UserRef } from "@sift/api-types";
 import { GitHubError } from "@sift/github";
-import { and, desc, eq, gte, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { Store } from "../db/open.ts";
 import { sessions } from "../db/schema.ts";
 import { SignInRefused, type GitHubApp, type TokenPair } from "./github-app.ts";
@@ -175,22 +175,18 @@ export class SessionStore {
     return work;
   }
 
+  /** End a session and revoke its token at GitHub, as far as GitHub lets it. */
+  async endAndRevoke(id: string): Promise<void> {
+    const token = this.end(id);
+    if (token) await this.#app.revoke(token);
+  }
+
   /** End a session. Returns its token so it can be revoked, when it could be read. */
   end(id: string): string | null {
     const row = this.#store.db.select().from(sessions).where(eq(sessions.id, id)).get();
     if (!row) return null;
     this.#store.db.delete(sessions).where(eq(sessions.id, id)).run();
     return this.#decrypt(row.accessToken, `${id}:access`);
-  }
-
-  /** People who used Sift since a time, and still have a session. */
-  activeSince(since: Date): string[] {
-    const rows = this.#store.db
-      .selectDistinct({ login: sessions.userLogin })
-      .from(sessions)
-      .where(gte(sessions.lastUsedAt, since))
-      .all();
-    return rows.map((row) => row.login);
   }
 
   /** Remove sessions that can no longer be renewed. */

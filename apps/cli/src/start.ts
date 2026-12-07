@@ -173,9 +173,8 @@ export async function start(options: StartOptions): Promise<Running> {
         publicUrl: options.publicUrl ?? new URL("http://localhost"),
         log,
       },
-      installations: async (one) => {
-        const { viewer } = await one.access.session();
-        const key = viewer.login.toLowerCase();
+      installations: async (one, login) => {
+        const key = login.toLowerCase();
         const cached = seen.get(key);
         if (cached && Date.now() - cached.at < INSTALLATIONS_MS) return cached.list;
         const list = one.access.token().then((token) => githubApp.userInstallations(token));

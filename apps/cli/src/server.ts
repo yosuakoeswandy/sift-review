@@ -162,18 +162,21 @@ export function createApp(deps: AppDeps): Hono {
      * it. A session whose person is not ends. When GitHub cannot say, it stands.
      */
     const stillAllowed = async (found: { id: string; userLogin: string }) => {
-      if (settings.allowedUsers.includes(found.userLogin.toLowerCase())) return true;
+      // A listed login needs no question to GitHub.
+      if (isAllowed(found.userLogin, [], settings)) return true;
       if (settings.allowedOrgs.length > 0) {
         let installations;
         try {
-          installations = await shared.installations(shared.people.get(found.userLogin));
+          installations = await shared.installations(
+            shared.people.get(found.userLogin),
+            found.userLogin,
+          );
         } catch {
           return true;
         }
         if (isAllowed(found.userLogin, installations, settings)) return true;
       }
-      const token = shared.sessions.end(found.id);
-      if (token) await shared.signIn.app.revoke(token);
+      await shared.sessions.endAndRevoke(found.id);
       log("session.ended", { login: found.userLogin, reason: "not-allowed" });
       return false;
     };

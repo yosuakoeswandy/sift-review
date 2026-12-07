@@ -185,9 +185,10 @@ export class GitHubApp {
       if (token && token.expiresAt - INSTALLATION_MARGIN_MS > this.#now()) return token.token;
     }
     const request = (async () => {
+      const app = `Bearer ${this.jwt()}`;
       const installation = (await this.#call(
         `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`,
-        `Bearer ${this.jwt()}`,
+        app,
       ).catch((error: unknown) => {
         if (error instanceof GitHubError && error.kind === "not-found") {
           throw new GitHubError(
@@ -204,14 +205,10 @@ export class GitHubApp {
           `Sift's GitHub App is installed on ${owner}'s personal account. This needs an installation on an organization.`,
         );
       }
-      const body = (await this.#call(
-        `/app/installations/${installation.id}/access_tokens`,
-        `Bearer ${this.jwt()}`,
-        {
-          method: "POST",
-          body: JSON.stringify(options.permissions ? { permissions: options.permissions } : {}),
-        },
-      )) as { token?: unknown; expires_at?: unknown };
+      const body = (await this.#call(`/app/installations/${installation.id}/access_tokens`, app, {
+        method: "POST",
+        body: JSON.stringify(options.permissions ? { permissions: options.permissions } : {}),
+      })) as { token?: unknown; expires_at?: unknown };
       if (typeof body.token !== "string") {
         throw new GitHubError("unavailable", "GitHub did not give an installation token.");
       }
