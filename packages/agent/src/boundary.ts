@@ -74,40 +74,12 @@ export interface LandlockOptions {
 export function landlockBoundary(options: LandlockOptions = {}): Boundary {
   const launcher = options.launcher ?? BOUNDARY_LAUNCHER;
   const platform = options.platform ?? process.platform;
+  // The kernel does not change under a running process: asked once.
+  let probed: Promise<BoundaryCheck> | null = null;
   return {
     name: "landlock",
 
-    async check(): Promise<BoundaryCheck> {
-      if (platform !== "linux") {
-        return {
-          ok: false,
-          message: `The boundary around a run is a feature of the Linux kernel (Landlock), and this is ${platform === "darwin" ? "macOS" : platform}. Run Sift's container image on a Linux host.`,
-        };
-      }
-      const probe = await capture(launcher, ["--probe"], {});
-      if (probe.startError) {
-        return {
-          ok: false,
-          message:
-            probe.startError === "ENOENT"
-              ? `The launcher that sets up the boundary around a run is not built (${launcher}). Sift's container image builds it; outside the image, compile packages/agent/boundary/sift-boundary.c to that path.`
-              : `The launcher that sets up the boundary around a run could not be started (${probe.startError}).`,
-        };
-      }
-      const lines = probe.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
-      const abi = Number(/^landlock-abi (\d+)$/.exec(lines[0] ?? "")?.[1] ?? Number.NaN);
-      if (probe.code === 0 && lines.at(-1) === "ok" && Number.isInteger(abi)) {
-        return { ok: true, detail: `Landlock ABI ${abi} and a seccomp filter` };
-      }
-      const lacks = lines.find((line) => !line.startsWith("landlock-abi ") && line !== "ok");
-      return {
-        ok: false,
-        message: `This host cannot set up the boundary around a run: ${lacks ?? "the launcher ended without saying why"}. Sift needs a Linux kernel of 6.12 or newer with Landlock enabled, and a container runtime whose seccomp profile allows Landlock's system calls, as Docker's default does.`,
-      };
-    },
+    check: () => (probed ??= probe()),
 
     wrap(command, args, grants) {
       const flags = [
@@ -120,6 +92,38 @@ export function landlockBoundary(options: LandlockOptions = {}): Boundary {
       return { command: launcher, args: [...flags, "--", command, ...args] };
     },
   };
+
+  async function probe(): Promise<BoundaryCheck> {
+    if (platform !== "linux") {
+      return {
+        ok: false,
+        message: `The boundary around a run is a feature of the Linux kernel (Landlock), and this is ${platform === "darwin" ? "macOS" : platform}. Run Sift's container image on a Linux host.`,
+      };
+    }
+    const answer = await capture(launcher, ["--probe"], {});
+    if (answer.startError) {
+      return {
+        ok: false,
+        message:
+          answer.startError === "ENOENT"
+            ? `The launcher that sets up the boundary around a run is not built (${launcher}). Sift's container image builds it; outside the image, compile packages/agent/boundary/sift-boundary.c to that path.`
+            : `The launcher that sets up the boundary around a run could not be started (${answer.startError}).`,
+      };
+    }
+    const lines = answer.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const abi = Number(/^landlock-abi (\d+)$/.exec(lines[0] ?? "")?.[1] ?? Number.NaN);
+    if (answer.code === 0 && lines.at(-1) === "ok" && Number.isInteger(abi)) {
+      return { ok: true, detail: `Landlock ABI ${abi} and a seccomp filter` };
+    }
+    const lacks = lines.find((line) => !line.startsWith("landlock-abi ") && line !== "ok");
+    return {
+      ok: false,
+      message: `This host cannot set up the boundary around a run: ${lacks ?? "the launcher ended without saying why"}. Sift needs a Linux kernel of 6.12 or newer with Landlock enabled, and a container runtime whose seccomp profile allows Landlock's system calls, as Docker's default does.`,
+    };
+  }
 }
 
 /**
@@ -144,7 +148,7 @@ export function runGrants(
 }
 
 /** The port of an address on this machine, such as Sift's tool server's. */
-export function portOf(url: string): number {
+function portOf(url: string): number {
   const parsed = new URL(url);
   return Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
 }

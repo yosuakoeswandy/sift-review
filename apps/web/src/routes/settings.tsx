@@ -14,7 +14,7 @@ import { CopyButton } from "@/components/pull-request/copy-button";
 import { RunProgress } from "@/components/pull-request/triage-control";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { plural, relativeTime } from "@/lib/format";
 import { settingsQuery, triageQueueQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
@@ -238,7 +238,7 @@ function usd(amount: number): string {
   return `$${amount.toFixed(amount >= 1 || amount === 0 ? 2 : 3)}`;
 }
 
-const runs = (count: number) => `${count} ${count === 1 ? "run" : "runs"}`;
+const runs = (count: number) => plural(count, "run");
 
 /** What the deployment's runs cost today and this month, its limits, and who caused the runs. */
 function SpendingView({ spending }: { spending: Spending }) {

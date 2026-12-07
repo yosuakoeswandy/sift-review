@@ -7,6 +7,7 @@ import type { PersonSpending, Spending, SpendingTotals, TriageTrigger } from "@s
 import { eq, gte, or } from "drizzle-orm";
 import type { Db } from "../db/open.ts";
 import { triageRuns } from "../db/schema.ts";
+import { plural, sameName } from "../words.ts";
 
 /** The limits of a deployment. Null for none. */
 export interface RunLimits {
@@ -29,16 +30,14 @@ export const LIMIT_NAMES = {
  * Automatic runs stop at this share of a limit, so that what is left of the
  * day goes to the runs people ask for.
  */
-export const AUTOMATIC_SHARE = 0.8;
+const AUTOMATIC_SHARE = 0.8;
 
 export interface LimitReached {
   /** Which limit. */
   limit: keyof RunLimits;
   /** What is reached and when it ends, for the person who asked. */
   message: string;
-  /** When the day's count starts again. */
-  resetsAt: Date;
-  /** Seconds until then. */
+  /** Seconds until the day's count starts again. */
   retryAfterSeconds: number;
 }
 
@@ -53,7 +52,7 @@ export class LimitReachedError extends Error {
 }
 
 /** The start of the UTC day of `now`, and of the next one. */
-export function dayOf(now: Date): { since: Date; until: Date } {
+function dayOf(now: Date): { since: Date; until: Date } {
   const since = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   return { since: new Date(since), until: new Date(since + 24 * 60 * 60_000) };
 }
@@ -158,13 +157,7 @@ export function spending(db: Db, limits: RunLimits, now: Date): Spending {
 /** "in 5 hours", "in 12 minutes". */
 function fromNow(until: Date, now: Date): string {
   const minutes = Math.max(1, Math.ceil((until.getTime() - now.getTime()) / 60_000));
-  if (minutes < 60) return `in ${minutes} minute${minutes === 1 ? "" : "s"}`;
-  const hours = Math.round(minutes / 60);
-  return `in ${hours} hour${hours === 1 ? "" : "s"}`;
-}
-
-function runsADay(count: number): string {
-  return `${count} run${count === 1 ? "" : "s"} a day`;
+  return `in ${minutes < 60 ? plural(minutes, "minute") : plural(Math.round(minutes / 60), "hour")}`;
 }
 
 function dollars(amount: number): string {
@@ -181,7 +174,6 @@ function reachedOn(
   return {
     limit,
     message: say(`at 00:00 UTC, ${fromNow(day.until, now)}`),
-    resetsAt: day.until,
     retryAfterSeconds: Math.max(1, Math.ceil((day.until.getTime() - now.getTime()) / 1000)),
   };
 }
@@ -228,20 +220,19 @@ export function limitReached(
       "runsPerDay",
       now,
       (again) =>
-        `This Sift has reached its limit of ${runsADay(perDay)}, so it starts no more today. It starts runs again ${again}.`,
+        `This Sift has reached its limit of ${plural(perDay, "run")} a day, so it starts no more today. It starts runs again ${again}.`,
     );
   }
   const money = moneyReached(limits, today, share, now);
   if (money) return money;
   const perPerson = limits.runsPerPersonPerDay;
-  const login = cause.login.toLowerCase();
-  const own = today.filter((run) => run.login.toLowerCase() === login).length;
+  const own = today.filter((run) => sameName(run.login, cause.login)).length;
   if (perPerson !== null && own >= perPerson * share) {
     return reachedOn(
       "runsPerPersonPerDay",
       now,
       (again) =>
-        `You have reached this Sift's limit of ${runsADay(perPerson)} for one person. You can start runs again ${again}.`,
+        `You have reached this Sift's limit of ${plural(perPerson, "run")} a day for one person. You can start runs again ${again}.`,
     );
   }
   return null;
@@ -259,7 +250,6 @@ export function startRefused(
   trigger: TriageTrigger,
   now: Date,
 ): LimitReached | null {
-  if (limits.usdPerDay === null) return null;
-  const share = trigger === "automatic" ? AUTOMATIC_SHARE : 1;
-  return moneyReached(limits, countedRuns(db, dayOf(now).since, now), share, now);
+  const moneyOnly = { runsPerDay: null, runsPerPersonPerDay: null, usdPerDay: limits.usdPerDay };
+  return limitReached(db, moneyOnly, { login: "", trigger }, now);
 }

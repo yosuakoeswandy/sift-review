@@ -160,11 +160,11 @@ export interface ServerSettings {
 }
 
 /** The limits of a deployment that sets none. */
-export const DEFAULT_LIMITS: RunLimits = {
+export const DEFAULT_LIMITS = {
   runsPerDay: 200,
   runsPerPersonPerDay: 50,
   usdPerDay: 20,
-};
+} satisfies RunLimits;
 
 /** Every variable `sift serve` reads, for its help. */
 export const SERVER_VARIABLES: { name: string; value: string; about: string }[] = [
@@ -396,8 +396,8 @@ export function serverSettingsFromEnv(
   }
 
   // 0 turns a limit off. Days are those of UTC.
-  const limit = (name: string, fallback: number | null, whole: boolean): number | null => {
-    const value = number(name, fallback ?? 0, 0, 1_000_000, whole);
+  const limit = (name: string, fallback: number, whole: boolean): number | null => {
+    const value = number(name, fallback, 0, 1_000_000, whole);
     return value === 0 ? null : value;
   };
   const limits: RunLimits = {

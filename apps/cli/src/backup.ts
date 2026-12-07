@@ -93,14 +93,20 @@ export function backupDatabase(dataDir: string, target: string): void {
   // It holds private repository data: readable by its owner only. SQLite
   // writes into an empty file that is already there, keeping its mode.
   writeFileSync(target, "", { flag: "wx", mode: 0o600 });
-  const db = new Database(source, { readonly: true, fileMustExist: true });
+  copyWhole(source, target, "The database could not be copied");
+}
+
+/**
+ * Write the database `from` to `to` as one snapshot, with SQLite itself.
+ * @throws BackupError that starts with `failed`, after removing `to`
+ */
+function copyWhole(from: string, to: string, failed: string): void {
+  const db = new Database(from, { readonly: true, fileMustExist: true });
   try {
-    db.prepare("VACUUM INTO ?").run(target);
+    db.prepare("VACUUM INTO ?").run(to);
   } catch (error) {
-    rmSync(target, { force: true });
-    throw new BackupError(
-      `The database could not be copied: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    rmSync(to, { force: true });
+    throw new BackupError(`${failed}: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
     db.close();
   }
@@ -144,25 +150,10 @@ export function restoreDatabase(dataDir: string, source: string, replace = false
   // The data directory holds private repository data: readable by its owner only.
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const copy = temporaryName(dataDir, "restore");
-  const from = new Database(source, { readonly: true, fileMustExist: true });
-  try {
-    from.prepare("VACUUM INTO ?").run(copy);
-  } catch (error) {
-    rmSync(copy, { force: true });
-    throw new BackupError(
-      `The backup could not be copied into ${dataDir}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  } finally {
-    from.close();
-  }
+  copyWhole(source, copy, `The backup could not be copied into ${dataDir}`);
   // What an earlier database left beside it belongs to that one.
   for (const suffix of ["-wal", "-shm"]) rmSync(target + suffix, { force: true });
   renameSync(copy, target);
-}
-
-function fail(message: string): number {
-  console.error(message);
-  return 1;
 }
 
 /** Run `sift backup` or `sift restore`. Returns the exit code. */
@@ -231,7 +222,8 @@ export async function backupCommand(
     console.error(`Restored the backup into ${dataDir}. Start Sift on it.`);
     return 0;
   } catch (error) {
-    if (error instanceof BackupError) return fail(error.message);
-    throw error;
+    if (!(error instanceof BackupError)) throw error;
+    console.error(error.message);
+    return 1;
   }
 }

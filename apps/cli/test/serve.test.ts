@@ -440,13 +440,13 @@ describe("sift serve", () => {
       createClient: fake.createClient,
       webDir,
       boundary: recording,
-      provider: (settings, boundary) =>
+      provider: (settings) =>
         claudeProvider({
           command: bin,
           env: { PATH: process.env.PATH ?? "", HOME: dir },
           credential: { kind: "api-key", key: settings.apiKey ?? "" },
           apiUpstream: api.url,
-          boundary,
+          boundary: recording,
         }),
       triage: { remote: fileRemote(dir) },
     });

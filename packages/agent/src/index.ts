@@ -14,7 +14,6 @@ export {
   type CopilotOptions,
 } from "./copilot.ts";
 export {
-  BOUNDARY_LAUNCHER,
   landlockBoundary,
   noBoundary,
   runGrants,

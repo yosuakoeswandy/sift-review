@@ -54,7 +54,7 @@ export interface ServeOptions {
   env?: Record<string, string | undefined>;
   log?: Logger;
   /** Replaces the agent provider, for tests. */
-  provider?: (settings: ServerSettings, boundary: Boundary) => AgentProvider;
+  provider?: (settings: ServerSettings) => AgentProvider;
   /** Replaces the boundary around a run that the settings name, for tests. */
   boundary?: Boundary;
   /** Replaces Sift's GitHub App, for tests. */
@@ -102,7 +102,7 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     // The Copilot CLI's commands load Sift's validator, so it reads Sift's own code.
     const copilotBounds = { boundary, boundaryReadDirs: [APP_DIR] };
     const agent =
-      options.provider?.(settings, boundary) ??
+      options.provider?.(settings) ??
       (copilot
         ? copilotProvider({
             githubToken: () => Promise.reject(new Error("No repository.")),
