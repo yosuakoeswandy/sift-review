@@ -52,7 +52,7 @@ docker run -d --name sift -p 7438:7438 -v sift-data:/data --env-file local/sift.
 
 Put HTTPS in front of it (a reverse proxy or a load balancer) and set `SIFT_PUBLIC_URL` to the address people open: the session cookie is only sent over HTTPS. `http://localhost:<port>` works too, for trying it on one machine. The image runs as a user that is not root, keeps all its data in the `/data` volume, has a health check on `/api/health`, and stops a running triage when the container stops. It prints one JSON line per event, without code, tokens or keys. On a Mac, use a Docker volume for `/data`, not a folder of the Mac.
 
-**`docs/deploy.md` is the whole guide**: what the host must provide, every step, backup and restore, updating, and removing everything. `docs/deploy-azure.md` is the same on Azure, as commands to paste.
+**`docs/deploy.md` is the whole guide**: what the host must provide, every step, backup and restore, updating, and removing everything. `docs/deploy-azure.md` and `docs/deploy-aws.md` are the same on Azure and on AWS, as commands to paste.
 
 Each run's agent is started inside a boundary of the Linux kernel (Landlock and a seccomp filter): it reaches the run's folders and nothing else on the disk, and on the network only the port numbers of Sift's own tools and of the proxy that adds the API key, even if a pull request talks it into trying. That needs Linux 6.12 or newer, and Sift does not start on a host that cannot set it up. `docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell` tries about forty ways out on the host it runs on.
 
@@ -118,6 +118,6 @@ Then open an issue with the exit code and the output of each, and whether the se
 ## Read more
 
 - `docs/architecture.md`: how Sift works and the decisions behind it
-- `docs/deploy.md` and `docs/deploy-azure.md`: deploying Sift for a team
+- `docs/deploy.md`, `docs/deploy-azure.md` and `docs/deploy-aws.md`: deploying Sift for a team
 - `skills/sift-pr-triage/`: the triage skill and the format of its output
 - `CLAUDE.md`: where things are, and the commands for working on the code

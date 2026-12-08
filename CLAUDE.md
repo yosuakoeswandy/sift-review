@@ -12,7 +12,7 @@ Sift runs on the reviewer's own machine: one `sift` command serves the app on lo
 
 | Path | What |
 |---|---|
-| `docs/` | Architecture; `deploy.md` and `deploy-azure.md`, the guides to deploying `sift serve` |
+| `docs/` | Architecture; `deploy.md`, `deploy-azure.md` and `deploy-aws.md`, the guides to deploying `sift serve` |
 | `skills/sift-pr-triage/` | The triage skill: `SKILL.md`, the JSON schema in `references/schema.md`, helper scripts |
 | `scripts/` | Developer commands. `dummy-pr/` holds the made-up sandbox app (`base.patch`) and its feature patches; `boundary/` holds the attempts to get out of a run |
 | `fixtures/` | Sample diff and triage output. See `fixtures/README.md` |

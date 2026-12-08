@@ -1,6 +1,6 @@
 # Deploying Sift for a team
 
-`sift serve` is Sift as a server that a team signs in to with GitHub. It ships as one container image, is configured only by environment variables, and keeps all its state in one folder. This guide is for any host. `docs/deploy-azure.md` is the same on Azure, as commands to paste.
+`sift serve` is Sift as a server that a team signs in to with GitHub. It ships as one container image, is configured only by environment variables, and keeps all its state in one folder. This guide is for any host. `docs/deploy-azure.md` and `docs/deploy-aws.md` are the same on Azure and on AWS, as commands to paste.
 
 How it works is in `docs/architecture.md`, sections 7 and 13.
 
@@ -28,7 +28,7 @@ people's browsers ──HTTPS──▶ your proxy ──HTTP──▶ sift (one 
 | Outbound HTTPS to `github.com`, `api.github.com` and `api.anthropic.com` | Sign-in, pull requests, clones, the model | |
 | 2 CPUs, 4 GB of memory, 20 GB of disk or more | Building the image needs the memory; clones are partial and only the last ten runs' folders are kept | |
 
-Ubuntu 24.04 with its current kernel and Debian 13 fit; Ubuntu 22.04's kernel is too old. Step 5 tells for any host. Kubernetes fits with one replica and a disk volume (ReadWriteOnce), if the node's kernel does. A container service whose only persistent storage is a file share does not fit.
+Ubuntu 26.04 and Debian 13 fit. Ubuntu 24.04 fits where it runs a newer kernel than the 6.8 it was released with: its images on Azure and AWS do, and elsewhere its `linux-generic-hwe-24.04` package installs one. Ubuntu 22.04's kernel is too old. Step 5 tells for any host. Kubernetes fits with one replica and a disk volume (ReadWriteOnce), if the node's kernel does. A container service whose only persistent storage is a file share does not fit.
 
 ## Steps
 
