@@ -15,19 +15,9 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-/** Thrown by a tool to answer with an error the agent reads, instead of failing the call. */
-export class ToolRefusal extends Error {
-  override name = "ToolRefusal";
-}
+import { answerOf, ToolRefusal, type McpTool } from "./tool.ts";
 
-export interface McpTool {
-  name: string;
-  description: string;
-  /** JSON Schema of the arguments. */
-  inputSchema: Record<string, unknown>;
-  /** The text to answer with. A `ToolRefusal` becomes an error answer with its message. */
-  call(args: Record<string, unknown>, signal: AbortSignal): Promise<string> | string;
-}
+export { ToolRefusal, type McpTool };
 
 export interface McpCall {
   tool: string;
@@ -131,17 +121,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<Running
           string,
           unknown
         >;
-        let text: string;
-        let failed: string | null = null;
-        try {
-          text = await tool.call(args, closing.signal);
-        } catch (thrown) {
-          failed =
-            thrown instanceof ToolRefusal
-              ? thrown.message
-              : `The tool failed: ${thrown instanceof Error ? thrown.message : String(thrown)}`;
-          text = failed;
-        }
+        const { text, error: failed } = await answerOf(tool, args, closing.signal);
         options.onCall?.({ tool: name, args, error: failed });
         return ok({ content: [{ type: "text", text }], isError: failed !== null });
       }

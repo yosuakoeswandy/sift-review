@@ -677,6 +677,8 @@ export class TriageQueue {
 
   /** What surrounds a run, and whether this host can set it up. */
   async #boundaryState(agent: AgentProvider): Promise<SettingsResponse["boundary"]> {
+    // A provider that starts no tool has no process to put a boundary around.
+    if (agent.toolMode === "functions") return { name: "no-tool", ok: true, detail: null };
     const check = await agent.boundary.check();
     return {
       name: agent.boundary.name,

@@ -61,7 +61,10 @@ function Settings({ settings }: { settings: SettingsResponse }) {
 
       <Section title={settings.personal ? "Set by this deployment" : "Triage"}>
         <dl className="m-0 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-6 gap-y-3">
-          <Item name="Agent tool" setting={settings.names.provider}>
+          <Item
+            name={settings.boundary.name === "no-tool" ? "Agent" : "Agent tool"}
+            setting={settings.names.provider}
+          >
             {settings.providerLabel}
             {!settings.providerTested && (
               <span className="mt-0.5 block text-[13px] text-warn">
@@ -81,6 +84,13 @@ function Settings({ settings }: { settings: SettingsResponse }) {
                   <span className="block text-[13px] text-muted-foreground">
                     Its Copilot pays for the run. The App must be installed on the organization with
                     Copilot Requests: read.
+                  </span>
+                </>
+              ) : settings.provider === "claude-api" ? (
+                <>
+                  The Anthropic API key in Sift's environment
+                  <span className="block text-[13px] text-muted-foreground">
+                    Every run is charged to it. The key stays in Sift's own process.
                   </span>
                 </>
               ) : settings.credential === "api-key" ? (
@@ -122,7 +132,11 @@ function Settings({ settings }: { settings: SettingsResponse }) {
           {!settings.triageDisabled && (
             <Item
               name="Around a run"
-              setting={settings.source === "environment" ? "SIFT_RUN_BOUNDARY" : null}
+              setting={
+                settings.source === "environment" && settings.boundary.name !== "no-tool"
+                  ? "SIFT_RUN_BOUNDARY"
+                  : null
+              }
             >
               <Boundary settings={settings} />
             </Item>
@@ -136,11 +150,17 @@ function Settings({ settings }: { settings: SettingsResponse }) {
         </Section>
       )}
 
-      <Section title="Agent tool check">
+      <Section title={settings.boundary.name === "no-tool" ? "Agent check" : "Agent tool check"}>
         {settings.triageDisabled ? (
           <p className="m-0 text-muted-foreground">{settings.triageDisabled}</p>
         ) : (
-          settings.check && <Check label={settings.providerLabel} check={settings.check} />
+          settings.check && (
+            <Check
+              label={settings.providerLabel}
+              check={settings.check}
+              tool={settings.boundary.name !== "no-tool"}
+            />
+          )
         )}
       </Section>
 
@@ -192,6 +212,18 @@ function Personal({ autoTriage }: { autoTriage: boolean | null }) {
 /** What keeps a run's agent to its folders, besides the tool's own rules and Sift's checks. */
 function Boundary({ settings }: { settings: SettingsResponse }) {
   const { boundary } = settings;
+  if (boundary.name === "no-tool") {
+    return (
+      <>
+        No agent tool is started
+        <span className="block text-[13px] text-muted-foreground">
+          Sift calls the model over its API, and all the model can do is call Sift's own functions:
+          read the repository at the pull request's commit, and hand in the triage. No process
+          exists that could open another file or reach the network for it.
+        </span>
+      </>
+    );
+  }
   if (boundary.name === "none") {
     return settings.source === "environment" ? (
       <>
@@ -355,7 +387,7 @@ function Item({
   );
 }
 
-function Check({ label, check }: { label: string; check: ProviderCheck }) {
+function Check({ label, check, tool }: { label: string; check: ProviderCheck; tool: boolean }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const again = async () => {
@@ -369,7 +401,7 @@ function Check({ label, check }: { label: string; check: ProviderCheck }) {
   };
   return (
     <div className="flex flex-col gap-3">
-      <ProviderState label={label} check={check} />
+      <ProviderState label={label} check={check} tool={tool} />
       <div className="flex items-center gap-3 text-[13px] text-muted-foreground">
         <span>Checked {relativeTime(check.checkedAt)}</span>
         <Button variant="outline" size="sm" className="h-7" disabled={busy} onClick={again}>

@@ -5,7 +5,9 @@
 
 import { parseArgs } from "node:util";
 import {
+  CLAUDE_API_DEFAULT_MODEL,
   CLAUDE_DEFAULT_MODEL,
+  claudeApiProvider,
   claudeProvider,
   COPILOT_DEFAULT_MODEL,
   copilotProvider,
@@ -72,6 +74,8 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
   const log = options.log ?? jsonLines();
   const settings = serverSettingsFromEnv(env, { sample });
   const copilot = settings.config.agent.provider === "copilot";
+  // The Anthropic API called from inside Sift: no agent tool is started.
+  const viaApi = settings.config.agent.provider === "claude-api";
   const common = {
     port: settings.config.port,
     hostname: settings.listenAddress,
@@ -88,17 +92,20 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
   } else {
     const signIn = settings.signIn;
     if (!signIn) throw new ConfigError("Sign-in is not configured.");
-    // Runs of a shared Sift stay inside a boundary of the operating system.
-    // A host that cannot set it up is refused here, before anything is served.
-    const boundary =
-      options.boundary ?? (settings.boundary === "none" ? noBoundary : landlockBoundary());
+    // Runs of a shared Sift that start an agent tool stay inside a boundary of
+    // the operating system. A host that cannot set it up is refused here,
+    // before anything is served. Without an agent tool there is no process to
+    // surround, and what the model can do is what Sift's own functions do.
+    const boundary = viaApi
+      ? noBoundary
+      : (options.boundary ?? (settings.boundary === "none" ? noBoundary : landlockBoundary()));
     const bounded = await boundary.check();
     if (!bounded.ok) {
       throw new StartError(
         `${bounded.message}\nTo try Sift on this machine without the boundary, set SIFT_RUN_BOUNDARY=none; that is accepted only with a loopback SIFT_PUBLIC_URL.`,
       );
     }
-    boundaryState = { name: boundary.name, detail: bounded.detail };
+    boundaryState = { name: viaApi ? "no-tool" : boundary.name, detail: bounded.detail };
     // The Copilot CLI's commands load Sift's validator, so it reads Sift's own code.
     const copilotBounds = { boundary, boundaryReadDirs: [APP_DIR] };
     const agent =
@@ -108,10 +115,12 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
             githubToken: () => Promise.reject(new Error("No repository.")),
             ...copilotBounds,
           })
-        : claudeProvider({
-            credential: { kind: "api-key", key: settings.apiKey ?? "" },
-            boundary,
-          }));
+        : viaApi
+          ? claudeApiProvider({ credential: { kind: "api-key", key: settings.apiKey ?? "" } })
+          : claudeProvider({
+              credential: { kind: "api-key", key: settings.apiKey ?? "" },
+              boundary,
+            }));
     running = await start({
       ...common,
       dataDir: settings.dataDir,
@@ -147,7 +156,12 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     provider: sample ? null : running.config.agent.provider,
     model: sample
       ? null
-      : (running.config.agent.model ?? (copilot ? COPILOT_DEFAULT_MODEL : CLAUDE_DEFAULT_MODEL)),
+      : (running.config.agent.model ??
+        (copilot
+          ? COPILOT_DEFAULT_MODEL
+          : viaApi
+            ? CLAUDE_API_DEFAULT_MODEL
+            : CLAUDE_DEFAULT_MODEL)),
     credential: sample ? null : copilot ? "organization" : "api-key",
     signIn: !sample,
     boundary: boundaryState?.name ?? null,

@@ -70,7 +70,8 @@ export interface ReviewSummary {
 // ---------------------------------------------------------------------------
 // Triage runs
 
-export type AgentProviderName = "claude" | "copilot";
+/** An agent tool (`claude`, `copilot`), or the model's API called by Sift itself (`claude-api`). */
+export type AgentProviderName = "claude" | "copilot" | "claude-api";
 
 /**
  * queued -> running -> succeeded | failed. A run for a newer head commit
@@ -659,7 +660,8 @@ export interface SettingsResponse {
  * Sift's checks: nothing more, or a boundary of the operating system.
  */
 export interface RunBoundary {
-  name: "none" | "landlock";
+  /** `no-tool`: no agent tool is started, so there is no process to surround. */
+  name: "none" | "landlock" | "no-tool";
   /** False when the host cannot set it up; runs then fail to start. */
   ok: boolean;
   /** What holds, such as the kernel's Landlock version, or what the host lacks. */

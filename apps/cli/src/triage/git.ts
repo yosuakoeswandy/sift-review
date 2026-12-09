@@ -4,7 +4,8 @@
 
 import { execFile } from "node:child_process";
 
-export type GitErrorKind = "access" | "network" | "other";
+/** `timeout` and `too-much`: a command given a limit of time or of output went past it. */
+export type GitErrorKind = "access" | "network" | "timeout" | "too-much" | "other";
 
 export class GitError extends Error {
   override name = "GitError";
@@ -30,6 +31,10 @@ export interface GitOptions {
   binary?: boolean;
   /** More variables for this command's environment. */
   env?: Record<string, string>;
+  /** Stop the command after this long; it then fails with kind `timeout`. */
+  timeoutMs?: number;
+  /** The most output to keep, in bytes; with more, the command is stopped and fails with kind `too-much`. */
+  maxOutput?: number;
 }
 
 const PASSED = [
@@ -97,9 +102,10 @@ export function git(args: string[], options: GitOptions): Promise<string | Buffe
       {
         cwd: options.cwd,
         env: { ...gitEnv(options.token, options.origin), ...options.env },
-        maxBuffer: MAX_OUTPUT,
+        maxBuffer: options.maxOutput ?? MAX_OUTPUT,
         encoding: options.binary ? "buffer" : "utf8",
         signal: options.signal,
+        ...(options.timeoutMs ? { timeout: options.timeoutMs, killSignal: "SIGKILL" } : {}),
       },
       (error, stdout, stderr) => {
         if (!error) {
@@ -117,12 +123,20 @@ export function git(args: string[], options: GitOptions): Promise<string | Buffe
           reject(error);
           return;
         }
+        const command = args.find((arg) => !arg.startsWith("-")) ?? "";
+        if ((error as NodeJS.ErrnoException).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+          reject(new GitError("too-much", `git ${command} printed more than Sift reads.`, said));
+          return;
+        }
+        if (options.timeoutMs && error.killed) {
+          reject(new GitError("timeout", `git ${command} took too long and was stopped.`, said));
+          return;
+        }
         const kind: GitErrorKind = ACCESS.test(said)
           ? "access"
           : NETWORK.test(said)
             ? "network"
             : "other";
-        const command = args.find((arg) => !arg.startsWith("-")) ?? "";
         reject(new GitError(kind, `git ${command} failed: ${lastLine(said)}`, said));
       },
     );

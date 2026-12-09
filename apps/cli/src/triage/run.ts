@@ -24,6 +24,7 @@ import {
   type ApiUsage,
   type AgentFailure,
   type AgentProvider,
+  type AgentTool,
   type AllowedCommand,
   type ProviderName,
   type RoundResult,
@@ -42,6 +43,8 @@ import type { GitHubAccess } from "../github-access.ts";
 import { SKILL_DIR, type DataPaths } from "../paths.ts";
 import { saveSnapshot } from "../pull-request-store.ts";
 import { checkFileTool, runTools, TOOL_NAMES } from "./agent-tools.ts";
+import { functionTools } from "./function-tools.ts";
+import { answerOf } from "./tool.ts";
 import { checkOutput, type TriageTarget } from "./check.ts";
 import {
   addWorktree,
@@ -55,7 +58,7 @@ import { GitError } from "./git.ts";
 import { ingest } from "./ingest.ts";
 import { copyGuidance, diffOfRecord, prJson } from "./inputs.ts";
 import { startMcpServer, type RunningMcpServer } from "./mcp-server.ts";
-import { repairPrompt, triagePrompt } from "./prompt.ts";
+import { functionsPrompt, repairPrompt, repairSubmitted, triagePrompt } from "./prompt.ts";
 
 function ignore(): void {
   // Nothing to do.
@@ -372,9 +375,10 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       mkdirSync(dir, { recursive: true });
     }
     // A tool paid for by the deployment has no login to find in a home folder,
-    // so it gets one of the run's, and leaves its transcripts there.
+    // so it gets one of the run's, and leaves its transcripts there. A provider
+    // that starts no tool has no files of its own.
     const home =
-      agent.credential === "login"
+      agent.credential === "login" || agent.toolMode === "functions"
         ? undefined
         : { dir: join(runDir, "home"), tmp: join(runDir, "tmp") };
     if (home) for (const dir of Object.values(home)) mkdirSync(dir, { recursive: true });
@@ -498,7 +502,41 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     let prompt: string;
     let commands: AllowedCommand[] = [];
     let toolServer: ToolServer | undefined;
-    if (agent.toolMode === "mcp") {
+    let functions: { tools: AgentTool[]; system: string[] } | undefined;
+    if (agent.toolMode === "functions") {
+      // The agent is a model behind its API: it has these functions and
+      // nothing else, so there is no server to start and no hook to answer.
+      const tools = functionTools({
+        checkout: realpathSync(dirs.checkout),
+        output: files.output,
+        diffText,
+        target: request,
+        headSha,
+        baseSha: fetched.mergeBase,
+        folders: { input: realpathSync(dirs.input), skill: realpathSync(dirs.skill) },
+      });
+      const told = functionsPrompt(
+        { ...request, headSha },
+        {
+          skill: readFileSync(join(dirs.skill, "SKILL.md"), "utf8"),
+          schema: readFileSync(join(dirs.skill, "references", "schema.md"), "utf8"),
+        },
+        guidance,
+      );
+      functions = {
+        system: told.system,
+        tools: tools.map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+          async call(args, toolSignal) {
+            const answer = await answerOf(tool, args, toolSignal);
+            return { text: answer.text, isError: answer.error !== null };
+          },
+        })),
+      };
+      prompt = told.prompt;
+    } else if (agent.toolMode === "mcp") {
       // Sift's own tools, served from this process for this run only.
       const checkout = realpathSync(dirs.checkout);
       server = await startMcpServer({
@@ -562,7 +600,10 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
         guidance,
       );
     }
-    writeFileSync(join(dirs.log, "prompt.txt"), prompt + "\n");
+    writeFileSync(
+      join(dirs.log, "prompt.txt"),
+      [...(functions?.system ?? []), prompt].join("\n\n") + "\n",
+    );
     // Sift's own copy, which the agent cannot reach.
     writeFileSync(join(dirs.log, "pr.diff"), diffText);
     lap("prepare");
@@ -573,6 +614,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       readDirs,
       writeFile: files.output,
       ...(toolServer ? { toolServer } : {}),
+      ...(functions ?? {}),
       commands,
       model,
       logDir: dirs.log,
@@ -651,7 +693,16 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
         });
       }
       state.repairRounds = round + 1;
-      text = repairPrompt(files.output, verdict.problems);
+      text = functions
+        ? // Such an agent knows no path: it submitted the triage, or did not.
+          repairSubmitted(
+            verdict.problems.map((problem) =>
+              problem.startsWith(files.output)
+                ? "No triage was submitted: call submit with the whole triage."
+                : problem,
+            ),
+          )
+        : repairPrompt(files.output, verdict.problems);
     }
     throw new Error("unreachable");
   } catch (error) {

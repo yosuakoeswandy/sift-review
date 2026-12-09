@@ -1,9 +1,10 @@
-// What Sift needs from a coding-agent command-line tool, whichever it is.
+// What Sift needs from whatever runs the triage agent: a coding-agent
+// command-line tool, or the model's API called from inside Sift.
 
 import type { Boundary } from "./boundary.ts";
 import type { ApiUsage } from "./key-proxy.ts";
 
-export type ProviderName = "claude" | "copilot";
+export type ProviderName = "claude" | "copilot" | "claude-api";
 
 /**
  * Why a run, or the check before it, ended without a result. Each kind has a
@@ -71,8 +72,27 @@ export interface ToolServer {
   fileToolCheck?: { url: string; headers: Record<string, string> };
 }
 
-/** How a provider gives the agent Sift's validate and annotate: as MCP tools or as shell commands. */
-export type ToolMode = "mcp" | "commands";
+/**
+ * One of Sift's tools as a function, for a provider that runs the model's
+ * loop inside the Sift process. `call` never throws: a refusal is an answer
+ * the model reads, with `isError` set.
+ */
+export interface AgentTool {
+  name: string;
+  description: string;
+  /** JSON Schema of the arguments. */
+  inputSchema: Record<string, unknown>;
+  call(
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<{ text: string; isError: boolean }>;
+}
+
+/**
+ * How a provider gives the agent Sift's tools: as MCP tools, as shell
+ * commands, or as functions it calls itself, inside the Sift process.
+ */
+export type ToolMode = "mcp" | "commands" | "functions";
 
 export interface SessionOptions {
   /** The agent's working directory: the checkout. */
@@ -88,6 +108,18 @@ export interface SessionOptions {
    * provider whose `toolMode` is `commands`. Each names a script in `readDirs`.
    */
   commands: AllowedCommand[];
+  /**
+   * Sift's tools, for a provider whose `toolMode` is `functions`: the only
+   * things its model can do. Such a provider reads no folder and writes no
+   * file but its log.
+   */
+  tools?: AgentTool[];
+  /**
+   * What the model is told before the first prompt, for a provider whose
+   * `toolMode` is `functions`: the method first, then what this run adds.
+   * It stays in force when the conversation is summarized.
+   */
+  system?: string[];
   /** Model name passed to the tool. Always set: the restrictions also make the tool ignore the person's own model setting. */
   model: string;
   /** Where to keep the tool's event stream, one file per round. Outside what the agent may read. */
@@ -131,7 +163,10 @@ export interface RoundResult {
   /** The model the tool reports having run; null when it did not say. */
   model: string | null;
   usage: Usage | null;
-  /** Token counts as the API reported them to Sift's key proxy; null without one. */
+  /**
+   * Token counts as the API itself reported them, to Sift's key proxy or to
+   * a provider that calls the API; null when Sift saw none.
+   */
   apiUsage: ApiUsage | null;
   /** Calls the tool refused, as "Tool: input". */
   denied: string[];
