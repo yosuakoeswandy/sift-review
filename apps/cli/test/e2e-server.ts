@@ -2,7 +2,9 @@
 // not in sample mode, so the queue runs. The agent is the fake provider and
 // git fetches from the sample repository. No token, no network, no agent tool.
 //
-//   node apps/cli/test/e2e-server.ts --port 7441
+//   node apps/cli/test/e2e-server.ts --port 7441 [--limit-runs 1]
+//
+// --limit-runs: at most this many runs a day, as a deployment's limit.
 //
 // What each pull request's runs do:
 //   89 (triaged): a run asked for writes the triage again after two seconds.
@@ -19,7 +21,9 @@ import { sampleAccess, seedSample } from "../src/sample.ts";
 import { start } from "../src/start.ts";
 import { fakeAgentByPullRequest, fileRemote, sampleSource, writesTriage } from "./fake-agent.ts";
 
-const { values } = parseArgs({ options: { port: { type: "string", default: "7441" } } });
+const { values } = parseArgs({
+  options: { port: { type: "string", default: "7441" }, "limit-runs": { type: "string" } },
+});
 
 const after = (ms: number): FakeRound => ({
   ...writesTriage,
@@ -60,6 +64,15 @@ const running = await start({
   triage: {
     providers: () => agent,
     remote: fileRemote(dir),
+    ...(values["limit-runs"]
+      ? {
+          limits: {
+            runsPerDay: Number(values["limit-runs"]),
+            runsPerPersonPerDay: null,
+            usdPerDay: null,
+          },
+        }
+      : {}),
   },
 });
 console.warn(`Sift with a fake agent at ${running.url}; data in ${dir}`);

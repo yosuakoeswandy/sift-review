@@ -151,7 +151,14 @@ function sentence(failure: AgentFailure, label: string): string {
   return `${failure.message} ${label} said: “${failure.toolMessage.trim()}”`;
 }
 
-/** Delete run folders beyond the newest `keep`, and checkouts left by runs no longer running. */
+/**
+ * In a run's folder, what holds the repository's code and goes when the run
+ * ends: the checkout, and the agent tool's own files, its session transcripts
+ * among them, when the tool's home folder is the run's.
+ */
+const GONE_AFTER_A_RUN = ["checkout", "home", "tmp"];
+
+/** Delete run folders beyond the newest `keep`, and what runs no longer running left of their code. */
 export async function pruneRuns(
   deps: Pick<TriageDeps, "store" | "paths">,
   keep: number = KEPT_RUNS,
@@ -174,8 +181,10 @@ export async function pruneRuns(
     if (running.has(id)) continue;
     const folder = join(dir, String(id));
     if (index >= keep) rmSync(folder, { recursive: true, force: true });
-    else if (existsSync(join(folder, "checkout"))) {
-      rmSync(join(folder, "checkout"), { recursive: true, force: true });
+    else {
+      for (const name of GONE_AFTER_A_RUN) {
+        rmSync(join(folder, name), { recursive: true, force: true });
+      }
     }
   }
 }
@@ -362,6 +371,13 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     for (const dir of [dirs.input, dirs.out, dirs.log]) {
       mkdirSync(dir, { recursive: true });
     }
+    // A tool paid for by the deployment has no login to find in a home folder,
+    // so it gets one of the run's, and leaves its transcripts there.
+    const home =
+      agent.credential === "login"
+        ? undefined
+        : { dir: join(runDir, "home"), tmp: join(runDir, "tmp") };
+    if (home) for (const dir of Object.values(home)) mkdirSync(dir, { recursive: true });
 
     let token: string;
     try {
@@ -560,6 +576,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       commands,
       model,
       logDir: dirs.log,
+      ...(home ? { home } : {}),
       signal,
       onEvent: (event) => progress({ phase: "event", event }),
     });
@@ -577,6 +594,8 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
               startedAt: roundStart,
             },
       );
+      // Set before the round: the run counts toward the day's limits once its agent may have run.
+      timings.agent ??= 0;
       const result: RoundResult = await session.send(text);
       state.model ??= result.model;
       // Claude Code reports the session's totals after each round.
@@ -646,7 +665,9 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     if (runDir) {
       const checkout = join(runDir, "checkout");
       if (clone) await removeWorktree(clone, checkout);
-      else rmSync(checkout, { recursive: true, force: true });
+      for (const name of GONE_AFTER_A_RUN) {
+        rmSync(join(runDir, name), { recursive: true, force: true });
+      }
     }
     await pruneRuns(deps).catch(ignore);
   }

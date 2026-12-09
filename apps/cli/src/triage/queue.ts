@@ -28,6 +28,14 @@ import { silent, type Logger } from "../log.ts";
 import type { DataPaths } from "../paths.ts";
 import { saveSnapshot, type PullRequestRow } from "../pull-request-store.ts";
 import { hasTriage, toRun, triageState, type LiveRun } from "../triage-read.ts";
+import {
+  limitReached,
+  LimitReachedError,
+  spending,
+  startRefused,
+  type LimitReached,
+  type RunLimits,
+} from "./limits.ts";
 import { runTriage, type TriageDeps, type TriageOutcome } from "./run.ts";
 
 /** A provider check this old is done again before it decides anything. */
@@ -61,6 +69,8 @@ export interface QueueOptions extends Pick<
   providerFor?: (name: ProviderName, repo: { owner: string; name: string }) => AgentProvider;
   /** Whether automatic triage is on for a person; `config.triage.auto` when not given. */
   autoTriageFor?: (login: string) => boolean;
+  /** How many runs a day, and how much money, the deployment allows. None when not given. */
+  limits?: RunLimits;
   /** Why Sift starts no runs at all, such as sample data. Null when it does. */
   disabled?: string | null;
   /** Where the settings came from; config.json in the data directory by default. */
@@ -180,6 +190,12 @@ export class TriageQueue {
     this.#enqueue(pr, "opened", login);
   }
 
+  /** The limit that refuses one more run caused by this person; null without limits. */
+  #limit(login: string, trigger: TriageTrigger): LimitReached | null {
+    const limits = this.#options.limits;
+    return limits ? limitReached(this.#db, limits, { login, trigger }, this.#now()) : null;
+  }
+
   /**
    * An inbox refresh ended. With automatic triage on, starts a run for each
    * open pull request that requests the person's review and has none of its head.
@@ -209,7 +225,8 @@ export class TriageQueue {
       // Read again: another trigger may have started one meanwhile.
       const fresh = this.#db.select().from(pullRequests).where(eq(pullRequests.id, pr.id)).get();
       if (fresh && fresh.headSha === pr.headSha && this.#wanted(fresh)) {
-        this.#enqueue(fresh, "automatic", login);
+        // The limits are the same for the rest: one refusal says it for all.
+        if (this.#enqueue(fresh, "automatic", login)) return;
       }
     }
   }
@@ -218,6 +235,7 @@ export class TriageQueue {
    * The person asked for a run. Reads the pull request from GitHub, as them,
    * for its head; runs even when the head has a triage or its last run failed.
    * @throws GitHubError when GitHub cannot say
+   * @throws LimitReachedError when the deployment's limit for the day is reached
    */
   async ask(
     access: GitHubAccess,
@@ -230,7 +248,10 @@ export class TriageQueue {
       login: viewer.login,
     }));
     const pr = saveSnapshot(this.#db, full.snapshot, this.#now());
-    if (!this.disabled && !this.#closed) this.#enqueue(pr, "asked", login);
+    if (!this.disabled && !this.#closed) {
+      const refused = this.#enqueue(pr, "asked", login);
+      if (refused) throw new LimitReachedError(refused);
+    }
     return pr;
   }
 
@@ -271,10 +292,33 @@ export class TriageQueue {
     return !last || last.status === "succeeded" || last.status === "superseded";
   }
 
-  /** Queue a run of the pull request's head, replacing runs of other heads. Returns its id. */
-  #enqueue(pr: PullRequestRow, trigger: TriageTrigger, login: string): number {
-    const db = this.#db;
-    const id = db.transaction((tx) => {
+  /**
+   * Queue a run of the pull request's head, replacing runs of other heads.
+   * Returns the limit that refused a new run, or null.
+   */
+  #enqueue(pr: PullRequestRow, trigger: TriageTrigger, login: string): LimitReached | null {
+    let id: number;
+    try {
+      id = this.#insert(pr, trigger, login);
+    } catch (error) {
+      // Refused: the transaction is rolled back, so runs of other heads stay queued.
+      if (!(error instanceof LimitReachedError)) throw error;
+      this.#log("run.refused", { pullRequest: pr.id, trigger, limit: error.reached.limit });
+      return error.reached;
+    }
+    this.#log("run.queued", { run: id, pullRequest: pr.id, head: pr.headSha, trigger });
+    const current = this.#current;
+    if (current?.pullRequestId === pr.id && current.headSha !== pr.headSha && !current.stopping) {
+      current.stopping = "replaced";
+      current.controller.abort();
+    }
+    this.#kick();
+    return null;
+  }
+
+  /** The transaction of `#enqueue`. @throws LimitReachedError, which rolls it back */
+  #insert(pr: PullRequestRow, trigger: TriageTrigger, login: string): number {
+    return this.#db.transaction((tx): number => {
       tx.update(triageRuns)
         .set({ status: "superseded", finishedAt: this.#now() })
         .where(
@@ -305,6 +349,8 @@ export class TriageQueue {
         }
         return active.id;
       }
+      const refused = this.#limit(login, trigger);
+      if (refused) throw new LimitReachedError(refused);
       const agent = this.#provider();
       return tx
         .insert(triageRuns)
@@ -321,14 +367,6 @@ export class TriageQueue {
         .returning({ id: triageRuns.id })
         .get().id;
     });
-    this.#log("run.queued", { run: id, pullRequest: pr.id, head: pr.headSha, trigger });
-    const current = this.#current;
-    if (current?.pullRequestId === pr.id && current.headSha !== pr.headSha && !current.stopping) {
-      current.stopping = "replaced";
-      current.controller.abort();
-    }
-    this.#kick();
-    return id;
   }
 
   // -------------------------------------------------------------------------
@@ -346,9 +384,35 @@ export class TriageQueue {
       .get();
   }
 
+  /** The limit that keeps a queued run from starting: the day's money, spent while it waited. */
+  #startRefused(trigger: TriageTrigger): LimitReached | null {
+    const limits = this.#options.limits;
+    return limits ? startRefused(this.#db, limits, trigger, this.#now()) : null;
+  }
+
   #kick(): void {
     if (this.disabled || !this.#started || this.#closed || this.#current) return;
-    const next = this.#nextRow();
+    let next = this.#nextRow();
+    let refused: LimitReached | null;
+    while (next && (refused = this.#startRefused(next.run.trigger))) {
+      this.#db
+        .update(triageRuns)
+        .set({
+          status: "failed",
+          failureKind: "usage-limit",
+          error: refused.message,
+          finishedAt: this.#now(),
+        })
+        .where(eq(triageRuns.id, next.run.id))
+        .run();
+      this.#log("run.refused", {
+        run: next.run.id,
+        pullRequest: next.pr.id,
+        trigger: next.run.trigger,
+        limit: refused.limit,
+      });
+      next = this.#nextRow();
+    }
     if (!next) {
       for (const resolve of this.#idle.splice(0)) resolve();
       return;
@@ -611,6 +675,16 @@ export class TriageQueue {
     return this.#checking;
   }
 
+  /** What surrounds a run, and whether this host can set it up. */
+  async #boundaryState(agent: AgentProvider): Promise<SettingsResponse["boundary"]> {
+    const check = await agent.boundary.check();
+    return {
+      name: agent.boundary.name,
+      ok: check.ok,
+      detail: check.ok ? check.detail : check.message,
+    };
+  }
+
   /** The triage settings, where they are changed, and whether the tool can run. */
   async settings(fresh = false): Promise<SettingsResponse> {
     const { config } = this.#options;
@@ -633,6 +707,8 @@ export class TriageQueue {
       check: await this.check(fresh),
       triageDisabled: this.disabled,
       personal: null,
+      boundary: await this.#boundaryState(agent),
+      spending: this.#options.limits ? spending(this.#db, this.#options.limits, this.#now()) : null,
     };
   }
 }

@@ -52,6 +52,10 @@ docker run -d --name sift -p 7438:7438 -v sift-data:/data --env-file local/sift.
 
 Put HTTPS in front of it (a reverse proxy or a load balancer) and set `SIFT_PUBLIC_URL` to the address people open: the session cookie is only sent over HTTPS. `http://localhost:<port>` works too, for trying it on one machine. The image runs as a user that is not root, keeps all its data in the `/data` volume, has a health check on `/api/health`, and stops a running triage when the container stops. It prints one JSON line per event, without code, tokens or keys. On a Mac, use a Docker volume for `/data`, not a folder of the Mac.
 
+**`docs/deploy.md` is the whole guide**: what the host must provide, every step, backup and restore, updating, and removing everything. `docs/deploy-azure.md` and `docs/deploy-aws.md` are the same on Azure and on AWS, as commands to paste.
+
+Each run's agent is started inside a boundary of the Linux kernel (Landlock and a seccomp filter): it reaches the run's folders and nothing else on the disk, and on the network only the port numbers of Sift's own tools and of the proxy that adds the API key, even if a pull request talks it into trying. That needs Linux 6.12 or newer, and Sift does not start on a host that cannot set it up. `docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell` tries about forty ways out on the host it runs on.
+
 | Variable | Default | |
 |---|---|---|
 | `SIFT_GITHUB_APP_ID` | required | The App's id |
@@ -70,11 +74,17 @@ Put HTTPS in front of it (a reverse proxy or a load balancer) and set `SIFT_PUBL
 | `SIFT_AGENT_MODEL` | `claude-haiku-5-5` | |
 | `SIFT_TRIAGE_AUTO` | `false` | Triage the pull requests that request someone's review after their inbox refreshes. Each person can turn it off for themselves on the settings page |
 | `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | |
+| `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day (UTC) for everybody together; `0` for no limit |
+| `SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY` | `50` | Runs a day that one person may cause; `0` for no limit |
+| `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the costs the agent tool reports; `0` for no limit |
+| `SIFT_RUN_BOUNDARY` | `landlock` | `none` runs without the boundary; accepted only with a loopback `SIFT_PUBLIC_URL` and a loopback `SIFT_LISTEN_ADDRESS` (or `0.0.0.0` inside the image), for trying Sift on one machine such as a Mac |
 | `SIFT_SYNC_INTERVAL_MINUTES` | `3` | `0` for no background refresh. Only the inboxes of people who used Sift in the last half hour are refreshed |
 
 A missing or wrong variable stops the start with a sentence that names it; `sift serve --help` lists them all. `docker run … sift serve --sample` serves the made-up sample without sign-in, a token or a key; it stays on the loopback address.
 
-With an API key, each run is a real charge on the key's organization: about $0.01 to $0.02 for a small pull request on Claude Haiku 5.5, and 25 to 35 times that on Claude Opus 5.5.
+With an API key, each run is a real charge on the key's organization: about $0.01 to $0.02 for a small pull request on Claude Haiku 5.5, and 25 to 35 times that on Claude Opus 5.5. At a limit Sift starts no more runs until the day ends and says so to whoever asks; automatic runs stop earlier, at 80% of a limit. The settings page shows what was spent today and this month and how many runs each person caused.
+
+`docker exec sift sift backup - > sift-backup.db` copies the database to one file while Sift runs, and `docker run --rm -i -v sift-data:/data sift restore - < sift-backup.db` puts it into a volume Sift is not running on.
 
 ### What Sift stores about a person
 
@@ -83,7 +93,8 @@ Their GitHub login and avatar address; per sign-in, their GitHub token and the t
 ## Known limitations
 
 - Sift runs on macOS, or on Linux as the container image (`sift serve`). It does not start on Windows.
-- The triage agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. That is not an operating-system sandbox.
+- The triage agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. Locally that is not an operating-system sandbox; `sift serve` adds one.
+- `sift serve` needs a Linux host with kernel 6.12 or newer. On a Mac, with Docker Desktop or without a container, the boundary may be missing: `SIFT_RUN_BOUNDARY=none` starts it for trying on one machine.
 - The Copilot provider has never run against the real tool, locally or billed to an organization.
 
 ### Help test the Copilot provider
@@ -107,5 +118,6 @@ Then open an issue with the exit code and the output of each, and whether the se
 ## Read more
 
 - `docs/architecture.md`: how Sift works and the decisions behind it
+- `docs/deploy.md`, `docs/deploy-azure.md` and `docs/deploy-aws.md`: deploying Sift for a team
 - `skills/sift-pr-triage/`: the triage skill and the format of its output
 - `CLAUDE.md`: where things are, and the commands for working on the code

@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { noBoundary } from "./boundary.ts";
 import type { ApiUsage } from "./key-proxy.ts";
 import { stopFailure } from "./process.ts";
 import type {
@@ -76,6 +77,7 @@ export function fakeProvider(script: FakeScript): FakeProvider {
     defaultModel: "fake-default",
     toolMode: script.toolMode ?? "mcp",
     credential: script.credential ?? "login",
+    boundary: noBoundary,
     sessions,
     async check() {
       return script.check ?? { ok: true, version: "1.0.0", account: null };

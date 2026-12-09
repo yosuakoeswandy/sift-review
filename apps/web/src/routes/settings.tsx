@@ -1,8 +1,9 @@
 // Settings: what config.json or the environment says about triage, what
-// pays for the agent, whether the agent tool can run, and the runs in the
-// queue, all read only; on a shared Sift also the person's own settings.
+// pays for the agent, what keeps a run in its folders, whether the agent tool
+// can run, and the runs in the queue, all read only; on a shared Sift also the
+// person's own settings, and what its runs cost and who caused them.
 
-import type { ProviderCheck, SettingsResponse } from "@sift/api-types";
+import type { ProviderCheck, SettingsResponse, Spending } from "@sift/api-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
@@ -13,7 +14,7 @@ import { CopyButton } from "@/components/pull-request/copy-button";
 import { RunProgress } from "@/components/pull-request/triage-control";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { plural, relativeTime } from "@/lib/format";
 import { settingsQuery, triageQueueQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
@@ -118,8 +119,22 @@ function Settings({ settings }: { settings: SettingsResponse }) {
           <Item name="Time limit" setting={settings.names.timeoutMinutes}>
             {settings.timeoutMinutes} minutes per run
           </Item>
+          {!settings.triageDisabled && (
+            <Item
+              name="Around a run"
+              setting={settings.source === "environment" ? "SIFT_RUN_BOUNDARY" : null}
+            >
+              <Boundary settings={settings} />
+            </Item>
+          )}
         </dl>
       </Section>
+
+      {settings.spending && (
+        <Section title="Runs and what they cost">
+          <SpendingView spending={settings.spending} />
+        </Section>
+      )}
 
       <Section title="Agent tool check">
         {settings.triageDisabled ? (
@@ -174,6 +189,141 @@ function Personal({ autoTriage }: { autoTriage: boolean | null }) {
   );
 }
 
+/** What keeps a run's agent to its folders, besides the tool's own rules and Sift's checks. */
+function Boundary({ settings }: { settings: SettingsResponse }) {
+  const { boundary } = settings;
+  if (boundary.name === "none") {
+    return settings.source === "environment" ? (
+      <>
+        <span className="text-warn">No boundary of the operating system</span>
+        <span className="block text-[13px] text-muted-foreground">
+          The agent tool runs with Sift's own rights; only its own rules and Sift's checks keep a
+          run in its folders. For trying Sift on one machine, not for other people.
+        </span>
+      </>
+    ) : (
+      <>
+        The agent tool's own rules and Sift's checks
+        <span className="block text-[13px] text-muted-foreground">
+          The agent has no shell and may read only the run's folders. It runs with your own rights;
+          no boundary of the operating system surrounds it.
+        </span>
+      </>
+    );
+  }
+  if (!boundary.ok) {
+    return (
+      <>
+        <span className="text-bad">The boundary cannot be set up, so runs will not start</span>
+        {boundary.detail && <span className="block text-[13px]">{boundary.detail}</span>}
+      </>
+    );
+  }
+  return (
+    <>
+      A boundary of the operating system{boundary.detail ? `: ${boundary.detail}` : ""}
+      <span className="block text-[13px] text-muted-foreground">
+        The agent tool reaches the run's folders and nothing else on this machine
+        {settings.credential === "organization"
+          ? ", and the network"
+          : ", and on the network only the port numbers of Sift's tools and the key proxy"}
+        , even if a pull request talks it into trying.
+      </span>
+    </>
+  );
+}
+
+/** Dollars: cents from a dollar up, tenths of a cent below. */
+function usd(amount: number): string {
+  return `$${amount.toFixed(amount >= 1 || amount === 0 ? 2 : 3)}`;
+}
+
+const runs = (count: number) => plural(count, "run");
+
+/** What the deployment's runs cost today and this month, its limits, and who caused the runs. */
+function SpendingView({ spending }: { spending: Spending }) {
+  const { today, month, limits, limitNames, people } = spending;
+  const ends = new Date(spending.dayEnds).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const share = Math.round(spending.automaticShare * 100);
+  const unreported = month.runsWithoutCost;
+  return (
+    <div className="flex flex-col gap-4">
+      <dl className="m-0 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-6 gap-y-3">
+        <Item name="Today" setting={null}>
+          {runs(today.runs)}, {usd(today.costUsd)}
+          <span className="block text-[13px] text-muted-foreground">
+            The day ends at {ends} (midnight in UTC).
+          </span>
+        </Item>
+        <Item name="This month" setting={null}>
+          {runs(month.runs)}, {usd(month.costUsd)}
+        </Item>
+        <Item name="Runs a day" setting={limitNames.runsPerDay}>
+          {limits.runsPerDay === null ? "No limit" : `At most ${limits.runsPerDay}, for everybody`}
+        </Item>
+        <Item name="Runs a day, one person" setting={limitNames.runsPerPersonPerDay}>
+          {limits.runsPerPersonPerDay === null
+            ? "No limit"
+            : `At most ${limits.runsPerPersonPerDay}`}
+        </Item>
+        <Item name="Money a day" setting={limitNames.usdPerDay}>
+          {limits.usdPerDay === null ? "No limit" : `At most ${usd(limits.usdPerDay)}`}
+        </Item>
+      </dl>
+      <p className="m-0 text-[13px] text-muted-foreground">
+        At a limit Sift starts no more runs until the day ends, and says so when you ask for one.
+        Automatic runs stop earlier, at {share}% of a limit. A run that has started is not stopped.
+        Costs are what the agent tool reported for each run, at list prices; the bill is the API
+        key's.
+        {unreported > 0 &&
+          ` ${runs(unreported)} this month ended without a reported cost, because ${unreported === 1 ? "it was" : "they were"} stopped or failed mid-way; ${unreported === 1 ? "its" : "their"} cost is not in these sums.`}
+      </p>
+      {people.length === 0 ? (
+        <p className="m-0 text-muted-foreground">Nobody has caused a run this month.</p>
+      ) : (
+        <table className="w-full border-collapse text-left text-[13px] tabular-nums">
+          <caption className="sr-only">Who caused the runs of this month</caption>
+          <thead>
+            <tr className="text-muted-foreground">
+              <th scope="col" className="py-1 pr-4 font-normal">
+                Caused by
+              </th>
+              <th scope="col" className="py-1 pr-4 text-right font-normal">
+                Today
+              </th>
+              <th scope="col" className="py-1 pr-4 text-right font-normal">
+                This month
+              </th>
+              <th scope="col" className="py-1 pr-4 text-right font-normal">
+                Of those, automatic
+              </th>
+              <th scope="col" className="py-1 text-right font-normal">
+                Cost this month
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {people.map((person) => (
+              <tr key={person.login} className="border-t">
+                <th scope="row" className="py-1.5 pr-4 font-medium [overflow-wrap:anywhere]">
+                  {person.login}
+                </th>
+                <td className="py-1.5 pr-4 text-right">{person.runsToday}</td>
+                <td className="py-1.5 pr-4 text-right">{person.runsThisMonth}</td>
+                <td className="py-1.5 pr-4 text-right">{person.automaticThisMonth}</td>
+                <td className="py-1.5 text-right">{usd(person.costUsdThisMonth)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="rounded-lg border bg-card">
@@ -196,7 +346,9 @@ function Item({
     <>
       <dt className="text-muted-foreground">
         {name}
-        {setting && <code className="block font-mono text-[11.5px]">{setting}</code>}
+        {setting && (
+          <code className="block font-mono text-[11.5px] [overflow-wrap:anywhere]">{setting}</code>
+        )}
       </dt>
       <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{children}</dd>
     </>

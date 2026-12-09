@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { checkApiKey, keyFailure } from "./api-key.ts";
+import { noBoundary, runGrants, type Boundary } from "./boundary.ts";
 import { startKeyProxy, type KeyProxy, type ProxyReport } from "./key-proxy.ts";
 import {
   capture,
@@ -42,6 +43,8 @@ export interface ClaudeOptions {
   apiUpstream?: string;
   /** For the key's check; tests pass a stand-in. */
   fetch?: typeof fetch;
+  /** What surrounds each round's process; nothing by default. */
+  boundary?: Boundary;
 }
 
 /** Names besides the minimal ones: where Claude Code keeps its login, if the person moved it. */
@@ -60,6 +63,7 @@ const CLAUDE_QUIET = {
 export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
   const command = options.command ?? "claude";
   const credential = options.credential ?? { kind: "login" };
+  const boundary = options.boundary ?? noBoundary;
   const upstream = options.apiUpstream ? { upstream: options.apiUpstream } : {};
   const env: Record<string, string> = {
     ...minimalEnv(CLAUDE_ENV, options.env ?? process.env),
@@ -84,10 +88,20 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
       proxy = await startKeyProxy({ key: credential.key, ...upstream });
       roundEnv = { ...env, ANTHROPIC_BASE_URL: proxy.url, ANTHROPIC_API_KEY: proxy.secret };
     }
+    if (session.home) {
+      // The tool's own files, its transcripts among them, stay in the run's folder.
+      roundEnv = {
+        ...roundEnv,
+        HOME: session.home.dir,
+        TMPDIR: session.home.tmp,
+        CLAUDE_CONFIG_DIR: join(session.home.dir, ".claude"),
+      };
+    }
+    // Inside the boundary: the run's folders, Sift's tool server and the key proxy.
+    const start = boundary.wrap(command, args, runGrants(session, proxy ? [proxy.url] : []));
     try {
       const spawned = await spawnLogged({
-        command,
-        args,
+        ...start,
         cwd: session.cwd,
         env: roundEnv,
         stdin: prompt,
@@ -109,6 +123,7 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
     defaultModel: CLAUDE_DEFAULT_MODEL,
     toolMode: "mcp",
     credential: credential.kind,
+    boundary,
 
     async check(): Promise<CheckResult> {
       const version = await capture(command, ["--version"], env);
