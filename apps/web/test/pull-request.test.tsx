@@ -539,11 +539,13 @@ describe("a decision card", () => {
       "/acme/shop/pull/88?tab=files#R55:src/orders/totals.ts",
     );
 
-    expect(card.queryByText(/const freeShippingGapCents/)).toBeNull();
+    // A line's text is split into coloured pieces once highlighted.
+    const anchorLine = codeLine(/const freeShippingGapCents/);
+    expect(card.queryByText(anchorLine)).toBeNull();
     await userEvent.click(card.getByRole("button", { name: "Show line 55 of totals.ts" }));
-    card.getByText(/const freeShippingGapCents/);
+    card.getByText(anchorLine);
     await userEvent.click(card.getByRole("button", { name: "Hide line 55 of totals.ts" }));
-    expect(card.queryByText(/const freeShippingGapCents/)).toBeNull();
+    expect(card.queryByText(anchorLine)).toBeNull();
   });
 
   it("gives the author nothing to answer", async () => {
@@ -1144,3 +1146,10 @@ describe("Discuss", () => {
     ]);
   });
 });
+
+/** Matches the code of a diff line by its whole text, however it is split into coloured pieces. */
+function codeLine(text: RegExp) {
+  return (_: string, element: Element | null) =>
+    element?.matches("[data-kind] > span:last-child") === true &&
+    text.test(element.textContent ?? "");
+}
