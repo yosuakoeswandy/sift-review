@@ -6,13 +6,16 @@ Sift runs on the reviewer's own machine: one `sift` command serves the app on lo
 
 ## Read this before doing anything
 
-`docs/architecture.md`: how Sift works and the decisions already made. Treat those decisions as settled.
+- `docs/features/README.md`: the index of Sift's features. Each folder has `product.md` (what the feature does for the person using it) and `technical.md` (how it is built). Read the folders of the feature you are changing.
+- `docs/architecture.md`: the decisions already made, the trust boundaries, and the evidence behind them (tested versions, flags, security findings). Treat those decisions as settled. Read it before changing triage runs, agent providers, sign-in or anything that writes to GitHub.
+
+A change to how a feature behaves updates its two pages in `docs/features/` in the same pull request, and `docs/architecture.md` when it changes a decision or its evidence.
 
 ## Where things are
 
 | Path | What |
 |---|---|
-| `docs/` | Architecture; `deploy.md`, `deploy-azure.md` and `deploy-aws.md`, the guides to deploying `sift serve` |
+| `docs/` | `features/`, the product and technical documentation of each feature, one folder per feature; `architecture.md`, the decisions and their evidence; `deploy.md`, `deploy-azure.md` and `deploy-aws.md`, the guides to deploying `sift serve` |
 | `skills/sift-pr-triage/` | The triage skill: `SKILL.md`, the JSON schema in `references/schema.md`, helper scripts |
 | `scripts/` | Developer commands. `dummy-pr/` holds the made-up sandbox app (`base.patch`) and its feature patches; `copilot-sdk/` holds the check of the Copilot runtime |
 | `fixtures/` | Sample diff and triage output. See `fixtures/README.md` |

@@ -1,0 +1,34 @@
+# Files changed
+
+The **Files changed** tab shows the diff. It has two views, switched at the top: **Files**, the diff file by file in path order, and **Walkthrough**, the same changes regrouped in reading order ([walkthrough](../walkthrough/product.md)). This page is about Files.
+
+## Finding your way
+
+- **File tree** on the left, folders first, with each file's change (added, modified, deleted, renamed) and its Viewed state. Filter it by name.
+- **Attention bar**: how many files are Must read, Worth a look and Skim/skip. Click a level to jump to its first file.
+- **Attention highlight** on each file name, so the important ones stand out while you scroll. The file's header shows the agent's reason: what to look for, or why it is fine to skim. Hover a file in the tree to see it there too.
+- **Collapse skim/skip** closes every Skim/skip file at once.
+- **Unified** or **Split** layout.
+
+Files start open, except deleted files, files with more than 400 changed lines, and files you marked as Viewed.
+
+## What the triage adds to the diff
+
+- **Focus bands** beside the line numbers of the lines where your time is best spent, with a note on what they do.
+- **Decision markers** beside the lines a decision is about. Open one to read the decision's card in place, answer it, and move to the **Previous** or **Next** decision.
+
+See [risk and attention](../risk-and-attention/product.md) and [decisions](../decisions/product.md).
+
+## Viewed
+
+Tick **Viewed** on a file once you have read it. The file closes; untick it to open it again. The mark is GitHub's own: it shows on github.com too, and GitHub clears it when the file changes in a later push.
+
+## Commenting
+
+Hover a line and click the plus to comment on it; shift-click or drag to comment on a range of lines; or comment on a whole file from its header. Send the comment at once, or add it to your review to send later. See [comments and reviews](../comments-and-reviews/product.md).
+
+Your pending comments sit on their lines with Edit and Delete. Review threads already on the pull request appear on their lines too.
+
+## After a push
+
+When the latest push is newer than the triage, Files changed shows the current diff without the triage, so you never see attention or decisions placed on the wrong lines. A notice offers **Show the diff at the triaged commit**: the triaged diff, with the triage on it, but without review threads and without commenting, since comments go on the current diff only. **Show the current diff** brings you back.
