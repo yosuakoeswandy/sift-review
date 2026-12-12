@@ -38,7 +38,8 @@ const NAMES: Record<string, string> = {
 /** The language a file is highlighted as, or null for none. */
 export function languageOf(path: string): string | null {
   const name = (path.split("/").pop() ?? "").toLowerCase();
-  if (NAMES[name]) return NAMES[name];
+  if (Object.hasOwn(NAMES, name)) return NAMES[name] ?? null;
+  if (name === ".env" || name.startsWith(".env.")) return "dotenv";
   const dot = name.lastIndexOf(".");
   if (dot <= 0) return null;
   const extension = name.slice(dot + 1);
@@ -57,6 +58,10 @@ function getHighlighter() {
     themes: [githubLight, githubDark],
     langs: [],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
+  }).catch((error: unknown) => {
+    // Not kept, so that a chunk that failed to load is fetched again next time.
+    highlighter = null;
+    throw error;
   });
   return highlighter;
 }
@@ -66,7 +71,10 @@ async function load(core: HighlighterCore, language: string) {
   let promise = loading.get(language);
   if (!promise) {
     const input = bundledLanguages[language as keyof typeof bundledLanguages];
-    promise = core.loadLanguage(input);
+    promise = core.loadLanguage(input).catch((error: unknown) => {
+      loading.delete(language);
+      throw error;
+    });
     loading.set(language, promise);
   }
   await promise;

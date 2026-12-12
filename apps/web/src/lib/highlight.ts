@@ -5,7 +5,7 @@
 // the highlighter; GitHub's files view, which reads the whole file, has no such gap.
 
 import type { DiffLine } from "@sift/api-types";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 /** A piece of a line and its colour in each theme; no colour keeps the page's text colour. */
 export interface CodeToken {
@@ -14,7 +14,7 @@ export interface CodeToken {
   dark?: string;
 }
 
-/** A diff larger than this is left plain, so that a large file stays quick to open. */
+/** A run of lines longer than this is left plain, so that a large hunk stays quick to open. */
 export const MAX_HIGHLIGHTED_LINES = 4000;
 
 /**
@@ -43,12 +43,37 @@ export function runsOf(lines: readonly DiffLine[]): DiffLine[][] {
   return runs;
 }
 
-/** Tokens of each line that has been highlighted; null for a line left plain. */
-const done = new WeakMap<DiffLine, readonly CodeToken[] | null>();
-const pending = new WeakMap<DiffLine, Promise<void>>();
+/** A run that has been highlighted, or is being highlighted. */
+interface RunState {
+  lines: readonly DiffLine[];
+  /** The tokens of each line once ready; a line without any stays plain. */
+  tokens?: Map<DiffLine, readonly CodeToken[] | null>;
+  work?: Promise<void>;
+}
 
-async function highlightRun(run: readonly DiffLine[], language: string) {
-  const { tokenize } = await import("@/lib/highlighter");
+/**
+ * Runs under their first line. The colours of a line depend on the lines before
+ * it in its run, so they are kept per run: a decision card that shows two lines
+ * of a hunk does not decide the colours of those lines in the whole hunk.
+ */
+const cache = new WeakMap<DiffLine, RunState[]>();
+
+function stateOf(run: readonly DiffLine[]): RunState | undefined {
+  const [first] = run;
+  if (!first) return undefined;
+  return cache
+    .get(first)
+    ?.find(
+      (state) =>
+        state.lines.length === run.length && state.lines.every((line, at) => line === run[at]),
+    );
+}
+
+async function highlightRun(run: readonly DiffLine[], path: string) {
+  const done = new Map<DiffLine, readonly CodeToken[] | null>();
+  const { languageOf, tokenize } = await import("@/lib/highlighter");
+  const language = languageOf(path);
+  if (!language || run.length > MAX_HIGHLIGHTED_LINES) return done;
   const sides = [
     run.filter((line) => line.kind !== "add"),
     run.filter((line) => line.kind !== "del"),
@@ -63,30 +88,35 @@ async function highlightRun(run: readonly DiffLine[], language: string) {
       done.set(line, pieces.map((piece) => piece.text).join("") === line.text ? pieces : null);
     });
   }
+  return done;
 }
 
-function start(lines: readonly DiffLine[], path: string): Promise<void>[] {
-  const waits = new Set<Promise<void>>();
-  const todo = lines.filter((line) => !done.has(line));
-  if (todo.length === 0) return [];
-  for (const line of todo) {
-    const wait = pending.get(line);
-    if (wait) waits.add(wait);
+/** Starts the runs not yet highlighted, and returns what is still to finish. */
+function start(runs: readonly DiffLine[][], path: string): Promise<void>[] {
+  const waits: Promise<void>[] = [];
+  for (const run of runs) {
+    let state = stateOf(run);
+    if (!state) {
+      const created: RunState = { lines: run };
+      created.work = highlightRun(run, path).then(
+        (tokens) => {
+          created.tokens = tokens;
+          created.work = undefined;
+        },
+        () => {
+          // Forgotten, so that the run is tried again the next time it is shown.
+          const states = cache.get(run[0] as DiffLine) ?? [];
+          states.splice(states.indexOf(created), 1);
+        },
+      );
+      const states = cache.get(run[0] as DiffLine);
+      if (states) states.push(created);
+      else cache.set(run[0] as DiffLine, [created]);
+      state = created;
+    }
+    if (state.work) waits.push(state.work);
   }
-  const fresh = todo.filter((line) => !pending.has(line));
-  if (fresh.length === 0) return [...waits];
-  const plain = () => fresh.forEach((line) => done.set(line, null));
-  const work = (async () => {
-    const { languageOf } = await import("@/lib/highlighter");
-    const language = languageOf(path);
-    if (!language || lines.length > MAX_HIGHLIGHTED_LINES) return plain();
-    for (const run of runsOf(fresh)) await highlightRun(run, language);
-  })()
-    .catch(plain)
-    .finally(() => fresh.forEach((line) => pending.delete(line)));
-  for (const line of fresh) pending.set(line, work);
-  waits.add(work);
-  return [...waits];
+  return waits;
 }
 
 /**
@@ -98,15 +128,25 @@ export function useHighlight(
   path: string | undefined,
 ): (line: DiffLine) => readonly CodeToken[] | null {
   const [, setVersion] = useState(0);
+  const runs = useMemo(() => (path === undefined ? [] : runsOf(lines)), [lines, path]);
+  const tokens = new Map<DiffLine, readonly CodeToken[] | null>();
+  let ready = true;
+  for (const run of runs) {
+    const done = stateOf(run)?.tokens;
+    if (!done) ready = false;
+    else for (const [line, pieces] of done) tokens.set(line, pieces);
+  }
   useEffect(() => {
     if (path === undefined) return;
-    const waits = start(lines, path);
-    if (waits.length === 0) return;
+    const waits = start(runs, path);
+    // With nothing to wait for, render again only when the runs finished elsewhere
+    // between this render and now.
+    if (waits.length === 0 && ready) return;
     let live = true;
     void Promise.all(waits).then(() => live && setVersion((version) => version + 1));
     return () => {
       live = false;
     };
-  }, [lines, path]);
-  return (line) => (path === undefined ? null : (done.get(line) ?? null));
+  }, [runs, path, ready]);
+  return (line) => tokens.get(line) ?? null;
 }
