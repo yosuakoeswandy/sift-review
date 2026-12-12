@@ -158,6 +158,27 @@ describe("the settings of a shared Sift", () => {
   });
 });
 
+describe("the settings of a shared Sift on Copilot", () => {
+  it("say that GitHub's runtime, not Sift's code, keeps the model to Sift's functions, and who pays", async () => {
+    await open({
+      ...SHARED,
+      provider: "copilot-sdk",
+      providerLabel: "GitHub Copilot SDK",
+      providerTested: false,
+      credential: "organization",
+      model: "auto",
+    });
+    const deployment = screen.getByRole("region", { name: "Set by this deployment" }).textContent;
+    expect(deployment).toContain(
+      "GitHub's Copilot runtime, with Sift's functions as its only tools",
+    );
+    expect(deployment).toContain("enforced by GitHub's runtime, not by Sift's code");
+    expect(deployment).toContain("The organization of each repository, through Sift's GitHub App");
+    expect(deployment).toContain("Untested");
+    expect(deployment).not.toContain("No agent tool is started");
+  });
+});
+
 describe("the settings of one person's Sift", () => {
   it("show no spending, and say that the agent runs with the person's own rights", async () => {
     await open(LOCAL);

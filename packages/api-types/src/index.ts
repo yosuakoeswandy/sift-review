@@ -71,7 +71,7 @@ export interface ReviewSummary {
 // Triage runs
 
 /** An agent tool (`claude`, `copilot`), or the model's API called by Sift itself (`claude-api`). */
-export type AgentProviderName = "claude" | "copilot" | "claude-api";
+export type AgentProviderName = "claude" | "copilot" | "claude-api" | "copilot-sdk";
 
 /**
  * queued -> running -> succeeded | failed. A run for a newer head commit

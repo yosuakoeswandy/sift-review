@@ -7,7 +7,12 @@ import { createPrivateKey } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { resolve } from "node:path";
-import { CLAUDE_API_DEFAULT_MODEL, PROVIDER_NAMES, type ProviderName } from "@sift/agent";
+import {
+  CLAUDE_API_DEFAULT_MODEL,
+  COPILOT_SDK_DEFAULT_MODEL,
+  PROVIDER_NAMES,
+  type ProviderName,
+} from "@sift/agent";
 import { z } from "zod";
 import type { AppSettings } from "./auth/github-app.ts";
 import { parseEncryptionKey } from "./auth/secrets.ts";
@@ -151,7 +156,7 @@ export interface ServerSettings {
   poll: boolean;
   /** Null only in sample mode. */
   signIn: SignInSettings | null;
-  /** The Anthropic API key; null in sample mode. */
+  /** The Anthropic API key; null in sample mode and with `copilot-sdk`. */
   apiKey: string | null;
   /** Variables of an earlier Sift that are set and no longer read, for one line in the log. */
   ignored: string[];
@@ -167,14 +172,17 @@ export const DEFAULT_LIMITS = {
 } satisfies RunLimits;
 
 /** The providers `sift serve` offers, its default first. */
-export const SERVER_PROVIDERS = ["claude-api"] as const satisfies readonly ProviderName[];
+export const SERVER_PROVIDERS = [
+  "claude-api",
+  "copilot-sdk",
+] as const satisfies readonly ProviderName[];
 
 /** Providers that start an agent tool on a person's own login: only for the local `sift`. */
 const LOCAL_ONLY_PROVIDERS = {
   claude:
     "SIFT_AGENT_PROVIDER=claude is not offered by sift serve: Claude Code runs only in the local sift, on a person's own login. Leave SIFT_AGENT_PROVIDER unset, or set it to claude-api, which uses ANTHROPIC_API_KEY.",
   copilot:
-    "SIFT_AGENT_PROVIDER=copilot is not offered by sift serve: the Copilot CLI runs only in the local sift, on a person's own login. Leave SIFT_AGENT_PROVIDER unset, or set it to claude-api, which uses ANTHROPIC_API_KEY.",
+    "SIFT_AGENT_PROVIDER=copilot is not offered by sift serve: the Copilot CLI runs only in the local sift, on a person's own login. For Copilot billed to each repository's organization, set SIFT_AGENT_PROVIDER=copilot-sdk.",
 } as const;
 
 /** Every variable `sift serve` reads, for its help. */
@@ -229,9 +237,13 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
     name: "SIFT_AGENT_PROVIDER",
     value: SERVER_PROVIDERS[0],
     about:
-      "What runs triage: claude-api, the Anthropic API called by Sift itself, with no agent tool",
+      "What runs triage: claude-api, the Anthropic API called by Sift itself; or copilot-sdk, Copilot through its SDK billed to each repository's organization (untested). Neither gives the model any tool but Sift's functions",
   },
-  { name: "SIFT_AGENT_MODEL", value: CLAUDE_API_DEFAULT_MODEL, about: "The model each run uses" },
+  {
+    name: "SIFT_AGENT_MODEL",
+    value: `${CLAUDE_API_DEFAULT_MODEL}; ${COPILOT_SDK_DEFAULT_MODEL} with copilot-sdk`,
+    about: "The model each run uses",
+  },
   { name: "SIFT_TRIAGE_AUTO", value: "false", about: "Triage pull requests that request review" },
   { name: "SIFT_TRIAGE_TIMEOUT_MINUTES", value: "20", about: "Time limit of one run" },
   {
@@ -256,7 +268,7 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
   },
   {
     name: "ANTHROPIC_API_KEY",
-    value: "required",
+    value: "required with claude-api",
     about: "The API key that pays for runs",
   },
 ];
@@ -427,8 +439,8 @@ export function serverSettingsFromEnv(
   // kernel. No provider of `sift serve` starts one now.
   const ignored = ["SIFT_RUN_BOUNDARY"].filter((name) => read(name) !== undefined);
 
-  const apiKey = read("ANTHROPIC_API_KEY") ?? null;
-  if (!sample && apiKey === null) {
+  const apiKey = provider === "claude-api" ? (read("ANTHROPIC_API_KEY") ?? null) : null;
+  if (!sample && provider === "claude-api" && apiKey === null) {
     problems.push("ANTHROPIC_API_KEY is not set: triage runs are paid for with this key.");
   }
 

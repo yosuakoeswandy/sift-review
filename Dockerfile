@@ -31,7 +31,8 @@ RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules \
     && pnpm install --frozen-lockfile --prod --filter "@sift/cli..."
 
 # ---------------------------------------------------------------------------
-# Run: Node and git. No agent tool: Sift calls the model itself.
+# Run: Node and git. No agent tool: Sift calls the model itself, or, for
+# copilot-sdk, starts GitHub's Copilot runtime, which comes with its SDK.
 FROM ${NODE_IMAGE}
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates tini \
@@ -45,6 +46,8 @@ COPY --from=build /src/apps/web/dist ./apps/web/dist
 COPY --from=build /src/packages ./packages
 COPY --from=build /src/skills ./skills
 COPY --from=build /src/fixtures/acme-shop-88 ./fixtures/acme-shop-88
+# The check that the Copilot runtime keeps its model to Sift's functions, on the host it runs on.
+COPY --from=build /src/scripts/copilot-sdk ./scripts/copilot-sdk
 # `sift` as a command, for `docker exec sift sift backup -`.
 RUN printf '#!/bin/sh\nexec node /app/apps/cli/bin/sift.js "$@"\n' > /usr/local/bin/sift \
     && chmod 755 /usr/local/bin/sift

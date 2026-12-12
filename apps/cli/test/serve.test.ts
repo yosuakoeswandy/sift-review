@@ -17,7 +17,13 @@ import {
 import { request, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeApiProvider, fakeAnthropic, type FakeAnthropic } from "@sift/agent";
+import {
+  claudeApiProvider,
+  copilotSdkProvider,
+  fakeAnthropic,
+  fakeCopilot,
+  type FakeAnthropic,
+} from "@sift/agent";
 import type { SettingsResponse, TriageState } from "@sift/api-types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, serverSettingsFromEnv } from "../src/config.ts";
@@ -141,9 +147,12 @@ describe("settings from the environment", () => {
     );
   });
 
-  it("offers only the Anthropic API called by Sift itself, and says what to set in place of an agent tool", () => {
+  it("offers only providers whose model has nothing but Sift's functions, and says what to set in place of an agent tool", () => {
     expect(serverSettingsFromEnv(base()).config.agent.provider).toBe("claude-api");
-    for (const tool of ["claude", "copilot"]) {
+    for (const [tool, instead] of [
+      ["claude", "set it to claude-api"],
+      ["copilot", "set SIFT_AGENT_PROVIDER=copilot-sdk"],
+    ] as const) {
       const found = problems({ SIFT_AGENT_PROVIDER: tool });
       expect(found).toHaveLength(1);
       expect(found[0]).toMatch(
@@ -151,8 +160,18 @@ describe("settings from the environment", () => {
           `^SIFT_AGENT_PROVIDER=${tool} is not offered by sift serve: .* runs only in the local sift`,
         ),
       );
-      expect(found[0]).toContain("set it to claude-api");
+      expect(found[0]).toContain(instead);
     }
+  });
+
+  it("takes Copilot through its SDK without an Anthropic API key", () => {
+    const settings = serverSettingsFromEnv({
+      ...base(),
+      ANTHROPIC_API_KEY: "",
+      SIFT_AGENT_PROVIDER: "copilot-sdk",
+    });
+    expect(settings.config.agent.provider).toBe("copilot-sdk");
+    expect(settings.apiKey).toBeNull();
   });
 
   it("ignores SIFT_RUN_BOUNDARY, whatever it holds, and names it to be logged", () => {
@@ -508,6 +527,85 @@ describe("sift serve", () => {
       .filter((line) => line.event === "sift.warning");
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.message).toMatch(/^SIFT_RUN_BOUNDARY is set and no longer used/);
+  });
+
+  it("runs Copilot through its SDK on a token of the App made for each run, with only the Copilot permission", async () => {
+    const copilot = fakeCopilot({
+      rounds: [
+        {
+          turns: [
+            { calls: [{ name: "submit", args: { triage: sampleTriage } }] },
+            { text: "Done." },
+          ],
+        },
+      ],
+    });
+    const tokens: (string | null)[] = [];
+    await startServe(
+      { SIFT_AGENT_PROVIDER: "copilot-sdk", ANTHROPIC_API_KEY: "" },
+      {
+        provider: (_settings, runToken) =>
+          copilotSdkProvider({
+            runToken: async () => {
+              const token = await (runToken ?? (() => Promise.reject(new Error("none"))))();
+              tokens.push(token);
+              return token;
+            },
+            sdk: copilot.sdk,
+            env: { PATH: "/usr/bin:/bin" },
+          }),
+      },
+    );
+    const settings = (await (await call("/api/settings")).json()) as SettingsResponse;
+    expect(settings).toMatchObject({
+      provider: "copilot-sdk",
+      providerLabel: "GitHub Copilot SDK",
+      providerTested: false,
+      credential: "organization",
+      model: "auto",
+      agentTool: false,
+      check: { ok: true, account: "Each repository's organization, through Sift's GitHub App" },
+    });
+
+    const ask = () =>
+      call("/api/repos/acme/shop/pulls/88/triage", {
+        method: "POST",
+        headers: { origin: "http://127.0.0.1:7999" },
+      });
+    expect((await ask()).status).toBe(202);
+    expect((await waitForRun()).lastRun?.status).toBe("succeeded");
+    await running?.triage.idle();
+
+    expect(tokens).toHaveLength(1);
+    const copilotTokens = fake.installationTokens.filter(
+      (made) => JSON.stringify(made.permissions) === '{"organization_copilot_requests":"read"}',
+    );
+    expect(copilotTokens.map((made) => made.token)).toEqual(tokens);
+    // The run's runtime had that token, and no Anthropic key was asked for.
+    const runClients = copilot.clients.filter((client) => client.gitHubToken);
+    expect(runClients.map((client) => client.gitHubToken)).toEqual(tokens);
+    const events = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events.find((line) => line.event === "sift.started")).toMatchObject({
+      provider: "copilot-sdk",
+      model: "auto",
+      credential: "organization",
+    });
+  });
+
+  it("makes a fresh installation token whenever one is asked for that way, and keeps it for nobody else", async () => {
+    const app = fake.app(serverSettingsFromEnv(env()).signIn ?? undefined);
+    const copilot = {
+      permissions: { organization_copilot_requests: "read" },
+      organizationOnly: true,
+    };
+    const first = await app.installationToken("acme", "shop", { ...copilot, fresh: true });
+    const second = await app.installationToken("acme", "shop", { ...copilot, fresh: true });
+    expect(first).not.toBe(second);
+    // A token kept for reuse is not one of the fresh ones.
+    const kept = await app.installationToken("acme", "shop", copilot);
+    expect([first, second]).not.toContain(kept);
+    expect(await app.installationToken("acme", "shop", copilot)).toBe(kept);
+    expect(fake.installationTokens).toHaveLength(3);
   });
 
   it("stops asking for runs through the API once the day's money is spent", async () => {

@@ -3,7 +3,7 @@
 
 import type { ApiUsage } from "./api-key.ts";
 
-export type ProviderName = "claude" | "copilot" | "claude-api";
+export type ProviderName = "claude" | "copilot" | "claude-api" | "copilot-sdk";
 
 /**
  * Why a run, or the check before it, ended without a result. Each kind has a
@@ -122,6 +122,12 @@ export interface SessionOptions {
   model: string;
   /** Where to keep the tool's event stream, one file per round. Outside what the agent may read. */
   logDir: string;
+  /**
+   * A folder of the run for a provider's own files, such as an agent
+   * runtime's transcript and settings. It does not exist yet: a provider that
+   * keeps files creates it. Deleted when the run ends, with the checkout.
+   */
+  stateDir?: string;
   /** Stops the running round. The reason given to `abort` is reported back. */
   signal?: AbortSignal;
   /** Each event of the tool's output as it comes. */
@@ -173,6 +179,8 @@ export interface AgentSession {
   readonly id: string;
   /** Send a prompt. The first call starts the session; later calls resume it. One at a time. */
   send(prompt: string): Promise<RoundResult>;
+  /** Stop whatever the session started. Called once, when the run ends. */
+  close?(): Promise<void>;
 }
 
 export interface AgentProvider {

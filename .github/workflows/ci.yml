@@ -79,6 +79,11 @@ jobs:
           docker stop sift
           docker logs sift
 
+      # The real Copilot runtime of the pinned SDK, with a stand-in model: it
+      # must refuse every built-in tool and load nothing planted around it.
+      - name: The Copilot runtime keeps its model to Sift's functions
+        run: docker run --rm --entrypoint node sift:ci /app/scripts/copilot-sdk/check.ts
+
       - name: A backup leaves the container and goes into a fresh one
         run: |
           docker run --rm --entrypoint sh -v sift-ci-a:/data sift:ci -c \

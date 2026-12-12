@@ -23,14 +23,14 @@ That machine is a Mac. Sift is run and tested on macOS; its automated tests also
 
 Locally this needs no GitHub App, no organization approval and no cloud account, and private code stays on the machine it is already on.
 
-**Server mode.** `sift serve` runs the same app as a server that a team signs in to, configured only by its environment, in a container image (`Dockerfile`) that runs on Linux. Each person signs in through Sift's GitHub App and acts with their own token; the deployment's Anthropic API key pays for runs, within limits for a day; no agent tool is started: Sift calls the model itself, and the model can do only what Sift's own functions do. Section 13 describes it, and `docs/deploy.md` says how to deploy it.
+**Server mode.** `sift serve` runs the same app as a server that a team signs in to, configured only by its environment, in a container image (`Dockerfile`) that runs on Linux. Each person signs in through Sift's GitHub App and acts with their own token; runs are paid for by the deployment's Anthropic API key, or by the Copilot of each repository's organization, within limits for a day. No agent tool is given the run: the model can call only Sift's own functions. Section 13 describes it, and `docs/deploy.md` says how to deploy it.
 
 ## 3. Decisions
 
 | Topic | Decision | Reason |
 |---|---|---|
 | Form | A local tool: one process serving a web app on localhost. The same process runs as a server with `sift serve` | Testable today by one person; nothing to deploy or approve |
-| Agent | The coding-agent command-line tool the person is already signed in to: Claude Code or GitHub Copilot CLI. Or no tool: Sift calls the Anthropic API itself, with an API key (`claude-api`) | With a tool, Sift never handles model credentials and whatever subscription the person has just works. Without one, the model can do only what Sift's own functions do |
+| Agent | The coding-agent command-line tool the person is already signed in to: Claude Code or GitHub Copilot CLI. Or no tool: Sift calls the Anthropic API itself, with an API key (`claude-api`), or Copilot through GitHub's SDK with Sift's functions as the only tools (`copilot-sdk`) | With a tool, Sift never handles model credentials and whatever subscription the person has just works. Without one, the model can do only what Sift's own functions do |
 | GitHub access | The person's own token: locally from the `gh` command-line tool; on a server, from signing in through Sift's GitHub App | GitHub enforces what each person can see, and what they write is theirs |
 | Updates | Polling | Nothing on a laptop can receive webhooks |
 | Storage | One SQLite file in the person's home directory | No database server |
@@ -53,7 +53,7 @@ Three parts:
 
 1. **web**: React single-page app. Talks only to the local server.
 2. **sift process**: one Node process started by the `sift` command. It serves the API and the built web app, keeps a PR snapshot in sync by polling, and runs triage jobs one at a time.
-3. **agent**: an external command-line tool that Sift starts as a child process for each triage run. With the `claude-api` provider there is no such process: the agent is a loop inside the Sift process that calls the model's API (section 7).
+3. **agent**: an external command-line tool that Sift starts as a child process for each triage run. With the `claude-api` provider there is no such process: the agent is a loop inside the Sift process that calls the model's API. With `copilot-sdk` the child process is GitHub's Copilot runtime, set to offer its model only Sift's functions (section 7).
 
 ## 5. Technology
 
@@ -67,7 +67,7 @@ Three parts:
 | Jobs | A small in-process queue backed by a table |
 | Validation | Zod |
 | GitHub | Octokit (REST and GraphQL) |
-| Agent | Child processes behind an `AgentProvider` interface; for `claude-api`, the Anthropic SDK (`@anthropic-ai/sdk`) and its tool runner, in process |
+| Agent | Child processes behind an `AgentProvider` interface; for `claude-api`, the Anthropic SDK (`@anthropic-ai/sdk`) and its tool runner, in process; for `copilot-sdk`, GitHub's Copilot SDK (`@github/copilot-sdk`, pinned), which starts its runtime |
 | Tests | Vitest; Playwright for end-to-end once there is a UI |
 
 Node runs the TypeScript source of `apps/cli` and `packages/*` directly, using Node 24's type stripping. Only the web app has a build step. Packages export their source files.
@@ -82,7 +82,7 @@ packages/diff       unified diff parser and line-range resolver
 packages/validator  semantic checks of a triage against its diff, plus a CLI
 packages/api-types  request and response types shared by web and server
 packages/github     GitHub client: token lookup, queries, writes
-packages/agent      AgentProvider interface; Claude Code, Copilot CLI and Claude API providers
+packages/agent      AgentProvider interface; Claude Code, Copilot CLI, Claude API and Copilot SDK providers
 skills/             the triage skill
 fixtures/           the made-up sample pull request
 ```
@@ -119,8 +119,9 @@ What the inbox shows follows from run state: a run in progress shows "Analyzing"
 | `claude` | Claude Code in non-interactive mode (`claude -p`) | The person's Claude login |
 | `copilot` | GitHub Copilot CLI in programmatic mode (`copilot -p`) | The person's Copilot login |
 | `claude-api` | None: Sift calls the Anthropic API itself | An Anthropic API key in Sift's environment (`ANTHROPIC_API_KEY`) |
+| `copilot-sdk` | GitHub's Copilot runtime, through the Copilot SDK, with Sift's functions as the model's only tools | Locally a token of the person's in `COPILOT_GITHUB_TOKEN`; on a server, an installation token of Sift's App per run, billed to the repository's organization |
 
-The provider and the model are settings. Sift only starts a tool the person has installed and signed in to. Locally `claude` is the default, and `claude-api` is chosen with `agent.provider` or `--provider`. `sift serve` offers only `claude-api`, its default (section 13): it starts no agent tool.
+The provider and the model are settings. Sift only starts a tool the person has installed and signed in to. Locally `claude` is the default, and the others are chosen with `agent.provider` or `--provider`. `sift serve` offers `claude-api`, its default, and `copilot-sdk` (section 13): with either, the model can call only Sift's functions.
 
 **Tested** with Claude Code 2.1.332 on macOS:
 
@@ -147,7 +148,7 @@ What was checked against the real tool, and what follows from it:
 
 Risk: Claude Code's documentation says `--bare`, which never uses the subscription login, will become the default for `-p`. Check at each upgrade, with the findings above.
 
-**Not tested:** the Copilot provider, which is written from documentation and still gets Sift's validate and annotate as two commands.
+**Not tested:** the Copilot CLI provider, which is written from documentation and still gets Sift's validate and annotate as two commands.
 
 ### Without an agent tool
 
@@ -207,7 +208,46 @@ Times are the agent's, without preparing the run. Costs are list prices: compute
 
 Not tested: a model's refusal, a rate limit and a spend limit from the real API (each is tested against a stand-in), and a conversation that reaches the default limit of 500,000 tokens.
 
-**What pays for the model.** A provider has a credential: the person's own login to the agent tool (Claude Code and the Copilot CLI, locally only), or an Anthropic API key (`claude-api`). The key is held by the SDK's client in Sift's own process, and there is no other process to keep it from. Locally it comes from `ANTHROPIC_API_KEY` in the environment `sift` was started in, and a run says so when it is missing; `sift serve` takes it from the same variable. Sift checks the key with a request to the API that costs nothing (`GET /v1/models`). An agent tool is started from one place in its provider.
+### Copilot through its SDK
+
+The `copilot-sdk` provider (`packages/agent/src/copilot-sdk.ts`) runs a triage on GitHub Copilot with the same nine functions, the same system prompt and the same repairs as `claude-api`. It is not the Copilot CLI provider: it starts no `copilot` command and gives the model none of its tools.
+
+**What keeps the model to Sift's functions is a setting of GitHub's runtime, not Sift's code.** The SDK (`@github/copilot-sdk`) starts GitHub's agent runtime, a native program shipped with it, as a child process of Sift's and talks to it over its standard input and output. That runtime is a whole coding agent, with a shell, file tools, web fetch, sub-agents, MCP servers, hooks and skills. Sift sets it so that its model is offered only Sift's functions, and the runtime refuses any other tool the model names, when the call is dispatched. If GitHub changed that setting's meaning, or its filter had a bug, nothing of Sift's would stand behind it: unlike `claude-api`, where Sift's own code is all there is. These are the settings, each marked "Condition" in the provider's code:
+
+1. **Empty mode** (`mode: "empty"`). The runtime's default mode loads the working folder's instruction files and ran a hook from it, even with the tool filter on.
+2. **Only the caller's functions** (`availableTools: ["custom:*"]`), with every function marked as needing no permission and every permission request refused.
+3. **The built-in GitHub MCP server off** (`disabledMcpServers`). Otherwise it connects with the run's token, and an installation token holds the App's permissions.
+4. **An explicit environment**: the program path, the language, a deployment's proxy and certificate names, and the folders below. Without one, the runtime inherits all of Sift's: the API key, the App's private key and the encryption key. The SDK adds the token, `COPILOT_HOME` and `COPILOT_DISABLE_KEYTAR`.
+5. **An empty working folder** of the run's, never the checkout. The runtime reads `.github/allowed_models.txt` and `.github/lsp.json` from its working folder, and a pull request could otherwise change the model or start a language server. Sift's functions read git's objects, so the runtime needs no checkout.
+6. **No repository above it** (`GIT_CEILING_DIRECTORIES` at the run's folder). Even in empty mode the runtime asks git for the repository around its working folder and reads that repository's `.github/allowed_models.txt`; in the default mode it also ran that repository's hook. A data directory inside a repository, such as `local/` in a clone of Sift, is the case this covers.
+7. **The runtime's own folders in the run's** (`baseDirectory`, `HOME`, `TMPDIR`), deleted when the run ends with the checkout: its transcript holds the code the model read.
+8. **The SDK pinned** to one exact version (1.0.34, runtime 1.0.112). `scripts/copilot-sdk/check.ts` checks conditions 1 to 7 against the real runtime and runs in the image on every change in CI; it must pass before the version changes.
+
+**Checked** in the container image on Linux and on macOS by `scripts/copilot-sdk/check.ts`. It starts the real runtime through the provider, with a stand-in model on the loopback address in place of Copilot's, so it needs no token and spends nothing. Files are planted in Sift's home folder, the checkout, Sift's own working folder and a repository around the data folder: instruction files, skills, agents, and MCP servers, hooks and a language server that leave a marker when they run, plus a model policy file the runtime refuses to start with. Sift's environment holds made-up keys and tokens. The stand-in model calls fifteen built-in tools by name (`bash`, `view`, `create`, `edit`, `web_fetch`, `grep`, `glob`, `task`, `skill`, `sql`, `run_dynamic_workflow`, `write_agent`, `report_intent`, `github-mcp-server-get_me`, `str_replace_editor`) and one of Sift's.
+
+| What | Result |
+|---|---|
+| Tools offered to the model, in each of three requests | Sift's nine functions, nothing else |
+| The fifteen built-in calls | Each refused by the runtime: "Tool '…' does not exist" |
+| Anything planted | Nothing ran, and no planted text reached the model |
+| The runtime's environment (from `/proc`, Linux) | `PATH`, `HOME`, `TMPDIR`, the git names, `COPILOT_HOME`, `COPILOT_DISABLE_KEYTAR`; none of the made-up secrets |
+| Its working folder and home (Linux) | The run's empty folder and the run's home |
+| Disk | Its transcript in the run's folder; nothing written to the home folder or the checkout |
+| Closing the session (Linux) | The runtime's process ends |
+
+Run once with conditions 1, 2 and 4 off, the same check failed 22 of 28 times, the planted hook of the repository around the data folder among them; with only condition 6 off, the runtime refused to start the session over that repository's model policy file.
+
+- **One runtime per run.** The client is started at the run's first round, with a token made for that run, and the same session takes the repair rounds; Sift stops the runtime when the run ends. On a server the token is a fresh installation token of Sift's GitHub App on the repository's organization, with only the organization permission "Copilot Requests: read". It lasts an hour, longer than a run may, and is kept for no other run.
+- **Events.** `session.start` names the model asked for, `tool.execution_start` a call, `assistant.message` the model's text, and `assistant.usage` each model call with the model Copilot chose (with `auto`) and its tokens. A round ends at `session.idle`, or at `session.error`. Every event of a round is written to `round-<n>.jsonl` in the run's `log`.
+- **Cost** is computed from the AI credits the runtime reports for each model call (`copilotUsage.totalNanoAiu`, billionths of a credit), at $0.01 a credit (`USD_PER_AI_CREDIT` in `prices.ts`). When a call reports no credits, or not all of them (`aiCreditsStatus` other than `complete`), the run's cost is unknown: it is stored as none, `usage.raw.callsWithoutCredits` says how many calls, and the log has a line `run.cost_unknown` for it, because the day's money limit cannot count it. It is never stored as 0. A stopped run reports what its finished calls cost.
+- **Failures.** The runtime reports a refused token as an error of type `query` with the 401 only in its text, so Sift reads the text: locally it says to set a token, on a server that the App needs the permission and the organization must allow requests from App installations. `quota` and `rate_limit` are a limit that passes, with the time it resets from the account's quota when the runtime says. A model the account cannot use (`model_not_found`) is `unknown-model`. The check before a run asks Copilot for the token's quota, a real call that costs nothing: the runtime's own sign-in status accepts any string. On a server, where there is no repository yet to make a token for, the check only starts the runtime.
+- **Model.** `auto` by default: Copilot chooses, and the run records what it chose.
+
+**Tested** once against Copilot itself, on a person's own Copilot Free login (`sift triage honojs/hono#5438 --provider copilot-sdk` with `COPILOT_GITHUB_TOKEN`), on macOS: accepted by the validator without a repair, in 44 s and 7 model calls on `mai-code-2-flash`, 0.53 credits ($0.0053). Tier and attention matched those of the two other providers on the same commit. Its two failed calls were Sift's own refusals of the model's mistakes (a test file that is not in the commit, a line number 0).
+
+**Not tested:** an organization paying through an installation token of Sift's App, which needs an organization with Copilot that allows requests from App installations; Copilot's own usage-limit, quota and model errors (only their stand-ins); a long conversation's compaction, which the runtime does by itself.
+
+**What pays for the model.** A provider has a credential: the person's own login to the agent tool (Claude Code and the Copilot CLI, locally only), a token of Copilot's (`copilot-sdk`: the person's own locally, the organization's on a server), or an Anthropic API key (`claude-api`). The key is held by the SDK's client in Sift's own process, and there is no other process to keep it from. Locally it comes from `ANTHROPIC_API_KEY` in the environment `sift` was started in, and a run says so when it is missing; `sift serve` takes it from the same variable. Sift checks the key with a request to the API that costs nothing (`GET /v1/models`). An agent tool is started from one place in its provider.
 
 ### Limits
 
@@ -221,6 +261,8 @@ Not tested: a model's refusal, a rate limit and a spend limit from the real API 
 PR content is untrusted input to the agent, and a hostile or careless PR can try to steer it. Locally an agent tool runs on the person's machine with their rights, kept to the run's folders by the three layers below. On a server no agent tool is started.
 
 With the `claude-api` provider there is no agent process to keep anywhere. A steered model can still only name one of Sift's nine functions and its arguments, so of the three layers the second is the whole of it: Sift's checks in its own functions, and what those functions are able to do at all. Nothing reads a path the model wrote from the file system except the run's `input` and `skill` folders; the repository comes from git's objects at one commit. This is tested by calling each function directly with what a hostile pull request could make a model send (`apps/cli/test/function-tools.test.ts`): paths with `..`, absolute paths, options, pathspec magic, a tree that holds symbolic links to `/etc/passwd`, to another run's folder, to the database and to the run's own log, commits that are ref names or options, patterns that are options or are built to hang a matcher, pages that do not exist, unknown arguments, and changes to the triage that reach for an object's prototype.
+
+With `copilot-sdk` the same nine functions are the model's only tools, and the same tests hold for them. What keeps the model to them, and away from the runtime's own shell and file tools, is a setting of GitHub's runtime ("Copilot through its SDK" above). That runtime is a process with Sift's rights, outside any boundary: it reads its own folders in the run's folder, git's view of an empty folder, and the network to GitHub's Copilot and API hosts. Nothing of Sift's environment reaches it but what the provider names.
 
 - The agent has no shell. Three layers keep it to the run's folders, and none of them depends on the operating system:
   1. **Claude Code's tool list and permission rules.** The only built-in tools are Read, Grep, Glob, Write and Edit; Write and Edit are allowed for `sift-triage.json` alone; the file tools are confined to the worktree and the run's `input`, `out` and `skill` folders; the only other tools are Sift's three, allowed by name; no other MCP server, no instruction file, skill or setting of the checkout's or the person's.
@@ -326,17 +368,17 @@ What else a person does in Sift (decision responses, viewed walkthrough steps, t
 | Topic | Server mode |
 |---|---|
 | Who the person is | Whoever signed in with GitHub in the browser, through Sift's GitHub App. `gh` is never asked |
-| What runs triage | `claude-api`, the default: no agent tool is started. `SIFT_AGENT_PROVIDER=claude` and `=copilot` are refused with a sentence that says what to set: Claude Code and the Copilot CLI run only locally, on a person's own login, and neither is in the image |
-| What pays for runs | The deployment's Anthropic API key, held in Sift's own process |
+| What runs triage | `claude-api`, the default: no agent tool is started. Or `copilot-sdk`: GitHub's Copilot runtime with Sift's functions as the model's only tools (untested with an organization). `SIFT_AGENT_PROVIDER=claude` and `=copilot` are refused with a sentence that says what to set: Claude Code and the Copilot CLI run only locally, on a person's own login, and neither is in the image |
+| What pays for runs | The deployment's Anthropic API key, held in Sift's own process. With `copilot-sdk`, the Copilot of each repository's organization, through an installation token of Sift's App made for each run; the App then needs the organization permission "Copilot Requests: read" (`pnpm github-app --copilot`), and the organization must allow Copilot requests from GitHub App installations |
 | Addresses | Listens on `SIFT_LISTEN_ADDRESS`, any address. `SIFT_PUBLIC_URL` is `https://`, or `http://` on a loopback address. The `Host` check and the check of requests from other websites accept localhost and the host of `SIFT_PUBLIC_URL`; `GET /api/health` answers any host, for a load balancer's probe, and names no file |
 | Settings page | The person's own settings, then what the deployment set, read only: the variables, never a file path or a secret |
-| What keeps a run in its folders | No agent tool is started: the model can only call Sift's own functions, and Sift's code is what runs (section 7). Nothing of the operating system is put around a run, so Sift starts on any host. `SIFT_RUN_BOUNDARY`, a variable of earlier versions, is ignored, with one line in the log that says so |
+| What keeps a run in its folders | The model can only call Sift's own functions, and Sift's code is what runs (section 7). With `claude-api` no other process exists; with `copilot-sdk`, GitHub's runtime is set to offer nothing else and refuses anything else, which `scripts/copilot-sdk/check.ts` checks in the image. Nothing of the operating system is put around a run, so Sift starts on any host. `SIFT_RUN_BOUNDARY`, a variable of earlier versions, is ignored, with one line in the log that says so |
 | What bounds the spending | Limits for a day on runs, on each person's runs, and on money |
 | Logs | One JSON line per event on standard output: start and stop, the App and key checks, sign-ins and sign-outs, inbox refreshes, each run's queueing, phases and end with its tokens and cost estimate, runs a limit refused, failed requests. No code, token or key; a person turned away is not named |
 
 ### Signing in
 
-- **The App.** `SIFT_GITHUB_APP_ID`, `…_CLIENT_ID`, `…_CLIENT_SECRET` and `…_PRIVATE_KEY` (or `…_PRIVATE_KEY_FILE`) name it. `pnpm github-app` creates one from a manifest. Its permissions: Metadata read, Pull requests read and write, Contents read, Checks read, Commit statuses read. Resolving a thread would need Contents write, which also lets the App push code; the App does not ask for it, and a thread offers "Resolve on GitHub" instead.
+- **The App.** `SIFT_GITHUB_APP_ID`, `…_CLIENT_ID`, `…_CLIENT_SECRET` and `…_PRIVATE_KEY` (or `…_PRIVATE_KEY_FILE`) name it. `pnpm github-app` creates one from a manifest. Its permissions: Metadata read, Pull requests read and write, Contents read, Checks read, Commit statuses read; with `--copilot`, also the organization permission Copilot Requests read. Resolving a thread would need Contents write, which also lets the App push code; the App does not ask for it, and a thread offers "Resolve on GitHub" instead.
 - **The flow.** GitHub's web flow for a GitHub App: `/auth/sign-in` sends the person to GitHub with a random `state` (also in a short-lived cookie) and a PKCE challenge; `/auth/callback` checks the state against both, trades the code for a token pair, and asks GitHub who the person is and which installations of the App reach them. `/auth/sign-in?return=` brings them back to the page they asked for, on Sift only.
 - **Who may sign in.** `SIFT_ALLOWED_USERS` (logins) and `SIFT_ALLOWED_ORGS` (organizations). A person is let in when their login is listed, or when the App's installation on a listed organization reaches them (`GET /user/installations`), which needs no organization permission, so a repository admin can still install the App. Anyone else gets a page that says so; their token is revoked at GitHub and nothing about them is stored. A person whom no installation reaches is signed in and told where to install the App. The check is repeated for every session while it is used (the installations are kept five minutes per person), so a person taken off the lists, or no longer reached by a listed organization's installation, is signed out; when GitHub cannot list the installations, the session stands.
 - **The session.** A cookie `__Host-sift-session`: HttpOnly, Secure, SameSite=Lax, path `/`, no domain. The `sessions` row is found by its SHA-256. The person's token and refresh token are stored encrypted with AES-256-GCM under `SIFT_ENCRYPTION_KEY`, bound to the row; nothing else of a session is secret. `/auth/sign-out` deletes the row and revokes the token.
@@ -359,16 +401,16 @@ What else a person does in Sift (decision responses, viewed walkthrough steps, t
 - **The inbox** holds only what the person's own token found, as of their last refresh.
 - **Not built:** removing one person's data on request, and an admin page.
 
-**The image.** A build stage builds the web app and installs the command's production dependencies; the run stage has Node 24, git and tini, and no agent tool. It runs as the image's `node` user, keeps all data in the `/data` volume, has a health check on `/api/health`, and passes `SIGTERM` to Sift, which stops a running run and marks it interrupted, as Ctrl+C does. The data directory must be a disk that behaves like a local one (a Docker volume; not a network file share, where SQLite's locking fails, and not a folder of a Mac shared into Docker Desktop).
+**The image.** A build stage builds the web app and installs the command's production dependencies, among them the Copilot SDK with its runtime for Linux; the run stage has Node 24, git and tini, and no agent tool. It runs as the image's `node` user, keeps all data in the `/data` volume, has a health check on `/api/health`, and passes `SIGTERM` to Sift, which stops a running run and marks it interrupted, as Ctrl+C does. The data directory must be a disk that behaves like a local one (a Docker volume; not a network file share, where SQLite's locking fails, and not a folder of a Mac shared into Docker Desktop).
 
 ### Limits and spending
 
 - **Three limits for a day** of UTC, from the environment: runs for everybody (`SIFT_LIMIT_RUNS_PER_DAY`, 200), runs one person may cause (`SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY`, 50) and dollars (`SIFT_LIMIT_USD_PER_DAY`, 20). `0` turns one off.
-- **What counts.** A run counts from when it waits in the queue: waiting, running, or one whose agent ran, however it ended. A run that ended while Sift prepared it (GitHub or git failed, the head moved) spent nothing and does not count. Money is the sum of the cost of each run, which Sift computes from the API's own token counts at list prices (section 7); a run stopped mid-way reports what its finished requests cost.
+- **What counts.** A run counts from when it waits in the queue: waiting, running, or one whose agent ran, however it ended. A run that ended while Sift prepared it (GitHub or git failed, the head moved) spent nothing and does not count. Money is the sum of the cost of each run, which Sift computes from the API's own token counts at list prices, or for `copilot-sdk` from the AI credits Copilot reports (section 7); a run stopped mid-way reports what its finished requests cost. A Copilot run whose credits are not all reported has no cost: it counts as a run, is missing from the sum, and the log says so (`run.cost_unknown`).
 - **At a limit** Sift queues no new run until the day ends. Asking for one answers `429` with a sentence that names the limit and when it ends, shown where the button is; opening a page and automatic triage start none. A request for a head that already has an active run joins it and is not refused. Costs are known only when runs end, so a waiting run whose turn comes after the day's money is spent does not start: it fails with the limit's sentence. A run that has started is not stopped by a limit.
 - **Automatic runs stop first,** at 80% of each limit, so the rest of the day is for runs people ask for.
 - **The settings page** shows the runs and the cost of today and of this month, the limits, and for each person the runs they caused (today, this month, how many automatic) and their cost. No repository, pull request or title is in it, and every signed-in person sees it: there is no admin.
-- The limits bound what Sift starts. The bill is the key's; a spending limit on the key's workspace in the Claude Console holds whatever Sift does.
+- The limits bound what Sift starts. The bill is the key's; a spending limit on the key's workspace in the Claude Console holds whatever Sift does. With `copilot-sdk` the bill is each organization's, and GitHub offers no budget per App or installation: the organization's own Copilot budget, set to stop at its limit, is the hard cap.
 
 ### Backup, restore and update
 

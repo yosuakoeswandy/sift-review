@@ -780,6 +780,37 @@ describe("the limits of a day", () => {
     expect(lines.filter((line) => line === "run.refused")).toHaveLength(1);
   });
 
+  it("say in the log when a run's cost is unknown, so the money limit cannot count it", async () => {
+    const lines: { event: string; fields: Record<string, unknown> }[] = [];
+    queue = makeQueue({
+      limits: { ...NONE, usdPerDay: 1 },
+      now: () => now,
+      log: (event, fields = {}) => lines.push({ event, fields }),
+    });
+    queue.start();
+    behaviour.set(88, [
+      {
+        ...writesTriage,
+        usage: {
+          costUsd: null,
+          turns: 3,
+          inputTokens: 300,
+          outputTokens: 60,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          planUtilization: null,
+          raw: { callsWithoutCredits: 2 },
+        },
+      },
+    ]);
+    await done(88, 89);
+    const unknown = lines.filter((line) => line.event === "run.cost_unknown");
+    expect(unknown).toHaveLength(1);
+    expect(unknown[0]?.fields.message).toMatch(
+      /^2 model call\(s\) of this run reported no complete cost/,
+    );
+  });
+
   it("count a run whose agent started, even when its round failed unexpectedly", async () => {
     limited({ runsPerDay: 1 });
     behaviour.set(88, [

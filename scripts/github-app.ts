@@ -1,13 +1,15 @@
 // Create the GitHub App a shared Sift signs people in with, in one click, and
 // write its settings to an env file for `sift serve`.
 //
-//   pnpm github-app --url https://sift.example.com [--org acme] [--out local/sift.env]
+//   pnpm github-app --url https://sift.example.com [--org acme] [--copilot] [--out local/sift.env]
 //
 // Opens a page on localhost with one button. GitHub then asks you to name and
 // create the App (on your account, or on --org), and sends you back here;
 // this script trades GitHub's code for the App's id, client secret and
 // private key, and writes them, with a new encryption key, to the env file
-// (readable by you only). Nothing secret is printed.
+// (readable by you only). Nothing secret is printed. --copilot also asks for
+// the organization permission that lets the App's installation on an
+// organization spend that organization's Copilot (SIFT_AGENT_PROVIDER=copilot-sdk).
 
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -22,6 +24,7 @@ const { values } = parseArgs({
   options: {
     url: { type: "string" },
     org: { type: "string" },
+    copilot: { type: "boolean", default: false },
     out: { type: "string", default: "local/sift.env" },
     name: { type: "string", default: "Sift" },
     help: { type: "boolean", short: "h", default: false },
@@ -30,7 +33,7 @@ const { values } = parseArgs({
 
 if (values.help || !values.url) {
   console.log(
-    "Usage: pnpm github-app --url <the address people open Sift at> [--org <organization>] [--out local/sift.env] [--name Sift]",
+    "Usage: pnpm github-app --url <the address people open Sift at> [--org <organization>] [--copilot] [--out local/sift.env] [--name Sift]",
   );
   process.exit(values.help ? 0 : 2);
 }
@@ -54,6 +57,8 @@ const manifest = {
     pull_requests: "write",
     checks: "read",
     statuses: "read",
+    // Copilot billed to the organization a repository belongs to.
+    ...(values.copilot ? { organization_copilot_requests: "read" } : {}),
   },
   default_events: [],
 };
@@ -133,16 +138,17 @@ async function created(url: URL): Promise<string> {
     "# Who may sign in: GitHub logins, or organizations, separated by commas.",
     `SIFT_ALLOWED_USERS=`,
     `SIFT_ALLOWED_ORGS=${values.org ?? ""}`,
-    "ANTHROPIC_API_KEY=",
+    ...(values.copilot ? ["SIFT_AGENT_PROVIDER=copilot-sdk"] : ["ANTHROPIC_API_KEY="]),
     "",
   ];
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, lines.join("\n"), { mode: 0o600 });
   console.log(`Created the App ${app.html_url}`);
-  console.log(`Wrote its settings to ${out}. Fill in who may sign in and ANTHROPIC_API_KEY.`);
+  const fill = values.copilot ? "" : " and ANTHROPIC_API_KEY";
+  console.log(`Wrote its settings to ${out}. Fill in who may sign in${fill}.`);
   console.log(`Install it: ${app.html_url}/installations/new`);
   return `<h1>Created</h1><p>The App <b>${escape(app.slug)}</b> exists. Its settings are in <code>${escape(out)}</code>.</p>
-<p>Next: <a href="${escape(app.html_url)}/installations/new">install it</a> on the repositories Sift should see, then fill in <code>SIFT_ALLOWED_USERS</code> or <code>SIFT_ALLOWED_ORGS</code> and <code>ANTHROPIC_API_KEY</code> in that file.</p>`;
+<p>Next: <a href="${escape(app.html_url)}/installations/new">install it</a> on the repositories Sift should see, then fill in <code>SIFT_ALLOWED_USERS</code> or <code>SIFT_ALLOWED_ORGS</code>${values.copilot ? "" : " and <code>ANTHROPIC_API_KEY</code>"} in that file.</p>`;
 }
 
 server.listen(PORT, "127.0.0.1", () => {

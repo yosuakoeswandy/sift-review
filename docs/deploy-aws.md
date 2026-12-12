@@ -127,6 +127,8 @@ SIFT_ALLOWED_ORGS=your-organization
 ANTHROPIC_API_KEY=sk-ant-…
 ```
 
+For Copilot of the organization in place of an API key, add `--copilot` to `pnpm github-app` and leave out `ANTHROPIC_API_KEY`; `docs/deploy.md`, "Copilot instead of an API key", has the organization's side, and the check to run on the machine after step 5.
+
 `SIFT_PUBLIC_URL` is already in the file. Copy it to the machine:
 
 ```

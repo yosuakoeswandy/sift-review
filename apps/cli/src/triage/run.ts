@@ -154,8 +154,12 @@ function sentence(failure: AgentFailure, label: string): string {
   return `${failure.message} ${label} said: “${failure.toolMessage.trim()}”`;
 }
 
-/** In a run's folder, what holds the repository's code and goes when the run ends. */
-const GONE_AFTER_A_RUN = ["checkout"];
+/**
+ * In a run's folder, what holds the repository's code and goes when the run
+ * ends: the checkout, and a provider's own files, such as an agent runtime's
+ * transcript of the code its model read.
+ */
+const GONE_AFTER_A_RUN = ["checkout", "state"];
 
 /** Delete run folders beyond the newest `keep`, and what runs no longer running left of their code. */
 export async function pruneRuns(
@@ -278,6 +282,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   let runDir: string | null = null;
   let clone: string | null = null;
   let server: RunningMcpServer | null = null;
+  let closeSession: (() => Promise<void>) | undefined;
   try {
     // Which pull request, and which head.
     progress({ phase: "reading" });
@@ -606,9 +611,11 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       commands,
       model,
       logDir: dirs.log,
+      stateDir: join(runDir, "state"),
       signal,
       onEvent: (event) => progress({ phase: "event", event }),
     });
+    closeSession = session.close?.bind(session);
     let text = prompt;
     let apiUsage: ApiUsage | null = null;
     for (let round = 0; round <= MAX_REPAIRS; round++) {
@@ -699,6 +706,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   } finally {
     clearTimeout(timer);
     request.signal?.removeEventListener("abort", onStop);
+    await closeSession?.().catch(ignore);
     await server?.close();
     if (runDir) {
       const checkout = join(runDir, "checkout");

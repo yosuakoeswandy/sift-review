@@ -56,7 +56,7 @@ Put HTTPS in front of it (a reverse proxy or a load balancer) and set `SIFT_PUBL
 
 **`docs/deploy.md` is the whole guide**: what the host must provide, every step, backup and restore, updating, and removing everything. `docs/deploy-azure.md` and `docs/deploy-aws.md` are the same on Azure and on AWS, as commands to paste.
 
-A shared Sift starts no agent tool. It calls the Anthropic API itself, and all the model can do is call Sift's own functions: read the repository at the pull request's commit, and hand in the triage. Claude Code and the Copilot CLI run only in the local `sift`, on a person's own login; the image has neither, and it runs on any Linux host.
+A shared Sift gives no agent tool to the model: all it can do is call Sift's own functions, read the repository at the pull request's commit, and hand in the triage. By default Sift calls the Anthropic API itself. With `SIFT_AGENT_PROVIDER=copilot-sdk` it runs GitHub Copilot instead, billed to each repository's organization: Sift starts GitHub's Copilot runtime for each run, set to offer its model only Sift's functions. That setting is the runtime's, not Sift's code; `docker run --rm --entrypoint node sift /app/scripts/copilot-sdk/check.ts` checks it on the host. Claude Code and the Copilot CLI run only in the local `sift`, on a person's own login; the image has neither, and it runs on any Linux host.
 
 | Variable | Default | |
 |---|---|---|
@@ -67,13 +67,13 @@ A shared Sift starts no agent tool. It calls the Anthropic API itself, and all t
 | `SIFT_ENCRYPTION_KEY` | required | 32 random bytes (`openssl rand -base64 32`) that encrypt the tokens Sift stores |
 | `SIFT_ALLOWED_USERS` | | GitHub logins that may sign in, separated by commas |
 | `SIFT_ALLOWED_ORGS` | | Organizations whose people may sign in: someone the App's installation on that organization reaches. One of the two lists is required |
-| `ANTHROPIC_API_KEY` | required | Pays for triage runs. It stays in Sift's own process (see `docs/architecture.md`) |
+| `ANTHROPIC_API_KEY` | required with `claude-api` | Pays for triage runs. It stays in Sift's own process (see `docs/architecture.md`) |
 | `SIFT_PUBLIC_URL` | `http://localhost:<port>` | The address people open: `https://`, or `http://` on a loopback address |
 | `SIFT_DATA_DIR` | `/data` in the image | Database, clones and runs |
 | `SIFT_PORT` | `7438` | |
 | `SIFT_LISTEN_ADDRESS` | `0.0.0.0` in the image, else `127.0.0.1` | |
-| `SIFT_AGENT_PROVIDER` | `claude-api` | The Anthropic API, called by Sift itself. `claude` and `copilot` are refused: they start an agent tool, which only the local `sift` does |
-| `SIFT_AGENT_MODEL` | `claude-haiku-5-5` | |
+| `SIFT_AGENT_PROVIDER` | `claude-api` | The Anthropic API, called by Sift itself. `copilot-sdk`: GitHub Copilot through its SDK, billed to each repository's organization through the App, which then needs the organization permission Copilot Requests read (`pnpm github-app --copilot`); untested with an organization. `claude` and `copilot` are refused: they start an agent tool, which only the local `sift` does |
+| `SIFT_AGENT_MODEL` | `claude-haiku-5-5`; `auto` with `copilot-sdk` | |
 | `SIFT_TRIAGE_AUTO` | `false` | Triage the pull requests that request someone's review after their inbox refreshes. Each person can turn it off for themselves on the settings page |
 | `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | |
 | `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day (UTC) for everybody together; `0` for no limit |
@@ -97,6 +97,7 @@ Their GitHub login and avatar address; per sign-in, their GitHub token and the t
 - Locally the triage agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. That is not an operating-system sandbox. A shared Sift starts no agent tool, so there is nothing to sandbox: the model can only call Sift's functions.
 - The `claude-api` provider works with the models Sift has list prices for (`packages/agent/src/prices.ts`), because it computes each run's cost itself.
 - The Copilot CLI provider has never run against the real tool.
+- The Copilot SDK provider (`copilot-sdk`) has run on a person's own token, not yet billed to an organization. Locally it takes the token in `COPILOT_GITHUB_TOKEN`: `COPILOT_GITHUB_TOKEN=$(gh auth token) pnpm sift triage <pull request> --provider copilot-sdk`.
 
 ### Help test the Copilot provider
 

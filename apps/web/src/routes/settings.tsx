@@ -86,6 +86,13 @@ function Settings({ settings }: { settings: SettingsResponse }) {
                     Copilot Requests: read.
                   </span>
                 </>
+              ) : settings.provider === "copilot-sdk" ? (
+                <>
+                  Your Copilot account
+                  <span className="block text-[13px] text-muted-foreground">
+                    Through the token in COPILOT_GITHUB_TOKEN.
+                  </span>
+                </>
               ) : settings.provider === "claude-api" ? (
                 <>
                   The Anthropic API key in Sift's environment
@@ -204,6 +211,18 @@ function Personal({ autoTriage }: { autoTriage: boolean | null }) {
 
 /** What keeps a run's agent to what it may do. */
 function AroundRun({ settings }: { settings: SettingsResponse }) {
+  if (settings.provider === "copilot-sdk") {
+    return (
+      <>
+        GitHub's Copilot runtime, with Sift's functions as its only tools
+        <span className="block text-[13px] text-muted-foreground">
+          Sift starts GitHub's agent runtime for each run, set so that its model is offered nothing
+          but Sift's own functions, and the runtime refuses any other tool the model names. That
+          setting is enforced by GitHub's runtime, not by Sift's code.
+        </span>
+      </>
+    );
+  }
   if (!settings.agentTool) {
     return (
       <>
