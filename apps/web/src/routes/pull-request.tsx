@@ -135,7 +135,13 @@ function PullRequestFrame({
   const answering = useDecisionAnswering(pr, viewer, comments);
 
   return (
-    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-5">
+    <div
+      className={cn(
+        "mx-auto flex w-full flex-col gap-5",
+        // A diff uses every column the window has; the other tabs are prose and lists.
+        tab !== "files" && "max-w-[1440px]",
+      )}
+    >
       <Header pr={withState} params={params} />
       {ready && (
         <p
