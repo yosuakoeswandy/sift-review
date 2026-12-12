@@ -6,7 +6,7 @@ The **Files changed** tab shows the diff. It has two views, switched at the top:
 
 - **File tree** on the left, folders first, with each file's change (added, modified, deleted, renamed) and its Viewed state. Filter it by name.
 - **Attention bar**: how many files are Must read, Worth a look and Skim/skip. Click a level to hide its files from the list and the tree, and again to show them. Going to a place in a hidden file, such as a decision's lines, shows its level again.
-- **Attention highlight** on each file name, so the important ones stand out while you scroll. Hover a file's path in its header to see the agent's reason: what to look for, or why it is fine to skim. Hover a file in the tree to see it there too.
+- **Attention highlight** on each file name, so the important ones stand out while you scroll. Hover a file's path in its header, or move the keyboard's focus to it, to see the agent's reason: what to look for, or why it is fine to skim. Hover a file in the tree to see it there too.
 - **Collapse skim/skip** closes every Skim/skip file at once, leaving its header in the list.
 - **Unified** or **Split** layout.
 
