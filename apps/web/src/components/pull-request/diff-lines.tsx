@@ -6,6 +6,7 @@ import { useRef } from "react";
 import { actionProps } from "@/components/pull-request/not-yet";
 import type { LineCommenting } from "@/lib/comments";
 import { isTargetLine, splitRows, type FocusBand, type LineNotes } from "@/lib/files-view";
+import { useHighlight, type CodeToken } from "@/lib/highlight";
 import type { FilesTarget } from "@/lib/pr-view";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +25,8 @@ const SIGNS = {
 
 export interface DiffRowsProps {
   lines: readonly DiffLine[];
+  /** The file the lines are of; its name says how to colour them. Without it they stay plain. */
+  path?: string;
   layout?: DiffLayout;
   /** Markers and focus ranges, drawn in a gutter beside the numbers. */
   notes?: LineNotes;
@@ -81,7 +84,8 @@ export function HunkHeader({ hunk }: { hunk: DiffHunk }) {
 }
 
 export function DiffRows({ layout = "unified", ...props }: DiffRowsProps) {
-  const { lines, notes } = props;
+  const { lines, notes, path } = props;
+  const tokensOf = useHighlight(lines, path);
   // No gutter in a file without anything to put there.
   let most = 0;
   for (const marks of notes?.marks.values() ?? []) most = Math.max(most, marks.length);
@@ -89,7 +93,7 @@ export function DiffRows({ layout = "unified", ...props }: DiffRowsProps) {
     notes && (most > 0 || notes.focus.size > 0)
       ? ({ "--gutter": `${8 + 20 * Math.max(1, most)}px` } as CSSProperties)
       : undefined;
-  const row = { ...props, gutter: style !== undefined };
+  const row = { ...props, gutter: style !== undefined, tokensOf };
   return (
     <div style={style}>
       {layout === "unified"
@@ -103,10 +107,13 @@ export function DiffRows({ layout = "unified", ...props }: DiffRowsProps) {
 
 const keyOf = (line: DiffLine | null) => (line ? `${line.oldLine}:${line.newLine}` : "");
 
-type RowProps = Omit<DiffRowsProps, "lines" | "layout"> & { gutter: boolean };
+type RowProps = Omit<DiffRowsProps, "lines" | "layout"> & {
+  gutter: boolean;
+  tokensOf: (line: DiffLine) => readonly CodeToken[] | null;
+};
 
 function UnifiedRow({ line, ...row }: RowProps & { line: DiffLine }) {
-  const { notes, target = null, below, comments, gutter, selected } = row;
+  const { notes, target = null, below, comments, gutter, selected, tokensOf } = row;
   const side = line.kind === "del" ? "LEFT" : "RIGHT";
   const isTarget = isTargetLine(line, target);
   return (
@@ -131,7 +138,7 @@ function UnifiedRow({ line, ...row }: RowProps & { line: DiffLine }) {
         <span className={NUMBER}>{line.newLine}</span>
         <Sign line={line}>{comments && <AddComment side={side} line={line} {...comments} />}</Sign>
         <span className="pr-6 whitespace-pre">
-          {line.text}
+          <Code line={line} tokens={tokensOf(line)} />
           <NoNewline line={line} />
         </span>
       </div>
@@ -175,6 +182,7 @@ function Half({
   comments,
   gutter,
   selected,
+  tokensOf,
 }: RowProps & { side: DiffSide; line: DiffLine | null }) {
   const half = cn(
     "group/line relative flex min-w-0 flex-[1_1_0]",
@@ -205,7 +213,7 @@ function Half({
         )}
       </Sign>
       <span className="min-w-0 flex-1 pr-3 [overflow-wrap:anywhere] whitespace-pre-wrap">
-        {line.text}
+        <Code line={line} tokens={tokensOf(line)} />
         <NoNewline line={line} />
       </span>
     </div>
@@ -230,6 +238,25 @@ function Sign({ line, children }: { line: DiffLine; children: ReactNode }) {
       {label && <span className="sr-only">{label}</span>}
       {children}
     </span>
+  );
+}
+
+/** The text of a line, in its syntax colours once they are known. */
+function Code({ line, tokens }: { line: DiffLine; tokens: readonly CodeToken[] | null }) {
+  if (!tokens) return line.text;
+  return tokens.map(({ text, light, dark }, index) =>
+    light || dark ? (
+      <span
+        key={index}
+        data-token=""
+        className="text-(--code-light) dark:text-(--code-dark)"
+        style={{ "--code-light": light, "--code-dark": dark } as CSSProperties}
+      >
+        {text}
+      </span>
+    ) : (
+      text
+    ),
   );
 }
 
