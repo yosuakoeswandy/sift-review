@@ -203,8 +203,14 @@ export const FileCard = memo(function FileCard({
  */
 function FilePath({ id, view }: { id: string; view: FileView }) {
   const { file, folder, name, attention, reason } = view;
+  const explained = attention !== null && reason !== null;
   const heading = (
-    <h2 id={id} className="m-0 inline font-mono text-[12.5px] font-normal [overflow-wrap:anywhere]">
+    <h2
+      id={id}
+      // Focus shows the reason too, for those who use the keyboard.
+      tabIndex={explained ? 0 : undefined}
+      className="m-0 inline rounded-sm font-mono text-[12.5px] font-normal [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
       {file.oldPath !== null && file.oldPath !== file.path && (
         <span className="text-muted-foreground">
           {file.oldPath} <span aria-hidden="true">→</span>
@@ -216,7 +222,7 @@ function FilePath({ id, view }: { id: string; view: FileView }) {
       <AttentionName name={name} attention={attention} title={reason === null ? undefined : ""} />
     </h2>
   );
-  if (attention === null || reason === null) return heading;
+  if (!explained) return heading;
   return (
     <>
       <Tooltip>

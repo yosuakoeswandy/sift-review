@@ -2,7 +2,7 @@
 import type { DraftComment, PrDetail, SessionResponse } from "@sift/api-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionsForTest } from "./decision-actions";
@@ -393,6 +393,16 @@ describe("Files changed", () => {
       (one) => one.textContent === reason,
     );
     expect(said.map((one) => one.className)).toEqual(["sr-only"]);
+  });
+
+  it("shows a file's reason when the keyboard reaches its path", async () => {
+    await files(prOf());
+    const path = document.querySelector<HTMLElement>('[data-file="src/orders/totals.ts"] h2');
+    if (!path) throw new Error("no path");
+    expect(document.querySelector("[data-reason]")).toBeNull();
+    act(() => path.focus());
+    expect(document.activeElement).toBe(path);
+    await waitFor(() => expect(document.querySelector("[data-reason]")).not.toBeNull());
   });
 
   it("with a triage without a walkthrough keeps the annotations", async () => {
