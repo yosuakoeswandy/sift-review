@@ -2,7 +2,8 @@
 // Types only. Everything here is plain JSON: timestamps are ISO 8601 strings,
 // absent values are null, and nothing is a class.
 //
-// Derived from docs/architecture.md, sections 7, 9, 10 and 11.
+// Derived from docs/architecture.md, sections 7, 9 and 11, and the pages of
+// docs/features/.
 
 import type { DiffFile } from "@sift/diff";
 import type { Triage, RiskTier } from "@sift/schema";

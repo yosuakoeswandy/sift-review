@@ -1,6 +1,8 @@
 # Sift architecture
 
-How Sift works, and the product and technical decisions behind it.
+The decisions behind Sift, the boundaries it keeps, and the evidence for them: what was tested against the real tools, with which versions, and what followed. Treat the decisions here as settled.
+
+How each feature works, for the people using it and for the people working on it, is in `docs/features/`, one folder per feature. Where this document and a feature page cover the same ground, this one holds the decision and its evidence, and the feature page holds the walk-through.
 
 ## 1. What Sift is
 
@@ -91,9 +93,9 @@ fixtures/           the made-up sample pull request
 
 - **Token:** from `gh auth token` for github.com, otherwise `GITHUB_TOKEN`. In this order, because a token left behind in the shell must not quietly show another account; the header says whose account it is and where the token comes from. Looked up again once a minute, so signing in, signing out or switching accounts needs no restart. Sift never stores it. The token's user is the Sift user. On a server, each person's token comes from signing in (section 13).
 - **Reads and writes** all go through that token, so they are attributed to the person and limited to what they can access.
-- **Inbox:** open pull requests that involve the person (authored, review requested, assigned, reviewed by them), plus any repositories they add in settings. Sift keeps a snapshot in SQLite and refreshes it every 3 minutes (a setting) and when the window regains focus, at most once a minute. When GitHub fails, the last snapshot stays and the page says so; a rate limit is waited out.
-- **PR detail:** read live from GitHub through the local server, with a short cache. The page asks again every half minute. GitHub refuses the diff of a large PR (over 300 files or 20,000 lines); Sift then builds it from the list of files and says what is missing.
-- **URLs** mirror GitHub: `http://localhost:<port>/{owner}/{repo}/pull/{number}`, with the tab in the query string (`?tab=files`). A GitHub link to a page beneath a pull request opens the pull request. The inbox also accepts a pasted GitHub PR link. Opening a PR Sift has not seen syncs it.
+- **Inbox:** a snapshot in SQLite of the open pull requests that involve the person, plus those of repositories they add, refreshed by polling (every 3 minutes by default, and on window focus, at most once a minute). When GitHub fails the last snapshot stays; a rate limit is waited out. `docs/features/inbox/technical.md`.
+- **PR detail:** read live from GitHub with a short cache; the diff of a pull request GitHub refuses to send whole (over 300 files or 20,000 lines) is built from its list of files. `docs/features/pull-request-page/technical.md`.
+- **URLs** mirror GitHub: `http://localhost:<port>/{owner}/{repo}/pull/{number}`. Opening a pull request Sift has not seen syncs it.
 
 ## 7. Triage pipeline
 
@@ -308,49 +310,35 @@ One SQLite file. Rows that belong to a person carry their GitHub login.
 
 ## 10. Web app
 
-### Inbox
+The pages are described feature by feature in `docs/features/`: `inbox/`, `pull-request-page/`, `risk-and-attention/`, `decisions/`, `files-changed/`, `walkthrough/` and `comments-and-reviews/`. What holds across all of them:
 
-Each row: title, risk tier pill that opens the headline and the triaged commit, GitHub labels, repo and number, author, updated time, checks passed out of total with a popover, decisions answered out of total, unresolved comment count, approvers (initials, not pictures: the page makes no request to any host but the local server), merge conflict signal. Around the list: saved views, repo checkboxes, search, filters (author, label, reviews, assignee, sort), group by (none, your role, repo), and filters remembered between sessions.
-
-"Your role" groups into Need your review (a review is requested from you or your team), My PRs, Assigned to you, Reviewed by you, and Other pull requests (of added repositories). A pull request is in the first of these that fits, with My PRs before Need your review.
-
-### PR detail
-
-- **Header:** title, state, tier pill with popover (headline, reasons, sensitive areas, triaged commit, staleness line), labels, branch line, tabs (Overview, Commits, Checks, Files changed) with the lines changed.
-- **Overview:** a notice when triage is stale, running or failed; merge summary with Checks, Comments, Approvals and Decisions cells, which states what GitHub reports and never "ready to merge", because branch rules are not in the data; description; Decisions section with one card per decision (kind, impact, source, anchors that expand in place, Author and Reviewer responses); comments and review threads together, oldest first, with Reply and Resolve, and a box for a comment on the pull request; sidebar (reviewers, assignees, labels, participants).
-- **Files changed, by file:** folder tree, attention highlight on file names, attention bar, "Collapse skim/skip", unified and split layouts, comments on a line or a range of lines (shift-click or drag) and on a file from its header, sent at once or added to the review, pending comments in place with Edit and Delete, decision markers and cards on their lines with previous and next, Viewed checkboxes, the Review changes panel (pending comments, those whose lines changed, the review's text, the verdict, Submit). Files are in the order of the diff; the tree has folders first. A decision marker is beside the lines an anchor names; the focus band also covers the removed lines that travel with a range. Files start open, except deleted files, files with more than 400 changed lines and files ticked as viewed. Ticking Viewed closes the file and unticking opens it. When the triage is stale, the current diff is shown without any of this, and a link leads to the triaged diff with it and without review threads.
-- **Files changed, walkthrough:** shown when the address says `view=walkthrough` and there is a walkthrough; file order is the default. Outline of flows and steps; a line saying that every changed line is placed, or which are not; each step shows its slices with attention, repeat labels, test labels and the step it comes from; supporting changes folded; decision cards in the narrowest slice of a step containing their anchor; Viewed per step (ticking closes the step and moves to the next one not yet viewed; viewed steps start closed); every slice links to its file in file order. Threads on lines that no slice shows are at the end. With more than 1500 lines in slices that would start open, slices start closed.
-
-State: TanStack Query for server data; the URL holds tab, view mode (`view`), layout (`layout=split`) and the choice of the triaged diff (`diff=triaged`), and its fragment a place in Files changed (`#R55:src/orders/totals.ts` for a line of the new file, `#L…` of the old one, `#file:…` for a file, `#step:…` for a walkthrough step). Links to a place lead to file order, except those of decision anchors, which keep the view; review state is saved in SQLite.
+- **Plain text from the agent.** Every string of the triage JSON is rendered as text, never as Markdown or HTML (section 7, Security).
+- **No other host.** The page talks only to its own Sift server and loads nothing from elsewhere; avatars are initials, not pictures (section 12).
+- **Nothing is drawn on lines the reader did not see.** A triage is drawn only on the diff it was validated against (section 8). When it is stale, Files changed shows the current diff without it, and the triaged diff is a separate view without review threads and without writing.
+- **One implementation of line ranges.** Focus ranges, decision markers and walkthrough slices are placed with `resolveRange` from `packages/diff`, as the validator places them.
+- **The merge summary states what GitHub reports** and never "ready to merge": branch rules are not in the data Sift reads.
+- **State:** TanStack Query for server data; the URL holds the tab, the view, the layout, the choice of the triaged diff and a place in Files changed, so every place can be linked; review state is saved in SQLite.
 
 ## 11. What Sift writes, and where
 
-Sift writes to GitHub as the person, so that a review done in Sift is a review on GitHub:
+Sift writes to GitHub as the person, so that a review done in Sift is a review on GitHub. `docs/features/comments-and-reviews/technical.md` lists each write and the GitHub call it makes; `docs/features/decisions/technical.md` covers answers.
 
-| Write | How |
+| Goes to GitHub, as the person | Stays in the person's own Sift |
 |---|---|
-| A file's Viewed mark | GraphQL `markFileAsViewed` and `unmarkFileAsViewed`. Sift keeps no copy: the page shows what GitHub says after each read, and GitHub clears a mark when the file changes in a later push |
-| A comment on lines, or on a file, sent at once | REST `POST /pulls/{n}/comments`, with the head commit the page showed |
-| A reply in a thread | REST `POST /pulls/{n}/comments/{id}/replies`, to the thread's first comment |
-| Resolving and unresolving a thread | GraphQL `resolveReviewThread` and `unresolveReviewThread`. Locally only: on a server, a link to the thread on GitHub (section 13) |
-| A comment on the pull request as a whole | GraphQL `addComment` |
-| A review, with its text, its verdict (Comment, Approve, Request changes) and every pending comment | GraphQL `addPullRequestReview` with `event` and `threads`, in one request, so a failure leaves nothing half-sent on GitHub |
+| Comments on lines or files sent at once, replies, comments on the pull request | Pending review comments (`draft_comments`), until the review is submitted |
+| Reviews with their text, verdict and pending comments, in one request | Decision answers (Confirm intended, Agree; Discuss also opens a GitHub thread) |
+| Resolving and unresolving threads (locally only; on a server, a link to the thread on GitHub, section 13) | Viewed walkthrough steps and the last reviewed commit (`review_marks`) |
+| A file's Viewed mark, of which Sift keeps no copy | Saved views, filters and preferences |
 
-New comments and replies go over REST because GraphQL's `addPullRequestReviewThread` and `addPullRequestReviewThreadReply` put them in a pending review, and start one when there is none. GitHub allows one pending review per person and pull request. When the person has one, started on github.com, Sift says so and links to it, and does not touch it: GitHub then refuses every other review, comment on lines and reply from them, so Sift offers none of these, while comments for Sift's own review can still be written and wait in Sift.
+Decisions that every write follows:
 
-Locally, the token needs the `repo` scope (`public_repo` for public repositories) or, for a fine-grained token, Pull requests: read and write. On a server, the App's permissions decide (section 13), and a refusal names them.
-
-- **Pending comments stay in Sift** (`draft_comments`) until the review is submitted. Each keeps the head commit and the diff lines it was written on. When the pull request moves on, a pending comment whose lines are the same at the same numbers in the new diff is sent; any other is shown with Move and Discard, and the review cannot be submitted until each is moved to a line of the current diff or discarded. A review is also refused when the page that submits it shows an older head than GitHub's. Nothing is sent to a line the person did not see.
-- **Comments go on the current diff only.** On the diff of an older triaged commit the controls are disabled and say why.
-- **Discuss** on a decision opens a thread on its primary anchor (the first), with the decision's title quoted, and stores a `discuss` answer with the thread's id. It needs a triage of the current head. Withdrawing the answer leaves the thread on GitHub.
-- **Submitting a review** stores the head commit as the person's last reviewed commit. GitHub does not let anyone approve, or request changes on, their own pull request; Sift offers only Comment there.
-- **What is typed survives** a refresh of the page's data, a failed send and a reload of the tab: forms and their text are kept outside the page's data and in the tab's session storage.
-
-What else a person does in Sift (decision responses, viewed walkthrough steps, the last reviewed commit, saved views) stays in their own Sift.
-
-- **Who answers what.** The author of the pull request confirms decisions found in the code as intended; a decision stated in the description needs no answer from them. Anyone else agrees with a decision. The server checks this, not only the page.
-- **Answers and viewed steps belong to one triage.** A new triage, of a new head or of the same one, starts with none; the old rows stay in the database.
-- **Every write** is refused when a page of another website sends it. A write that fails puts the control back as it was, with the reason next to it.
+- **Nothing is sent to a line the person did not see.** Comments go on the current diff only; a pending comment whose lines changed in a later push must be moved or discarded before the review is submitted; a review is refused when the page shows an older head than GitHub's.
+- **New comments and replies go over REST,** because GraphQL's thread mutations put them in a pending review, and GitHub allows one pending review per person and pull request. A pending review the person started on github.com is never touched; Sift says so and links to it.
+- **A review is one request,** so a failure leaves nothing half-sent on GitHub.
+- **Answers and viewed steps belong to one triage.** A new triage, of a new head or of the same one, starts with none; the old rows stay.
+- **Who answers what is checked by the server.** The author confirms decisions found in the code; anyone else agrees or discusses.
+- **Every write** is refused when a page of another website sends it, and a write that fails puts the control back as it was, with the reason.
+- **Permissions:** locally the token needs `repo` (`public_repo` for public repositories) or, for a fine-grained token, Pull requests: read and write. On a server the App's permissions decide (section 13), and a refusal names them.
 
 **A consequence of running locally:** each person's Sift holds only their own answers, and each person runs their own triage. Two reviewers do not see each other's answers and may get slightly different triages of the same PR. On a server there is one triage per head commit for everyone, and answers are still each person's own.
 

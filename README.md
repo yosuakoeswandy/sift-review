@@ -111,7 +111,8 @@ Then open an issue with what it printed and the files in `~/.sift/runs/<run id>/
 
 ## Read more
 
-- `docs/architecture.md`: how Sift works and the decisions behind it
+- `docs/features/`: each feature of Sift, documented for people using it (`product.md`) and for people working on it (`technical.md`)
+- `docs/architecture.md`: the decisions behind Sift and the evidence for them
 - `docs/deploy.md`, `docs/deploy-azure.md` and `docs/deploy-aws.md`: deploying Sift for a team
 - `skills/sift-pr-triage/`: the triage skill and the format of its output
 - `CLAUDE.md`: where things are, and the commands for working on the code
