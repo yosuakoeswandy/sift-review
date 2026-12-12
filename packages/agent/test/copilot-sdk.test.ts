@@ -11,6 +11,7 @@ import packageJson from "../package.json" with { type: "json" };
 import {
   COPILOT_SDK_VERSION,
   copilotCostUsd,
+  copilotEffort,
   copilotSdkProvider,
   fakeCopilot,
   USD_PER_AI_CREDIT,
@@ -380,6 +381,25 @@ describe("the Copilot SDK provider", () => {
     expect(result.usage?.costUsd).toBeCloseTo(0.002 * USD_PER_AI_CREDIT, 12);
     await session.close?.();
     expect(fake.stopped).toBe(1);
+  });
+
+  it("stops a run whose runtime never lists its models", async () => {
+    const controller = new AbortController();
+    const { session } = setup(
+      { rounds: [{ turns: [{ text: "Done." }] }], models: { hangs: true } },
+      { signal: controller.signal },
+    );
+    const pending = session.send("Triage it.");
+    setTimeout(() => controller.abort("time-limit"), 20);
+    const result = await pending;
+    expect(result.failure?.kind).toBe("time-limit");
+    await session.close?.();
+  });
+
+  it("goes on without an effort when the runtime takes too long to list its models", async () => {
+    const hanging = { listModels: () => new Promise<never>(() => undefined) };
+    const signal = new AbortController().signal;
+    expect(await copilotEffort(hanging, "claude-haiku-5.5", "medium", signal, 20)).toBeNull();
   });
 
   it("does not start when the run was stopped before it", async () => {

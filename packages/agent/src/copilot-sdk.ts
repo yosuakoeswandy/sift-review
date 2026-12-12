@@ -73,6 +73,9 @@ const PASSED = [
   "NODE_EXTRA_CA_CERTS",
 ];
 
+/** How long the runtime gets to list its models before the run goes on without an effort. */
+export const LIST_MODELS_WAIT_MS = 15_000;
+
 /** How long the runtime gets to stop by itself before it is killed. */
 const STOP_GRACE_MS = 5_000;
 
@@ -277,20 +280,32 @@ function copilotSessionOptions(
  * The effort to give the model: the one asked for when the runtime lists it
  * for this model, otherwise none, so that the model's own default applies.
  * The runtime takes an effort only for a model that supports one, and `auto`
- * names no model until a call is made.
+ * names no model until a call is made. A listing that takes too long, or a
+ * run that is stopped meanwhile, also gives none.
  */
 export async function copilotEffort(
   client: Pick<CopilotSdkClient, "listModels">,
   model: string,
   effort: Effort,
+  signal: AbortSignal,
+  waitMs: number = LIST_MODELS_WAIT_MS,
 ): Promise<Effort | null> {
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(waitMs)]);
+  let onStop!: () => void;
+  const stopped = new Promise<never>((_, reject) => {
+    onStop = () => reject(new Error("The runtime did not list its models in time."));
+    if (stop.aborted) onStop();
+    else stop.addEventListener("abort", onStop, { once: true });
+  });
   try {
-    const models = await client.listModels();
+    const models = await Promise.race([client.listModels(), stopped]);
     const found = models.find((one) => one.id === model);
     return found?.supportedReasoningEfforts?.includes(effort) ? effort : null;
   } catch {
     // Not knowing what the model takes is no reason to fail the run.
     return null;
+  } finally {
+    stop.removeEventListener("abort", onStop);
   }
 }
 
@@ -477,7 +492,7 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
         // token lasts an hour, longer than a run may.
         client = new loaded.CopilotClient(copilotClientOptions(loaded, folders, token, env));
         await client.start();
-        effort = await copilotEffort(client, session.model, session.effort);
+        effort = await copilotEffort(client, session.model, session.effort, signal);
         return (sdkSession = await client.createSession(
           copilotSessionOptions(
             session,

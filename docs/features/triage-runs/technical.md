@@ -65,7 +65,7 @@ All providers implement `AgentProvider` (`packages/agent`): start a round, resum
 | `claude` | `--effort <level>` | Never |
 | `copilot` | `--reasoning-effort=<level>` (documented; the provider is untested) | Never |
 | `claude-api` | `output_config.effort` in every request | Never: every model in the price table takes the three levels |
-| `copilot-sdk` | `inference.reasoningEffort` in the session's options | When `listModels()` does not list the level for the model: `auto`, a model without efforts, or a listing that fails |
+| `copilot-sdk` | `inference.reasoningEffort` in the session's options | When `listModels()` does not list the level for the model: `auto`, a model without efforts, or a listing that fails, takes over 15 seconds or outlasts the run |
 
 The run's row stores the effort next to the model (`triage_runs.effort`, null when it was left unset), and the API returns it with each run and with the shown triage.
 
