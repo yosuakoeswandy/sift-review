@@ -118,7 +118,7 @@ A missing or wrong variable stops the start with a sentence that names it. `dock
 | `SIFT_AGENT_PROVIDER` | `claude-api` | `claude-api`: Sift calls the Anthropic API itself and starts no agent tool. `copilot-sdk`: GitHub Copilot through its SDK, billed to each repository's organization (below); untested with an organization. `claude` and `copilot` are refused: they start an agent tool, which only the local `sift` does |
 | `SIFT_AGENT_MODEL` | `claude-haiku-5-5`; `auto` with `copilot-sdk` | The model each run uses |
 | `SIFT_TRIAGE_AUTO` | `false` | Triage the pull requests that request someone's review after their inbox refreshes. Each person can turn it off for themselves |
-| `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | A run is stopped after this long |
+| `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | A run is stopped after this long; at most 60 with `copilot-sdk`, the hour its token for the run lasts |
 | `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day for everybody together; `0` for no limit |
 | `SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY` | `50` | Runs a day that one person may cause; `0` for no limit |
 | `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the cost Sift computes for each; `0` for no limit |

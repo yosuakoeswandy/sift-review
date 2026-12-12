@@ -157,9 +157,11 @@ function sentence(failure: AgentFailure, label: string): string {
 /**
  * In a run's folder, what holds the repository's code and goes when the run
  * ends: the checkout, and a provider's own files, such as an agent runtime's
- * transcript of the code its model read.
+ * transcript of the code its model read. `home` and `tmp` held an agent
+ * tool's files in earlier versions of Sift: a run that was killed before it
+ * ended left them, and they go too.
  */
-const GONE_AFTER_A_RUN = ["checkout", "state"];
+const GONE_AFTER_A_RUN = ["checkout", "state", "home", "tmp"];
 
 /** Delete run folders beyond the newest `keep`, and what runs no longer running left of their code. */
 export async function pruneRuns(

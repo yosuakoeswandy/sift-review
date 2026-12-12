@@ -514,14 +514,19 @@ describe("a run with the sample repository", () => {
     const runs = join(paths.dataDir, "runs");
     for (let id = 100; id < 112; id++)
       mkdirSync(join(runs, String(id), "checkout"), { recursive: true });
+    // What an earlier Sift's agent tool left: its home and temporary folders.
+    for (const name of ["state", "home", "tmp"])
+      mkdirSync(join(runs, "111", name), { recursive: true });
     const outcome = await runTriage(deps({ rounds: [good] }).deps, request);
     const left = readdirSync(runs)
       .map(Number)
       .sort((a, b) => b - a);
     expect(left).toHaveLength(KEPT_RUNS);
     expect(left).not.toContain(outcome.runId);
-    // A checkout left by a run that is not running is removed too.
-    expect(existsSync(join(runs, "111", "checkout"))).toBe(false);
+    // A checkout left by a run that is not running is removed too, with a
+    // provider's files and those of an earlier Sift's agent tool.
+    for (const name of ["checkout", "state", "home", "tmp"])
+      expect(existsSync(join(runs, "111", name)), name).toBe(false);
   });
 });
 

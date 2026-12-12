@@ -388,7 +388,7 @@ export function serverSettingsFromEnv(
   let provider: ProviderName = SERVER_PROVIDERS[0];
   if ((SERVER_PROVIDERS as readonly string[]).includes(providerRaw)) {
     provider = providerRaw as ProviderName;
-  } else if (providerRaw in LOCAL_ONLY_PROVIDERS) {
+  } else if (Object.hasOwn(LOCAL_ONLY_PROVIDERS, providerRaw)) {
     problems.push(LOCAL_ONLY_PROVIDERS[providerRaw as keyof typeof LOCAL_ONLY_PROVIDERS]);
   } else {
     problems.push(
@@ -413,6 +413,13 @@ export function serverSettingsFromEnv(
   }
 
   const timeoutMinutes = number("SIFT_TRIAGE_TIMEOUT_MINUTES", 20, 1, 1440, false);
+  // copilot-sdk gives a run one installation token, made after the run
+  // starts, which lasts an hour: a run within the hour never outlives it.
+  if (provider === "copilot-sdk" && timeoutMinutes > 60) {
+    problems.push(
+      `SIFT_TRIAGE_TIMEOUT_MINUTES must be at most 60 with copilot-sdk, the hour a run's installation token lasts (got "${read("SIFT_TRIAGE_TIMEOUT_MINUTES")}").`,
+    );
+  }
   const interval = number("SIFT_SYNC_INTERVAL_MINUTES", 3, 0, 1440, false);
   if (interval > 0 && interval < 1) {
     problems.push(

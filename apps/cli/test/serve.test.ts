@@ -174,6 +174,18 @@ describe("settings from the environment", () => {
     expect(settings.apiKey).toBeNull();
   });
 
+  it("keeps a run of copilot-sdk within the hour its installation token lasts", () => {
+    const copilot = { ANTHROPIC_API_KEY: "", SIFT_AGENT_PROVIDER: "copilot-sdk" };
+    expect(
+      serverSettingsFromEnv({ ...base(), ...copilot, SIFT_TRIAGE_TIMEOUT_MINUTES: "60" }).config
+        .triage.timeoutMinutes,
+    ).toBe(60);
+    const found = problems({ ...copilot, SIFT_TRIAGE_TIMEOUT_MINUTES: "90" });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("SIFT_TRIAGE_TIMEOUT_MINUTES must be at most 60 with copilot-sdk");
+    expect(problems({ SIFT_TRIAGE_TIMEOUT_MINUTES: "90" })).toEqual([]);
+  });
+
   it("ignores SIFT_RUN_BOUNDARY, whatever it holds, and names it to be logged", () => {
     expect(serverSettingsFromEnv(base()).ignored).toEqual([]);
     for (const value of ["landlock", "none", "docker"]) {
@@ -200,6 +212,8 @@ describe("settings from the environment", () => {
         "SIFT_PUBLIC_URL must be an address without a path",
       ],
       [{ SIFT_AGENT_PROVIDER: "gpt" }, "SIFT_AGENT_PROVIDER must be claude-api"],
+      [{ SIFT_AGENT_PROVIDER: "constructor" }, "SIFT_AGENT_PROVIDER must be claude-api"],
+      [{ SIFT_AGENT_PROVIDER: "toString" }, "SIFT_AGENT_PROVIDER must be claude-api"],
       [{ SIFT_AGENT_MODEL: "two words" }, "SIFT_AGENT_MODEL must be a model name"],
       [{ SIFT_TRIAGE_AUTO: "maybe" }, "SIFT_TRIAGE_AUTO must be true or false"],
       [{ SIFT_TRIAGE_TIMEOUT_MINUTES: "0" }, "SIFT_TRIAGE_TIMEOUT_MINUTES must be a number"],
