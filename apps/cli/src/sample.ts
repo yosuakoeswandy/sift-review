@@ -89,7 +89,7 @@ function markAsSample(dataDir: string): void {
   writeFileSync(marker, "Made by sift --sample. Everything in this folder is made up.\n");
 }
 
-const AGENT = { provider: "claude", model: "claude-opus-5-5" } as const;
+const AGENT = { provider: "claude", model: "claude-opus-5-5", effort: "medium" } as const;
 const at = (time: string) => new Date(`2026-11-24T${time}Z`);
 
 /** What Sift would have stored. A pull request that already has something stored keeps it. */

@@ -147,6 +147,7 @@ export function claudeApiProvider(options: ClaudeApiOptions = {}): AgentProvider
             return {
               sessionId: id,
               model: session.model,
+              effort: session.effort,
               usage,
               apiUsage: apiUsageSince(before, totals),
               denied: [],
@@ -173,6 +174,8 @@ export function claudeApiProvider(options: ClaudeApiOptions = {}): AgentProvider
               {
                 model: session.model,
                 max_tokens: MAX_OUTPUT_TOKENS,
+                // Every model in the price table takes an effort level.
+                output_config: { effort: session.effort },
                 // The method is the same for every run, so it is cached on its own;
                 // the breakpoint the API places itself follows the conversation.
                 system: (session.system ?? []).map((part, index) => ({

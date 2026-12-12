@@ -48,6 +48,8 @@ export interface FakeScript {
   toolMode?: ToolMode;
   /** What pays for the model; `login` by default. */
   credential?: CredentialKind;
+  /** Leave the effort unset, as a provider whose model takes none does. */
+  noEffort?: boolean;
 }
 
 export interface FakeProvider extends AgentProvider {
@@ -94,6 +96,7 @@ export function fakeProvider(script: FakeScript): FakeProvider {
           const done = (failure: AgentFailure | null): RoundResult => ({
             sessionId: id,
             model,
+            effort: script.noEffort ? null : options.effort,
             usage:
               round.usage !== undefined ? round.usage : { ...USAGE, costUsd: 0.01 * (index + 1) },
             apiUsage: round.apiUsage ?? null,

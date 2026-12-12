@@ -19,16 +19,16 @@ import { fileURLToPath } from "node:url";
 import { fakeProvider, type FakeRound, type FakeScript } from "@sift/agent";
 import type { Triage } from "@sift/api-types";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig, type Config } from "../src/config.ts";
 import { openStore, type Store } from "../src/db/open.ts";
 import * as schema from "../src/db/schema.ts";
 import { dataPaths, type DataPaths } from "../src/paths.ts";
-import { triageState } from "../src/triage-read.ts";
+import { readTriage, triageState } from "../src/triage-read.ts";
 import { clonePath } from "../src/triage/clones.ts";
 import { gitEnv } from "../src/triage/git.ts";
 import { KEPT_RUNS, runTriage, type TriageDeps, type TriageRequest } from "../src/triage/run.ts";
-import { parseTarget } from "../src/triage-command.ts";
+import { parseTarget, triageCommand } from "../src/triage-command.ts";
 import { fakeAccess, snapshot, type FakeSetup } from "./fake-github.ts";
 
 const FIXTURE = fileURLToPath(new URL("../../../fixtures/acme-shop-88/", import.meta.url));
@@ -152,6 +152,7 @@ describe("a run with the sample repository", () => {
       status: "succeeded",
       provider: "claude",
       model: "fake-model-1",
+      effort: "medium",
       requestedBy: "dnovak",
       repairRounds: 0,
       error: null,
@@ -241,6 +242,38 @@ describe("a run with the sample repository", () => {
     expect(gitIn(clone, "config", "remote.origin.partialclonefilter")).toBe("blob:none");
     const repo = store.db.select().from(schema.repos).get();
     expect(repo?.clonePath).toBe(clone);
+  });
+
+  it("gives the agent medium effort by default, the setting's, or the request's, and records it", async () => {
+    const first = deps({ rounds: [good] });
+    const byDefault = await runTriage(first.deps, request);
+    expect(first.provider.sessions[0]?.options.effort).toBe("medium");
+    expect(byDefault.effort).toBe("medium");
+
+    config = { ...config, agent: { ...config.agent, effort: "low" } };
+    const second = deps({ rounds: [good] });
+    const fromSetting = await runTriage(second.deps, request);
+    expect(second.provider.sessions[0]?.options.effort).toBe("low");
+    expect(runRow(fromSetting.runId)?.effort).toBe("low");
+
+    const third = deps({ rounds: [good] });
+    const asked = await runTriage(third.deps, { ...request, effort: "high" });
+    expect(third.provider.sessions[0]?.options.effort).toBe("high");
+    expect(runRow(asked.runId)?.effort).toBe("high");
+    // What the pull request's page shows with the triage.
+    const pr = store.db.select().from(schema.triages).get()?.pullRequestId ?? 0;
+    expect(readTriage(store.db, pr, HEAD, "dnovak")).toMatchObject({
+      model: "fake-model-1",
+      effort: "high",
+    });
+  });
+
+  it("records no effort when the provider left the model's own default", async () => {
+    const { deps: d } = deps({ rounds: [good], noEffort: true });
+    const outcome = await runTriage(d, request);
+    expect(outcome.status).toBe("succeeded");
+    expect(outcome.effort).toBeNull();
+    expect(runRow(outcome.runId)?.effort).toBeNull();
   });
 
   it("serves Sift's tools to the agent while it runs, over MCP", async () => {
@@ -723,6 +756,26 @@ describe("the address of a pull request", () => {
     }
     for (const text of ["acme/shop", "https://example.com/acme/shop/pull/88", "../x#1"]) {
       expect(parseTarget(text)).toBeNull();
+    }
+  });
+
+  it("sift triage refuses an effort it does not know, before reading anything", async () => {
+    const errors: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((text: string) => {
+      errors.push(text);
+    });
+    try {
+      const code = await triageCommand([
+        "acme/shop#88",
+        "--effort",
+        "max",
+        "--data-dir",
+        paths.dataDir,
+      ]);
+      expect(code).toBe(2);
+      expect(errors.join("\n")).toContain("--effort is one of low, medium, high (got max)");
+    } finally {
+      spy.mockRestore();
     }
   });
 

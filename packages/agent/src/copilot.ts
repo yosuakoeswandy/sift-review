@@ -103,6 +103,7 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
           return {
             sessionId: id,
             model,
+            effort: session.effort,
             usage: null,
             apiUsage: null,
             denied: [],
@@ -142,6 +143,8 @@ export function copilotArgs(options: SessionOptions, sessionId: string, prompt: 
     "--deny-tool=shell(git push)",
     ...options.readDirs.flatMap((dir) => ["--add-dir", dir]),
     `--model=${options.model}`,
+    // Documented as --reasoning-effort (alias --effort), low to max.
+    `--reasoning-effort=${options.effort}`,
   ];
 }
 

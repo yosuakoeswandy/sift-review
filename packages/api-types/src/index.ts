@@ -74,6 +74,9 @@ export interface ReviewSummary {
 /** An agent tool (`claude`, `copilot`), or the model's API called by Sift itself (`claude-api`). */
 export type AgentProviderName = "claude" | "copilot" | "claude-api" | "copilot-sdk";
 
+/** How hard the agent's model thinks before it answers. */
+export type AgentEffort = "low" | "medium" | "high";
+
 /**
  * queued -> running -> succeeded | failed. A run for a newer head commit
  * supersedes queued and running runs for older ones.
@@ -130,6 +133,8 @@ export interface TriageRun {
   trigger: TriageTrigger;
   provider: AgentProviderName;
   model: string | null;
+  /** The effort the model was given; null when the provider left the model's own default. */
+  effort: AgentEffort | null;
   /** How many times the validator sent the output back to the agent. */
   repairRounds: number;
   queuedAt: IsoDateTime;
@@ -523,6 +528,8 @@ export interface PrTriage {
   createdAt: IsoDateTime;
   provider: AgentProviderName | null;
   model: string | null;
+  /** The effort the model was given; null when unknown or left to the model. */
+  effort: AgentEffort | null;
 }
 
 export interface PrDetail {
@@ -623,7 +630,13 @@ export interface SettingsResponse {
   /** Absolute path of config.json, where these are changed; null when they come from the environment. */
   configFile: string | null;
   /** The name of each setting where it is changed: a key of config.json or an environment variable. */
-  names: { provider: string; model: string; autoTriage: string; timeoutMinutes: string };
+  names: {
+    provider: string;
+    model: string;
+    effort: string;
+    autoTriage: string;
+    timeoutMinutes: string;
+  };
   /** What pays for the model: the person's login to the tool, the deployment's API key, or an organization's Copilot through Sift's GitHub App. */
   credential: "login" | "api-key" | "organization";
   provider: AgentProviderName;
@@ -635,6 +648,8 @@ export interface SettingsResponse {
   model: string;
   /** True when config.json names no model, so Sift uses the provider's default. */
   modelIsDefault: boolean;
+  /** How hard the model thinks, for a provider and model that take an effort level. */
+  effort: AgentEffort;
   /** Triage every pull request that requests the person's review. */
   autoTriage: boolean;
   timeoutMinutes: number;

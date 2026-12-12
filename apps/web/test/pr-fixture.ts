@@ -34,6 +34,7 @@ export function triageOf(triage: Triage = sampleTriage(), over: Partial<PrTriage
     createdAt: "2026-11-24T15:54:36Z",
     provider: "claude",
     model: "m",
+    effort: "medium",
     ...over,
   };
 }
@@ -60,6 +61,7 @@ export function runOf(over: Partial<TriageRun> = {}): TriageRun {
     trigger: "opened",
     provider: "claude",
     model: null,
+    effort: null,
     repairRounds: 0,
     queuedAt: "2026-11-24T15:53:00Z",
     startedAt: null,

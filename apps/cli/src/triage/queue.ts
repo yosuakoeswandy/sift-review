@@ -362,6 +362,7 @@ export class TriageQueue {
           requestedBy: login,
           provider: agent.name,
           model: this.#options.config.agent.model ?? agent.defaultModel,
+          effort: this.#options.config.agent.effort,
           queuedAt: this.#now(),
         })
         .returning({ id: triageRuns.id })
@@ -546,6 +547,7 @@ export class TriageQueue {
       ms: outcome.durationMs,
       repairs: outcome.repairRounds,
       model: outcome.model,
+      effort: outcome.effort,
       costUsd: outcome.usage?.costUsd ?? null,
       inputTokens: outcome.usage?.inputTokens ?? null,
       outputTokens: outcome.usage?.outputTokens ?? null,
@@ -701,6 +703,7 @@ export class TriageQueue {
       providerTested: agent.tested,
       model: config.agent.model ?? agent.defaultModel,
       modelIsDefault: config.agent.model === null,
+      effort: config.agent.effort,
       autoTriage: config.triage.auto,
       timeoutMinutes: config.triage.timeoutMinutes,
       check: await this.check(fresh),

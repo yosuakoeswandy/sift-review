@@ -119,6 +119,7 @@ function options(over: Partial<SessionOptions> = {}): SessionOptions {
     },
     commands: [],
     model: "claude-opus-5-5",
+    effort: "medium",
     logDir: join(run, "log"),
     ...over,
   };
@@ -168,6 +169,7 @@ describe("starting a round", () => {
     expect(after("--tools")).toBe("Read,Grep,Glob,Write,Edit");
     expect(after("--output-format")).toBe("stream-json");
     expect(after("--model")).toBe("claude-opus-5-5");
+    expect(after("--effort")).toBe("medium");
 
     // The allow rules: the output file and Sift's tools by name, nothing else.
     const start = args.indexOf("--allowedTools") + 1;
@@ -215,6 +217,17 @@ describe("starting a round", () => {
         },
       ],
     });
+  });
+
+  it("passes the effort it is given, and reports it", async () => {
+    setScenario({ recording: "success-round-0.jsonl" });
+    const result = await provider()
+      .session(options({ effort: "high" }))
+      .send("x");
+    const args = calls()[0]?.args ?? [];
+    expect(args[args.indexOf("--effort") + 1]).toBe("high");
+    expect(args.filter((arg) => arg === "--effort")).toHaveLength(1);
+    expect(result.effort).toBe("high");
   });
 
   it("starts without a tool server or hook when given none", async () => {

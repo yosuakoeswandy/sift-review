@@ -5,6 +5,14 @@ import type { ApiUsage } from "./api-key.ts";
 
 export type ProviderName = "claude" | "copilot" | "claude-api" | "copilot-sdk";
 
+/** How hard the model thinks before it answers: more is slower and costs more. */
+export const EFFORT_LEVELS = ["low", "medium", "high"] as const;
+
+export type Effort = (typeof EFFORT_LEVELS)[number];
+
+/** The effort of a run when the setting names none. */
+export const DEFAULT_EFFORT: Effort = "medium";
+
 /**
  * Why a run, or the check before it, ended without a result. Each kind has a
  * sentence a person can act on.
@@ -127,6 +135,11 @@ export interface SessionOptions {
   system?: string[];
   /** Model name passed to the tool. Always set: the restrictions also make the tool ignore the person's own model setting. */
   model: string;
+  /**
+   * How hard the model thinks. A provider that cannot pass it to the model
+   * leaves the model's own default in place, and says so in `RoundResult.effort`.
+   */
+  effort: Effort;
   /** Where to keep the tool's event stream, one file per round. Outside what the agent may read. */
   logDir: string;
   /**
@@ -167,6 +180,8 @@ export interface RoundResult {
   sessionId: string;
   /** The model the tool reports having run; null when it did not say. */
   model: string | null;
+  /** The effort the model was given; null when the provider left the model's own default. */
+  effort: Effort | null;
   usage: Usage | null;
   /**
    * Token counts as the model's API reported them, to a provider that calls

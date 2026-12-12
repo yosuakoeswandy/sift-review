@@ -125,6 +125,13 @@ function Settings({ settings }: { settings: SettingsResponse }) {
               </span>
             )}
           </Item>
+          <Item name="Effort" setting={settings.names.effort}>
+            <code className="font-mono text-[13px]">{settings.effort}</code>
+            <span className="block text-[13px] text-muted-foreground">
+              How hard the model thinks before it answers. A model that takes no effort level keeps
+              its own.
+            </span>
+          </Item>
           <Item name="Automatic triage" setting={settings.names.autoTriage}>
             {settings.autoTriage ? "On" : "Off"}
             <span className="block text-[13px] text-muted-foreground">

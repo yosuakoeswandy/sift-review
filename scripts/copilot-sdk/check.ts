@@ -325,6 +325,7 @@ const session = provider.session({
   writeFile: join(run, "out", "sift-triage.json"),
   commands: [],
   model: "fake-model",
+  effort: "medium",
   logDir: join(run, "log"),
   stateDir: state,
   tools,

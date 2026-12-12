@@ -91,6 +91,7 @@ export function toRun(db: Db, row: RunRow, live?: LiveLookup): TriageRun {
     trigger: row.trigger,
     provider: row.provider,
     model: row.model,
+    effort: row.effort,
     repairRounds: row.repairRounds,
     queuedAt: row.queuedAt.toISOString(),
     startedAt: row.startedAt?.toISOString() ?? null,
@@ -251,6 +252,7 @@ export function readTriage(
     createdAt: shown.createdAt.toISOString(),
     provider: run?.provider ?? null,
     model: run?.model ?? null,
+    effort: run?.effort ?? null,
   };
 }
 

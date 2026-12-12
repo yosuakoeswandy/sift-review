@@ -2,7 +2,13 @@
 // progress on the terminal.
 
 import { parseArgs } from "node:util";
-import { PROVIDER_NAMES, type AgentEvent, type ProviderName } from "@sift/agent";
+import {
+  EFFORT_LEVELS,
+  PROVIDER_NAMES,
+  type AgentEvent,
+  type Effort,
+  type ProviderName,
+} from "@sift/agent";
 import { ATTENTION_LABELS } from "@sift/schema";
 import { ConfigError, loadConfig } from "./config.ts";
 import { openStore } from "./db/open.ts";
@@ -25,7 +31,10 @@ Options:
                      Default: agent.provider in config.json
   --model <name>     The model for the agent. Default: agent.model in
                      config.json, else the provider's default (claude-haiku-5-5
-                     for Claude Code and for claude-api, auto for copilot-sdk)
+                     for Claude Code and claude-api, claude-haiku-5.5 for the
+                     Copilot CLI and copilot-sdk)
+  --effort <level>   How hard the model thinks: low, medium or high. Default:
+                     agent.effort in config.json, else medium
   --data-dir <path>  Where settings and data live. Default: $SIFT_DATA_DIR, else ~/.sift
   -h, --help         Print this help
 `;
@@ -166,6 +175,7 @@ export async function triageCommand(
       options: {
         provider: { type: "string" },
         model: { type: "string" },
+        effort: { type: "string" },
         "data-dir": { type: "string" },
         sample: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -205,6 +215,14 @@ export async function triageCommand(
     return 2;
   }
   const provider = values.provider as ProviderName | undefined;
+  if (
+    values.effort !== undefined &&
+    !(EFFORT_LEVELS as readonly string[]).includes(values.effort)
+  ) {
+    console.error(`--effort is one of ${EFFORT_LEVELS.join(", ")} (got ${values.effort}).`);
+    return 2;
+  }
+  const effort = values.effort as Effort | undefined;
 
   const paths = dataPaths(resolveDataDir(values["data-dir"]));
   let config;
@@ -244,7 +262,7 @@ export async function triageCommand(
         break;
       case "preparing":
         report.line(
-          `Run ${p.runId}: head ${p.headSha.slice(0, 7)}, ${p.provider}, model ${p.model}.`,
+          `Run ${p.runId}: head ${p.headSha.slice(0, 7)}, ${p.provider}, model ${p.model}, effort ${p.effort}.`,
         );
         report.line("Preparing: clone, diff, inputs…");
         break;
@@ -281,6 +299,7 @@ export async function triageCommand(
         ...target,
         provider,
         model: values.model,
+        effort,
         signal: stop.signal,
         onProgress,
       });

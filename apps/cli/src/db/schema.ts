@@ -9,6 +9,7 @@
 // commit the new migration in apps/cli/drizzle.
 
 import type {
+  AgentEffort,
   AgentProviderName,
   CheckSummary,
   DecisionAnswer,
@@ -194,6 +195,8 @@ export const triageRuns = sqliteTable(
     trigger: text("trigger").$type<TriageTrigger>().notNull().default("asked"),
     provider: text("provider").$type<AgentProviderName>().notNull(),
     model: text("model"),
+    /** The effort the model was given; null when the provider left the model's own default. */
+    effort: text("effort").$type<AgentEffort>(),
     skillVersion: text("skill_version"),
     /** How many times the validator sent the output back to the agent. */
     repairRounds: integer("repair_rounds").notNull().default(0),

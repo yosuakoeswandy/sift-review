@@ -62,6 +62,7 @@ function setup(steps: FakeStep[], more: Partial<SessionOptions> = {}, tools: Age
     writeFile: join(dir, "out.json"),
     commands: [],
     model: "claude-haiku-5-5",
+    effort: "medium",
     logDir: join(dir, "log"),
     tools,
     system: ["The method.", "This run."],
@@ -122,12 +123,26 @@ describe("the Claude API provider", () => {
       { type: "text", text: "This run." },
     ]);
     expect(first?.cache_control).toEqual({ type: "ephemeral" });
+    expect(first?.output_config).toEqual({ effort: "medium" });
     expect((first?.tools as { name: string }[]).map((t) => t.name)).toEqual(["read", "submit"]);
     expect(first?.messages).toEqual([{ role: "user", content: "Triage it." }]);
     // The second request carries the first answer and the tool's result.
     const second = requests[1]?.body?.messages as { role: string; content: unknown }[];
     expect(second.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
     expect(JSON.stringify(second[2])).toContain("content of a.ts");
+  });
+
+  it("asks for the effort it is given in every request, and reports it", async () => {
+    const { api, session } = setup(
+      [{ calls: [{ name: "read", input: { path: "a.ts" } }] }, { text: "Done." }],
+      { effort: "low" },
+      [tool("read")],
+    );
+    const result = await session.send("Triage it.");
+    expect(result.effort).toBe("low");
+    const bodies = api.messages().map((request) => request.body);
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) expect(body?.output_config).toEqual({ effort: "low" });
   });
 
   it("gives the model a tool's refusal as an error it can read", async () => {
@@ -492,6 +507,7 @@ describe("the key and the check", () => {
       writeFile: join(dir, "out.json"),
       commands: [],
       model: "claude-haiku-5-5",
+      effort: "medium",
       logDir: join(dir, "log"),
     });
     expect((await session.send("Go.")).failure?.kind).toBe("api-key");
@@ -521,6 +537,7 @@ describe("a long conversation", () => {
       writeFile: join(dir, "out.json"),
       commands: [],
       model: "claude-opus-5-5",
+      effort: "medium",
       logDir: join(dir, "log"),
       tools: [read],
       system: ["The method.", "This run."],
@@ -574,6 +591,7 @@ describe("a long conversation", () => {
       writeFile: join(dir, "out.json"),
       commands: [],
       model: "claude-opus-5-5",
+      effort: "medium",
       logDir: join(dir, "log"),
       tools: [read],
     });

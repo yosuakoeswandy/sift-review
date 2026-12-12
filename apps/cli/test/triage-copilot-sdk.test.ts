@@ -68,7 +68,10 @@ beforeEach(() => {
   ];
   fake.github.fullOver = { changedFiles: 11, additions: 107, deletions: 7 };
   fake.github.baseSha = MAIN;
-  config = { ...defaultConfig(), agent: { provider: "copilot-sdk", model: null } };
+  config = {
+    ...defaultConfig(),
+    agent: { provider: "copilot-sdk", model: null, effort: "medium" },
+  };
 });
 
 afterEach(() => {

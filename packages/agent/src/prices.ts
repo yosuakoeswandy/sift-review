@@ -4,7 +4,9 @@
 // at https://platform.claude.com/docs/en/about-claude/pricing on 2026-12-09.
 //
 // A model that is not in this table cannot be used by that provider: a run
-// whose cost is unknown would not count toward a day's money limit.
+// whose cost is unknown would not count toward a day's money limit. Every
+// model here must take the effort levels low, medium and high
+// (`output_config.effort`), which the provider always sends.
 
 /** Dollars per million tokens, by kind of token. */
 export interface TokenPrices {
