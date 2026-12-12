@@ -3,7 +3,7 @@
 // token. Whether the real runtime honours the settings asserted here is what
 // scripts/copilot-sdk/check.ts checks, in the image.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -107,7 +107,7 @@ describe("the Copilot SDK provider", () => {
   });
 
   it("pins the SDK to the exact version the provider was checked with", () => {
-    expect(packageJson.dependencies["@github/copilot-sdk"]).toBe(COPILOT_SDK_VERSION);
+    expect(packageJson.dependencies["@microsoft/copilot-sdk"]).toBe(COPILOT_SDK_VERSION);
   });
 
   it("sets every condition the runtime's tool filter rests on", async () => {
@@ -125,15 +125,19 @@ describe("the Copilot SDK provider", () => {
     expect(client).toMatchObject({
       // Condition 1: empty mode.
       mode: "empty",
-      // Condition 6: the runtime's home in the run's folder.
-      baseDirectory: join(state, "copilot"),
-      // Condition 5: an empty working folder, not the checkout.
-      workingDirectory: join(state, "cwd"),
-      useLoggedInUser: false,
-      gitHubToken: TOKEN,
+      github: { useLoggedInUser: false, token: TOKEN },
     });
-    // Condition 4: an explicit environment, with nothing of Sift's secrets.
-    expect(client.env).toEqual({
+    const runtime = (client.runtime ?? {}) as Record<string, unknown>;
+    expect(runtime).toMatchObject({
+      // Condition 4: a child process of its own.
+      kind: "spawned-stdio",
+      // Condition 8: the runtime's home in the run's folder.
+      baseDirectory: join(state, "copilot"),
+      // Condition 6: an empty working folder, not the checkout.
+      workingDirectory: join(state, "cwd"),
+    });
+    // Condition 5: an explicit environment, with nothing of Sift's secrets.
+    expect(runtime.env).toEqual({
       PATH: "/usr/bin:/bin",
       LANG: "C.UTF-8",
       HTTPS_PROXY: "http://proxy.internal:3128",
@@ -144,26 +148,36 @@ describe("the Copilot SDK provider", () => {
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_TERMINAL_PROMPT: "0",
     });
-    expect(client.workingDirectory).not.toBe(options.cwd);
+    expect(runtime.workingDirectory).not.toBe(options.cwd);
 
     const config = fake.sessions[0] ?? {};
     expect(config).toMatchObject({
       model: "auto",
       // Condition 2: only Sift's functions.
-      availableTools: ["custom:*"],
+      tools: { availableTools: ["custom:*"] },
       // Condition 3: the GitHub MCP server off.
-      disabledMcpServers: ["github-mcp-server"],
+      mcp: { disabledServers: ["github-mcp-server"] },
       workingDirectory: join(state, "cwd"),
       systemMessage: { mode: "replace", content: "The method.\n\nThis run." },
     });
-    expect((config.tools as { name: string }[]).map((one) => one.name)).toEqual(["read", "submit"]);
-    expect(config.provider).toBeUndefined();
-    const ask = config.onPermissionRequest as () => unknown;
+    const definitions = (config.tools as { definitions: { name: string; defer: string }[] })
+      .definitions;
+    expect(definitions.map((one) => [one.name, one.defer])).toEqual([
+      ["read", "never"],
+      ["submit", "never"],
+    ]);
+    // Copilot's own models, with no endpoint of one's own.
+    expect(config.inference).toBeUndefined();
+    expect(config.github).toBeUndefined();
+    const ask = (config.permissions as { onRequest: () => unknown }).onRequest;
     expect(ask()).toEqual({ kind: "reject" });
-    // The folders it gets exist, and the working folder is empty.
+    // The folders it gets exist.
     for (const folder of ["copilot", "home", "tmp", "cwd"]) {
       expect(existsSync(join(state, folder)), folder).toBe(true);
     }
+    // Condition 7: the working folder is an empty repository of its own.
+    expect(readdirSync(join(state, "cwd"))).toEqual([".git"]);
+    expect(readFileSync(join(state, "cwd", ".git", "HEAD"), "utf8")).toBe("ref: refs/heads/main\n");
   });
 
   it("runs the model's calls through Sift's functions, and the runtime refuses any other tool", async () => {
@@ -245,15 +259,15 @@ describe("the Copilot SDK provider", () => {
     await session.send("Triage it.");
     await session.send("Again.");
     expect(made).toBe(1);
-    expect(fake.clients[0]?.gitHubToken).toBe("ghs_run_1");
+    expect(fake.clients[0]?.github).toEqual({ useLoggedInUser: false, token: "ghs_run_1" });
 
     expect(await provider.check()).toEqual({
       ok: true,
-      version: `Copilot SDK ${COPILOT_SDK_VERSION}, runtime 1.0.112`,
+      version: `Copilot SDK ${COPILOT_SDK_VERSION}, runtime 1.0.125`,
       account: "Each repository's organization, through Sift's GitHub App",
     });
     expect(made).toBe(1);
-    expect(fake.clients[1]?.gitHubToken).toBeUndefined();
+    expect(fake.clients[1]?.github).toEqual({ useLoggedInUser: false });
     expect(fake.quotaAsked).toBe(0);
   });
 
@@ -360,6 +374,25 @@ describe("the Copilot SDK provider", () => {
       });
     });
 
+    it("a refused token, by the error's type", async () => {
+      const error = {
+        errorType: "authentication",
+        message: "No account.",
+        errorCode: "no_account",
+      };
+      expect(await failureFor({ error })).toMatchObject({
+        kind: "not-signed-in",
+        toolMessage: "No account.",
+      });
+      expect(
+        await failureFor(
+          { error: { errorType: "authorization", message: "Forbidden by policy." } },
+          {},
+          { runToken: () => Promise.resolve("ghs_x") },
+        ),
+      ).toMatchObject({ kind: "github", toolMessage: "Forbidden by policy." });
+    });
+
     it("a usage limit, with when it resets from the quota", async () => {
       const failure = await failureFor(
         { error: { errorType: "quota", message: "quota_exceeded" } },
@@ -414,14 +447,15 @@ describe("the Copilot SDK provider", () => {
       const { fake, provider } = setup({ rounds: [{}] });
       expect(await provider.check()).toEqual({
         ok: true,
-        version: `Copilot SDK ${COPILOT_SDK_VERSION}, runtime 1.0.112`,
+        version: `Copilot SDK ${COPILOT_SDK_VERSION}, runtime 1.0.125`,
         account: "Token in COPILOT_GITHUB_TOKEN",
       });
       expect(fake.quotaAsked).toBe(1);
       expect(fake.stopped).toBe(1);
       // In a folder of its own, not the person's ~/.copilot.
-      expect(String(fake.clients[0]?.baseDirectory)).toMatch(/sift-copilot-check-/);
-      expect(existsSync(String(fake.clients[0]?.baseDirectory))).toBe(false);
+      const base = String((fake.clients[0]?.runtime as { baseDirectory?: string }).baseDirectory);
+      expect(base).toMatch(/sift-copilot-check-/);
+      expect(existsSync(base)).toBe(false);
     });
 
     it("says a refused token is not signed in", async () => {

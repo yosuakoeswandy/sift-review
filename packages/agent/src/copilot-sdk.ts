@@ -2,7 +2,7 @@
 // model's only tools. Not to be confused with the Copilot CLI provider
 // (`copilot.ts`), which starts the `copilot` command with its own tools.
 //
-// The SDK starts GitHub's agent runtime as a child process and speaks to it
+// The SDK starts GitHub's Copilot runtime as a child process and speaks to it
 // over its standard input and output. That runtime is a whole coding agent:
 // what keeps its model to Sift's functions is a setting of the runtime
 // (`mode: "empty"` and `availableTools`), enforced by GitHub's code where a
@@ -13,7 +13,7 @@
 // docs/architecture.md, section 7, describes the provider.
 
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ApiUsage } from "./api-key.ts";
@@ -34,7 +34,7 @@ import type {
 } from "./types.ts";
 
 /** The version in package.json, pinned exactly. A test holds the two together. */
-export const COPILOT_SDK_VERSION = "1.0.34";
+export const COPILOT_SDK_VERSION = "2.0.12";
 
 /**
  * The longest a run may take: one installation token, made when the run's
@@ -75,6 +75,8 @@ const STOP_GRACE_MS = 5_000;
 
 export interface CopilotSdkEvent {
   type: string;
+  /** Set on an event of a sub-agent; absent on the session's own. */
+  agentId?: string;
   data?: unknown;
 }
 
@@ -83,6 +85,8 @@ export interface CopilotSdkTool {
   description: string;
   parameters: Record<string, unknown>;
   skipPermission: true;
+  /** Always offered to the model, never left for a search tool to find. */
+  defer: "never";
   handler: (args: unknown) => Promise<string | { textResultForLlm: string; resultType: "failure" }>;
 }
 
@@ -113,7 +117,13 @@ export interface CopilotSdkClient {
 
 export interface CopilotSdk {
   CopilotClient: new (options: Record<string, unknown>) => CopilotSdkClient;
+  RuntimeConnection: {
+    forSpawnedStdio(options: Record<string, unknown>): unknown;
+  };
 }
+
+/** The name the session gives a model endpoint of one's own. */
+const MODEL_PROVIDER = "own";
 
 /** A model endpoint of one's own in place of Copilot's, for checking the runtime without spending. */
 export interface CopilotSdkModelProvider {
@@ -139,7 +149,7 @@ export interface CopilotSdkOptions {
 }
 
 const loadSdk = async (): Promise<CopilotSdk> =>
-  (await import("@github/copilot-sdk")) as unknown as CopilotSdk;
+  (await import("@microsoft/copilot-sdk")) as unknown as CopilotSdk;
 
 /**
  * The runtime's environment. Condition: it is given explicitly, or the
@@ -159,8 +169,7 @@ function copilotRuntimeEnv(
     ...env,
     HOME: folders.home,
     TMPDIR: folders.tmp,
-    // The runtime runs `git rev-parse` in its working folder; it finds no
-    // repository above the run's folder, such as one the data directory is in.
+    // Git, if the runtime runs it, stops at the run's folder too.
     GIT_CEILING_DIRECTORIES: folders.state,
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
@@ -177,35 +186,47 @@ function copilotFolders(stateDir: string) {
     /** `HOME`, where it writes a device id. */
     home: join(stateDir, "home"),
     tmp: join(stateDir, "tmp"),
-    /** Its working folder: empty, outside any repository. */
+    /** Its working folder: an empty repository, never the checkout. */
     cwd: join(stateDir, "cwd"),
   };
   for (const folder of [folders.base, folders.home, folders.tmp, folders.cwd]) {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
   }
+  // Condition: the working folder is an empty repository of its own. The
+  // runtime looks for the repository around its working folder and reads its
+  // `.github/allowed_models.txt` (and in coding-agent mode ran its hook); the
+  // nearest it finds is this one, never one the data directory is in.
+  const git = join(folders.cwd, ".git");
+  for (const dir of ["objects", "refs"]) mkdirSync(join(git, dir), { recursive: true });
+  writeFileSync(join(git, "HEAD"), "ref: refs/heads/main\n");
   return folders;
 }
 
 /** The client's options. Every condition that is a setting of the client is here. */
 function copilotClientOptions(
+  sdk: CopilotSdk,
   folders: ReturnType<typeof copilotFolders>,
   token: string | null,
   env: NodeJS.ProcessEnv,
 ): Record<string, unknown> {
   return {
-    // Condition: empty mode. The default mode loads the working folder's
+    // Condition: empty mode. The coding-agent mode loads the working folder's
     // instruction files and hooks, and runs a hook even with the tool filter.
     mode: "empty",
-    // Condition: the runtime's home in the run's folder, deleted with it.
-    baseDirectory: folders.base,
-    // Condition: an empty working folder, never the checkout. The runtime
-    // reads `.github/allowed_models.txt` and `.github/lsp.json` there.
-    workingDirectory: folders.cwd,
-    env: copilotRuntimeEnv(folders, env),
+    // Condition: the runtime in a child process of its own. Without this the
+    // SDK loads it into Sift's process, where it shares Sift's environment and
+    // the settings below of its environment and folder do not apply.
+    runtime: sdk.RuntimeConnection.forSpawnedStdio({
+      // Condition: the runtime's home in the run's folder, deleted with it.
+      baseDirectory: folders.base,
+      // Condition: an empty working folder, never the checkout. The runtime
+      // reads `.github/allowed_models.txt` and `.github/lsp.json` there.
+      workingDirectory: folders.cwd,
+      env: copilotRuntimeEnv(folders, env),
+    }),
     // Only this token: none of the environment's, no stored sign-in.
-    useLoggedInUser: false,
-    ...(token ? { gitHubToken: token } : {}),
-    logLevel: "error",
+    github: { useLoggedInUser: false, ...(token ? { token } : {}) },
+    observability: { logLevel: "error" },
   };
 }
 
@@ -219,19 +240,29 @@ function copilotSessionOptions(
 ): Record<string, unknown> {
   return {
     model: session.model,
-    tools,
-    // Condition: only the caller's functions. The runtime refuses a built-in
-    // tool the model calls by name, when the call is dispatched.
-    availableTools: ["custom:*"],
+    tools: {
+      definitions: tools,
+      // Condition: only the caller's functions. The runtime refuses a built-in
+      // tool the model calls by name, when the call is dispatched.
+      availableTools: ["custom:*"],
+    },
     // Condition: the built-in GitHub MCP server is off. It would connect with
     // the token, and an installation token holds the App's permissions.
-    disabledMcpServers: [GITHUB_MCP_SERVER],
+    mcp: { disabledServers: [GITHUB_MCP_SERVER] },
     workingDirectory: folders.cwd,
     systemMessage: { mode: "replace", content: (session.system ?? []).join("\n\n") },
     // Nothing of Sift's asks for permission; anything else that does is refused.
-    onPermissionRequest: () => ({ kind: "reject" }),
-    onEvent,
-    ...(modelProvider ? { provider: modelProvider } : {}),
+    permissions: { onRequest: () => ({ kind: "reject" }) },
+    events: { onEvent },
+    ...(modelProvider
+      ? {
+          inference: {
+            providers: [{ name: MODEL_PROVIDER, ...modelProvider }],
+            defaultProvider: MODEL_PROVIDER,
+          },
+          github: { capi: { enabled: false } },
+        }
+      : {}),
   };
 }
 
@@ -241,6 +272,7 @@ function sdkTool(tool: AgentTool, signal: AbortSignal): CopilotSdkTool {
     description: tool.description,
     parameters: tool.inputSchema,
     skipPermission: true,
+    defer: "never",
     async handler(args) {
       const value = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
       const answer = await tool.call(value, signal);
@@ -293,7 +325,7 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
         // On a server there is no repository yet to make a token for: only
         // whether the runtime starts is checked.
         const token = organization ? null : (options.token ?? null);
-        client = new loaded.CopilotClient(copilotClientOptions(folders, token, env));
+        client = new loaded.CopilotClient(copilotClientOptions(loaded, folders, token, env));
         await client.start();
         const status = await client.getStatus();
         if (token) {
@@ -325,7 +357,7 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
           failure: {
             kind: "not-installed",
             message:
-              "The Copilot runtime did not start. It comes with the @github/copilot-sdk package of this platform; run pnpm install again.",
+              "The Copilot runtime did not start. It comes with the @microsoft/copilot-sdk package of this platform; run pnpm install again.",
             toolMessage: errorMessage(error),
           },
         };
@@ -374,7 +406,7 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
             return;
           case "assistant.message": {
             const content = str(data.content);
-            if (content && !data.parentToolCallId) {
+            if (content && !event.agentId) {
               if (current) current.text = content;
               session.onEvent?.({ type: "text", text: content });
             }
@@ -413,7 +445,7 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
         const loaded = await sdk();
         // One client per run, with the token made for it: an installation
         // token lasts an hour, longer than a run may.
-        client = new loaded.CopilotClient(copilotClientOptions(folders, token, env));
+        client = new loaded.CopilotClient(copilotClientOptions(loaded, folders, token, env));
         await client.start();
         return (sdkSession = await client.createSession(
           copilotSessionOptions(
@@ -634,7 +666,8 @@ async function failureOf(
       ...toolMessage,
     };
   }
-  return failureOfMessage(said, organization);
+  const refused = type === "authentication" || type === "authorization" || status === 401;
+  return failureOfMessage(said, organization, refused);
 }
 
 /** The runtime's own words, for `toolMessage`, cut to a length a page can show. */
@@ -642,9 +675,15 @@ function detail(said: string): { toolMessage?: string } {
   return said ? { toolMessage: said.slice(0, 2000) } : {};
 }
 
-/** The failure an error's text means. The runtime puts a refused token's 401 only in the text. */
-function failureOfMessage(said: string, organization: boolean): AgentFailure {
-  if (/\b401\b|token authentication failed|not created with authentication info/i.test(said)) {
+/**
+ * The failure an error means: a refused token when the runtime says so by its
+ * type, or only in its text, as it does for a refused token's 401.
+ */
+function failureOfMessage(said: string, organization: boolean, refused = false): AgentFailure {
+  if (
+    refused ||
+    /\b401\b|token authentication failed|not created with authentication info/i.test(said)
+  ) {
     return organization
       ? {
           kind: "github",

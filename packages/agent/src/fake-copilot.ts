@@ -87,7 +87,13 @@ export interface FakeCopilot {
 
 export function fakeCopilot(options: FakeCopilotOptions): FakeCopilot {
   const fake: FakeCopilot = {
-    sdk: () => Promise.resolve({ CopilotClient: FakeClient as never }),
+    sdk: () =>
+      Promise.resolve({
+        CopilotClient: FakeClient as never,
+        RuntimeConnection: {
+          forSpawnedStdio: (connection) => ({ kind: "spawned-stdio", ...connection }),
+        },
+      }),
     clients: [],
     sessions: [],
     prompts: [],
@@ -121,7 +127,7 @@ export function fakeCopilot(options: FakeCopilotOptions): FakeCopilot {
     }
 
     getStatus() {
-      return Promise.resolve({ version: options.version ?? "1.0.112" });
+      return Promise.resolve({ version: options.version ?? "1.0.125" });
     }
 
     readonly rpc = {
@@ -148,11 +154,13 @@ export function fakeCopilot(options: FakeCopilotOptions): FakeCopilot {
     readonly #tools: CopilotSdkTool[];
 
     constructor(config: Record<string, unknown>) {
-      this.#emit = config.onEvent as (event: CopilotSdkEvent) => void;
-      this.#tools = (config.tools ?? []) as CopilotSdkTool[];
+      const events = (config.events ?? {}) as { onEvent: (event: CopilotSdkEvent) => void };
+      this.#emit = events.onEvent;
+      const tools = (config.tools ?? {}) as { definitions?: CopilotSdkTool[] };
+      this.#tools = tools.definitions ?? [];
       this.#emit({
         type: "session.start",
-        data: { sessionId: this.sessionId, selectedModel: config.model, copilotVersion: "1.0.112" },
+        data: { sessionId: this.sessionId, selectedModel: config.model, copilotVersion: "1.0.125" },
       });
     }
 

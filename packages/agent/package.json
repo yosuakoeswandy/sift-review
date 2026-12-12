@@ -14,6 +14,6 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.18.0",
-    "@github/copilot-sdk": "1.0.34"
+    "@microsoft/copilot-sdk": "2.0.12"
   }
 }

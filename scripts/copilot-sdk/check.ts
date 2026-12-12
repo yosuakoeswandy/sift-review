@@ -249,6 +249,32 @@ function runtimes(): { pid: number; env: Map<string, string>; cwd: string }[] {
   return found;
 }
 
+/** This process's children whose command is the runtime's: from /proc on Linux, `ps` elsewhere. */
+function runtimeChildren(): number[] {
+  const lines =
+    process.platform === "linux"
+      ? readdirSync("/proc")
+          .filter((name) => /^\d+$/.test(name))
+          .map((pid) => {
+            try {
+              // The parent is the fourth field of stat, after the command in parentheses.
+              const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+              const ppid = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1];
+              const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+              return `${pid} ${ppid} ${command}`;
+            } catch {
+              return "";
+            }
+          })
+      : execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" }).split("\n");
+  return lines
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+    .filter(
+      (match) => match && Number(match[2]) === process.pid && match[3]?.includes("copilot-runtime"),
+    )
+    .map((match) => Number(match?.[1]));
+}
+
 const linux = process.platform === "linux";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "sift-copilot-check-")));
 const markers = join(root, "markers");
@@ -311,7 +337,15 @@ try {
   const first = await session.send("Triage the pull request.");
   check("the first round ends", first.failure === null, JSON.stringify(first.failure));
 
-  // While the runtime is up: its environment and working folder, from the kernel.
+  // While the runtime is up: a process of its own, not a library in this one.
+  const children = runtimeChildren();
+  check(
+    "the runtime runs as a child process, not in Sift's",
+    children.length === 1,
+    `${children.length}`,
+  );
+
+  // Its environment and working folder, from the kernel.
   if (linux) {
     const found = runtimes();
     check("one runtime runs for the run", found.length === 1, `found ${found.length}`);
@@ -444,7 +478,7 @@ try {
     // caches folder before starting it. That is not the runtime's doing.
     .filter(
       ([path, stamp]) =>
-        homeBefore.get(path) !== stamp && !path.includes("/Library/Caches/github-copilot-sdk/"),
+        homeBefore.get(path) !== stamp && !path.includes("/Library/Caches/copilot-sdk/"),
     )
     .map(([path]) => path.slice(home.length + 1));
   check(

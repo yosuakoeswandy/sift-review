@@ -596,8 +596,10 @@ describe("sift serve", () => {
     );
     expect(copilotTokens.map((made) => made.token)).toEqual(tokens);
     // The run's runtime had that token, and no Anthropic key was asked for.
-    const runClients = copilot.clients.filter((client) => client.gitHubToken);
-    expect(runClients.map((client) => client.gitHubToken)).toEqual(tokens);
+    const runTokens = copilot.clients
+      .map((client) => (client.github as { token?: string }).token)
+      .filter(Boolean);
+    expect(runTokens).toEqual(tokens);
     const events = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(events.find((line) => line.event === "sift.started")).toMatchObject({
       provider: "copilot-sdk",

@@ -154,7 +154,8 @@ describe("a run through the Copilot SDK", () => {
 
     // The model was given the method and Sift's nine functions, and nothing of the machine.
     const session = sdk.sessions[0] ?? {};
-    expect((session.tools as { name: string }[]).map((tool) => tool.name)).toEqual([
+    const tools = session.tools as { definitions: { name: string }[] };
+    expect(tools.definitions.map((tool) => tool.name)).toEqual([
       "input",
       "annotate",
       "list",
@@ -179,7 +180,8 @@ describe("a run through the Copilot SDK", () => {
     // working folder was its empty one, not the checkout.
     const runDir = join(paths.dataDir, "runs", String(outcome.runId));
     expect(sdk.clients).toHaveLength(2);
-    expect(sdk.clients[1]?.workingDirectory).toBe(join(runDir, "state", "cwd"));
+    const runtime = sdk.clients[1]?.runtime as { workingDirectory?: string };
+    expect(runtime.workingDirectory).toBe(join(runDir, "state", "cwd"));
     // Each stopped, the run's when the run ended, and its folder gone with the checkout.
     expect(sdk.stopped).toBe(2);
     expect(readdirSync(runDir).sort()).toEqual(["input", "log", "out", "skill"]);
