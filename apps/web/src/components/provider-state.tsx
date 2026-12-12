@@ -1,16 +1,34 @@
 import type { ProviderCheck } from "@sift/api-types";
 import { CircleAlert, CircleCheck } from "lucide-react";
 
-/** Installed, the version, signed in; or what is wrong and what to do. */
-export function ProviderState({ label, check }: { label: string; check: ProviderCheck }) {
+/**
+ * Installed, the version, signed in; or what is wrong and what to do. Without
+ * an agent tool (`tool` false) there is nothing installed: the API takes the key.
+ */
+export function ProviderState({
+  label,
+  check,
+  tool = true,
+}: {
+  label: string;
+  check: ProviderCheck;
+  tool?: boolean;
+}) {
   if (check.ok) {
     return (
       <p className="m-0 flex items-start gap-2">
         <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ok" />
-        <span>
-          {label} {check.version} is installed and signed in
-          {check.account ? ` (${check.account})` : ""}.
-        </span>
+        {tool ? (
+          <span>
+            {label} {check.version} is installed and signed in
+            {check.account ? ` (${check.account})` : ""}.
+          </span>
+        ) : (
+          <span>
+            The Anthropic API accepts the key
+            {check.version ? `. Sift calls it with ${check.version}` : ""}.
+          </span>
+        )}
       </p>
     );
   }

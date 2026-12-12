@@ -7,7 +7,7 @@ import { createPrivateKey } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { resolve } from "node:path";
-import { CLAUDE_DEFAULT_MODEL } from "@sift/agent";
+import { CLAUDE_DEFAULT_MODEL, PROVIDER_NAMES, type ProviderName } from "@sift/agent";
 import { z } from "zod";
 import type { AppSettings } from "./auth/github-app.ts";
 import { parseEncryptionKey } from "./auth/secrets.ts";
@@ -31,8 +31,11 @@ const configSchema = z.looseObject({
     .prefault({}),
   agent: z
     .looseObject({
-      /** Which coding-agent command-line tool runs triage. */
-      provider: z.enum(["claude", "copilot"]).default("claude"),
+      /**
+       * What runs triage: a coding-agent command-line tool (`claude`, `copilot`),
+       * or the Anthropic API called by Sift itself (`claude-api`).
+       */
+      provider: z.enum(PROVIDER_NAMES).default("claude"),
       /** Model name passed to the tool; null uses the provider's default model. */
       model: z.string().min(1).nullable().default(null),
     })
@@ -152,7 +155,8 @@ export interface ServerSettings {
   apiKey: string | null;
   /**
    * What surrounds the agent tool during a run: a boundary of the Linux
-   * kernel, or nothing, which is accepted only on a loopback address.
+   * kernel, or nothing, which is accepted only on a loopback address. Not
+   * used with the `claude-api` provider, which starts no agent tool.
    */
   boundary: "landlock" | "none";
   /** How many runs, and how much money, a day allows. */
@@ -217,7 +221,8 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
   {
     name: "SIFT_AGENT_PROVIDER",
     value: "claude",
-    about: "The agent tool: claude, or copilot billed to an organization (untested)",
+    about:
+      "What runs triage: claude (Claude Code), claude-api (the Anthropic API called by Sift itself, with no agent tool), or copilot billed to an organization (untested)",
   },
   { name: "SIFT_AGENT_MODEL", value: CLAUDE_DEFAULT_MODEL, about: "The model each run uses" },
   { name: "SIFT_TRIAGE_AUTO", value: "false", about: "Triage pull requests that request review" },
@@ -231,7 +236,7 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
     name: "SIFT_RUN_BOUNDARY",
     value: "landlock",
     about:
-      "What keeps a run's agent to its folders: landlock (Linux 6.12 or newer), or none, only with a loopback SIFT_PUBLIC_URL",
+      "What keeps a run's agent tool to its folders: landlock (Linux 6.12 or newer), or none, only with a loopback SIFT_PUBLIC_URL. Not used with claude-api, which starts no agent tool",
   },
   {
     name: LIMIT_NAMES.runsPerDay,
@@ -250,7 +255,7 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
   },
   {
     name: "ANTHROPIC_API_KEY",
-    value: "required with claude",
+    value: "required with claude and claude-api",
     about: "The API key that pays for runs",
   },
 ];
@@ -367,9 +372,14 @@ export function serverSettingsFromEnv(
   const signIn = sample ? null : signInFromEnv(read, problems);
 
   const providerRaw = read("SIFT_AGENT_PROVIDER") ?? "claude";
-  let provider: "claude" | "copilot" = "claude";
-  if (providerRaw === "claude" || providerRaw === "copilot") provider = providerRaw;
-  else problems.push(`SIFT_AGENT_PROVIDER must be claude or copilot (got "${providerRaw}").`);
+  let provider: ProviderName = "claude";
+  if ((PROVIDER_NAMES as readonly string[]).includes(providerRaw)) {
+    provider = providerRaw as ProviderName;
+  } else {
+    problems.push(
+      `SIFT_AGENT_PROVIDER must be claude, claude-api or copilot (got "${providerRaw}").`,
+    );
+  }
 
   const model = read("SIFT_AGENT_MODEL") ?? null;
   if (model !== null && !/^[\w.:@/-]+$/.test(model)) {
@@ -412,7 +422,13 @@ export function serverSettingsFromEnv(
 
   const boundaryRaw = read("SIFT_RUN_BOUNDARY") ?? "landlock";
   let boundary: ServerSettings["boundary"] = "landlock";
-  if (boundaryRaw === "none") {
+  if (provider === "claude-api") {
+    // No agent tool is started, so nothing is there to surround: the variable
+    // is read for a mistake in it and otherwise not used.
+    if (boundaryRaw !== "landlock" && boundaryRaw !== "none") {
+      problems.push(`SIFT_RUN_BOUNDARY must be landlock or none (got "${boundaryRaw}").`);
+    }
+  } else if (boundaryRaw === "none") {
     // Without it, the agent tool runs with Sift's own rights: for trying Sift
     // on one's own machine, never for a deployment other people reach. So it
     // listens as the sample does: on a loopback address, or on every address
@@ -432,8 +448,8 @@ export function serverSettingsFromEnv(
     problems.push(`SIFT_RUN_BOUNDARY must be landlock or none (got "${boundaryRaw}").`);
   }
 
-  const apiKey = provider === "claude" ? (read("ANTHROPIC_API_KEY") ?? null) : null;
-  if (!sample && provider === "claude" && apiKey === null) {
+  const apiKey = provider === "copilot" ? null : (read("ANTHROPIC_API_KEY") ?? null);
+  if (!sample && provider !== "copilot" && apiKey === null) {
     problems.push("ANTHROPIC_API_KEY is not set: triage runs are paid for with this key.");
   }
 

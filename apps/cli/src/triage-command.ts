@@ -2,7 +2,7 @@
 // progress on the terminal.
 
 import { parseArgs } from "node:util";
-import type { AgentEvent, ProviderName } from "@sift/agent";
+import { PROVIDER_NAMES, type AgentEvent, type ProviderName } from "@sift/agent";
 import { ATTENTION_LABELS } from "@sift/schema";
 import { ConfigError, loadConfig } from "./config.ts";
 import { openStore } from "./db/open.ts";
@@ -18,10 +18,12 @@ shows in the inbox and on the pull request's page. The pull request is a
 GitHub address (https://github.com/owner/name/pull/123) or owner/name#123.
 
 Options:
-  --provider <name>  claude or copilot. Default: agent.provider in config.json
-  --model <name>     The model for the agent tool. Default: agent.model in
+  --provider <name>  claude (Claude Code), copilot, or claude-api: the Anthropic
+                     API called by Sift itself, paid for by the key in
+                     ANTHROPIC_API_KEY. Default: agent.provider in config.json
+  --model <name>     The model for the agent. Default: agent.model in
                      config.json, else the provider's default (claude-haiku-5-5
-                     for Claude Code)
+                     for Claude Code and for claude-api)
   --data-dir <path>  Where settings and data live. Default: $SIFT_DATA_DIR, else ~/.sift
   -h, --help         Print this help
 `;
@@ -195,10 +197,9 @@ export async function triageCommand(
   }
   if (
     values.provider !== undefined &&
-    values.provider !== "claude" &&
-    values.provider !== "copilot"
+    !(PROVIDER_NAMES as readonly string[]).includes(values.provider)
   ) {
-    console.error(`--provider is claude or copilot (got ${values.provider}).`);
+    console.error(`--provider is claude, copilot or claude-api (got ${values.provider}).`);
     return 2;
   }
   const provider = values.provider as ProviderName | undefined;

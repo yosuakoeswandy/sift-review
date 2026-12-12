@@ -6,6 +6,7 @@ import { duration, plural } from "@/lib/format";
 export const PROVIDER_LABELS: Record<AgentProviderName, string> = {
   claude: "Claude Code",
   copilot: "GitHub Copilot CLI",
+  "claude-api": "Claude API",
 };
 
 /** What an active run is doing, for example "Waiting behind 2 other runs" or "Repairing, round 1 of 3". */

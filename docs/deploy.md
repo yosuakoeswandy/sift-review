@@ -21,7 +21,7 @@ people's browsers ──HTTPS──▶ your proxy ──HTTP──▶ sift (one 
 
 | Need | Why | How to check |
 |---|---|---|
-| Linux, x86-64 or arm64, **kernel 6.12 or newer with Landlock enabled** | Each run's agent is put inside a boundary of the kernel (Landlock and a seccomp filter). Sift refuses to start without it | `uname -r`; `cat /sys/kernel/security/lsm` names `landlock` |
+| Linux, x86-64 or arm64, **kernel 6.12 or newer with Landlock enabled** | Each run's agent tool is put inside a boundary of the kernel (Landlock and a seccomp filter). Sift refuses to start without it. Not needed with `SIFT_AGENT_PROVIDER=claude-api`, which starts no agent tool | `uname -r`; `cat /sys/kernel/security/lsm` names `landlock` |
 | A container runtime with a seccomp profile that allows Landlock's system calls | Docker's default profile does. No added capability, no `--privileged`, no root in the container | The check in step 5 |
 | A disk that behaves like a local one for `/data` | SQLite's locking fails on a network file share (SMB, NFS, Azure Files, EFS). A Docker volume or a folder of a mounted disk is right. Not a folder of a Mac shared into Docker Desktop | |
 | HTTPS in front, forwarding to port 7438 with the `Host` header unchanged | The sign-in cookie is only sent over HTTPS, and Sift answers only at the host of `SIFT_PUBLIC_URL` | |
@@ -128,15 +128,15 @@ A missing or wrong variable stops the start with a sentence that names it. `dock
 | `SIFT_ENCRYPTION_KEY` | required | 32 random bytes (`openssl rand -base64 32`) that encrypt the tokens Sift stores |
 | `SIFT_ALLOWED_USERS` | | GitHub logins that may sign in, separated by commas |
 | `SIFT_ALLOWED_ORGS` | | Organizations whose people may sign in. One of the two lists is required |
-| `ANTHROPIC_API_KEY` | required with `claude` | Pays for triage runs |
-| `SIFT_AGENT_PROVIDER` | `claude` | `copilot`: the Copilot CLI billed to the repository's organization through the App. Untested |
+| `ANTHROPIC_API_KEY` | required with `claude` and `claude-api` | Pays for triage runs |
+| `SIFT_AGENT_PROVIDER` | `claude` | `claude-api`: Sift calls the Anthropic API itself and starts no agent tool. The model can only call Sift's own functions, so Sift then sets up no boundary and does not need the kernel named above; the first log line says `"boundary":"no-tool"`. `copilot`: the Copilot CLI billed to the repository's organization through the App. Untested |
 | `SIFT_AGENT_MODEL` | `claude-haiku-5-5` | The model each run uses |
 | `SIFT_TRIAGE_AUTO` | `false` | Triage the pull requests that request someone's review after their inbox refreshes. Each person can turn it off for themselves |
 | `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | A run is stopped after this long |
 | `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day for everybody together; `0` for no limit |
 | `SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY` | `50` | Runs a day that one person may cause; `0` for no limit |
 | `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the costs the agent tool reports; `0` for no limit |
-| `SIFT_RUN_BOUNDARY` | `landlock` | `none` starts runs without the boundary of the kernel. Accepted only when `SIFT_PUBLIC_URL` and `SIFT_LISTEN_ADDRESS` are loopback addresses (inside the image, `0.0.0.0` with the port published on the host's loopback address): for trying Sift on one machine |
+| `SIFT_RUN_BOUNDARY` | `landlock` | Not used with `claude-api`. `none` starts runs without the boundary of the kernel. Accepted only when `SIFT_PUBLIC_URL` and `SIFT_LISTEN_ADDRESS` are loopback addresses (inside the image, `0.0.0.0` with the port published on the host's loopback address): for trying Sift on one machine |
 | `SIFT_SYNC_INTERVAL_MINUTES` | `3` | Minutes between inbox refreshes; `0` for none |
 | `SIFT_DATA_DIR` | `/data` in the image | Database, clones and runs |
 | `SIFT_PORT` | `7438` | |

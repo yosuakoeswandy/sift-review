@@ -23,14 +23,14 @@ That machine is a Mac. Sift is run and tested on macOS; its automated tests also
 
 Locally this needs no GitHub App, no organization approval and no cloud account, and private code stays on the machine it is already on.
 
-**Server mode.** `sift serve` runs the same app as a server that a team signs in to, configured only by its environment, in a container image (`Dockerfile`) that runs on Linux. Each person signs in through Sift's GitHub App and acts with their own token; the deployment's Anthropic API key pays for runs, within limits for a day; each run's agent is kept inside a boundary of the Linux kernel. Section 13 describes it, and `docs/deploy.md` says how to deploy it.
+**Server mode.** `sift serve` runs the same app as a server that a team signs in to, configured only by its environment, in a container image (`Dockerfile`) that runs on Linux. Each person signs in through Sift's GitHub App and acts with their own token; the deployment's Anthropic API key pays for runs, within limits for a day; each run's agent tool is kept inside a boundary of the Linux kernel, or no agent tool is started at all and Sift calls the model itself. Section 13 describes it, and `docs/deploy.md` says how to deploy it.
 
 ## 3. Decisions
 
 | Topic | Decision | Reason |
 |---|---|---|
 | Form | A local tool: one process serving a web app on localhost. The same process runs as a server with `sift serve` | Testable today by one person; nothing to deploy or approve |
-| Agent | The coding-agent command-line tool the person is already signed in to: Claude Code or GitHub Copilot CLI | Sift never handles model credentials; whatever subscription the person has just works |
+| Agent | The coding-agent command-line tool the person is already signed in to: Claude Code or GitHub Copilot CLI. Or no tool: Sift calls the Anthropic API itself, with an API key (`claude-api`) | With a tool, Sift never handles model credentials and whatever subscription the person has just works. Without one, the model can do only what Sift's own functions do |
 | GitHub access | The person's own token: locally from the `gh` command-line tool; on a server, from signing in through Sift's GitHub App | GitHub enforces what each person can see, and what they write is theirs |
 | Updates | Polling | Nothing on a laptop can receive webhooks |
 | Storage | One SQLite file in the person's home directory | No database server |
@@ -53,7 +53,7 @@ Three parts:
 
 1. **web**: React single-page app. Talks only to the local server.
 2. **sift process**: one Node process started by the `sift` command. It serves the API and the built web app, keeps a PR snapshot in sync by polling, and runs triage jobs one at a time.
-3. **agent**: an external command-line tool that Sift starts as a child process for each triage run.
+3. **agent**: an external command-line tool that Sift starts as a child process for each triage run. With the `claude-api` provider there is no such process: the agent is a loop inside the Sift process that calls the model's API (section 7).
 
 ## 5. Technology
 
@@ -67,7 +67,7 @@ Three parts:
 | Jobs | A small in-process queue backed by a table |
 | Validation | Zod |
 | GitHub | Octokit (REST and GraphQL) |
-| Agent | Child processes behind an `AgentProvider` interface |
+| Agent | Child processes behind an `AgentProvider` interface; for `claude-api`, the Anthropic SDK (`@anthropic-ai/sdk`) and its tool runner, in process |
 | Tests | Vitest; Playwright for end-to-end once there is a UI |
 
 Node runs the TypeScript source of `apps/cli` and `packages/*` directly, using Node 24's type stripping. Only the web app has a build step. Packages export their source files.
@@ -82,7 +82,7 @@ packages/diff       unified diff parser and line-range resolver
 packages/validator  semantic checks of a triage against its diff, plus a CLI
 packages/api-types  request and response types shared by web and server
 packages/github     GitHub client: token lookup, queries, writes
-packages/agent      AgentProvider interface; Claude Code and Copilot CLI providers
+packages/agent      AgentProvider interface; Claude Code, Copilot CLI and Claude API providers
 skills/             the triage skill
 fixtures/           the made-up sample pull request
 ```
@@ -105,6 +105,8 @@ fixtures/           the made-up sample pull request
 
    A run's folder, `~/.sift/runs/<run id>`: `checkout` (the worktree, removed after the run), `input`, `out` (only `sift-triage.json` may be written), `skill` and `log` (event streams, prompt, validator output). When the agent tool is paid for by the deployment and not by a person's login, also `home` and `tmp`: the tool's home folder and temporary folder for the run, removed with the checkout, because the tool keeps session transcripts with the code it read there. The folders of the last ten runs are kept, the rest deleted.
 4. **Run:** Sift starts a small MCP server for the run inside its own process (on the loopback address, with a secret made for the run) and the agent tool with the worktree as its working directory, a minimal environment (no tokens), an explicit model, and a prompt that says: follow the skill, the inputs are in the run's `input` folder, use the supplied owner guidance and not the checkout's, use Sift's tools in place of the skill's Python scripts, write `sift-triage.json` to `out`. The server has three tools: `validate` (Sift's validator on the output file against Sift's copy of the diff), `annotate` (the diff with line numbers, optionally for one path) and `git` (log, show, blame and a file at a commit, with fixed arguments). The server closes when the run ends. On a server the agent tool is started through a launcher that first puts it inside a boundary of the kernel (section 13).
+
+   With the `claude-api` provider this step starts nothing: no MCP server, no agent tool, no `home` or `tmp` folder. Sift hands the provider its tools as functions and the provider calls the model's API; "Without an agent tool" below describes it.
 5. **Validate and repair:** Sift validates the output with `validateTriage` against its own copy of the diff, and checks that `pr` names this pull request and head. On failure it resumes the same agent session with the problems and retries, at most 3 times. The agent runs the same validator itself while it works, so this loop is rarely needed. If the head moved while the run was prepared, the run is marked `superseded`.
 6. **Ingest:** the JSON and the diff are stored in SQLite. Status becomes `succeeded` or `failed`. The worktree is removed.
 
@@ -116,8 +118,9 @@ What the inbox shows follows from run state: a run in progress shows "Analyzing"
 |---|---|---|
 | `claude` | Claude Code in non-interactive mode (`claude -p`) | The person's Claude login |
 | `copilot` | GitHub Copilot CLI in programmatic mode (`copilot -p`) | The person's Copilot login |
+| `claude-api` | None: Sift calls the Anthropic API itself | An Anthropic API key in Sift's environment (`ANTHROPIC_API_KEY`) |
 
-The provider and the model are settings. Sift only starts a tool the person has installed and signed in to.
+The provider and the model are settings. Sift only starts a tool the person has installed and signed in to. `claude` is the default everywhere; `claude-api` is chosen with `agent.provider`, `--provider` or `SIFT_AGENT_PROVIDER`.
 
 **Tested** with Claude Code 2.1.332 on macOS:
 
@@ -146,11 +149,71 @@ Risk: Claude Code's documentation says `--bare`, which never uses the subscripti
 
 **Not tested:** the Copilot provider, which is written from documentation and still gets Sift's validate and annotate as two commands.
 
+### Without an agent tool
+
+The `claude-api` provider (`packages/agent/src/claude-api.ts`) is a loop over the Anthropic API inside the Sift process, run by the tool runner of the Anthropic SDK. No program is started. The model has no shell and no file tools: all it can do is ask for one of nine functions, and Sift's own code is what runs (`apps/cli/src/triage/function-tools.ts`, `agent-tools.ts`).
+
+| Function | What it does |
+|---|---|
+| `input` | Reads a file Sift prepared for the run: `pr.json`, `pr.diff`, the owner guidance, the skill's files |
+| `annotate` | The diff with the line numbers the validator checks, as for Claude Code |
+| `list` | The entries of a folder of the repository at the head commit, or every file under it that matches a glob |
+| `search` | `git grep` in the head commit: an extended regular expression or plain text, in all of it or in one folder or file |
+| `read` | A file at the head commit with its line numbers, whole or by line range |
+| `git` | Log, show, blame and a file at a commit, as for Claude Code |
+| `submit` | Takes the whole triage as JSON. Sift writes it to `out/sift-triage.json`, validates it against its own copy of the diff and answers with the verdict |
+| `revise` | Changes parts of the submitted triage, each named by a JSON Pointer (replace, add, remove), and answers as `submit` does. When one change cannot be applied, none is |
+| `validate` | The verdict on the stored triage again |
+
+- **The repository is read from git's objects at the head commit,** never by opening a file of the checkout: `list` is `git ls-tree`, `read` is `git show <head>:<path>`, `search` is `git grep <head>`. A symbolic link that a pull request adds is a name in a listing and one line of text; nothing follows it, not even a link that stays inside the repository. A file that is in the checkout's folder but not in the commit, such as the worktree's own `.git`, cannot be read. Every path argument still passes the checks of layer 2 below first. The worktree is checked out as for the other providers: git's queries run in it, and the path checks resolve against it.
+- **No argument can hold up Sift.** A search runs in a git process that is stopped after ten seconds or four megabytes of matches, and says so to the model. The glob of `list` is matched in time bounded by the pattern's length times the path's. Every answer comes in pages of at most 40,000 characters.
+- **The result is handed over, not written.** The model has nothing to write with. `submit` and `revise` are the only functions that change anything, and what they change is the one output file, which Sift writes anew each time.
+- **What the model is told.** The system prompt holds the skill's `SKILL.md` and `references/schema.md` in full, then what this run changes: there is no shell, which function replaces which of the skill's commands, and which owner guidance was supplied. The first message names the pull request and its head commit. No path of the machine is in any of it. The skill's own text is unchanged.
+- **Requests.** Streamed, with at most 64,000 output tokens an answer, adaptive thinking and the model's default effort (medium on Claude Haiku 5.5 and Claude Opus 5.5, which is also what Claude Code asks for). Tool inputs stream as they are written, so the API validates nothing about them: every function checks its own arguments. The whole conversation goes with each request; the API keeps none of it. The system prompt has a cache breakpoint of its own and the conversation an automatic one, so each request reads everything before the last turn from the cache.
+- **A second prompt continues the conversation,** which is how a repair works. The conversation lives in memory for the run and is written, answer by answer and tool result by tool result, to `round-<n>.jsonl` in the run's `log`.
+- **A long conversation.** Once a request and its answer pass 500,000 tokens, half the context window, the provider asks the API to summarize the conversation (compaction on demand), telling it to keep the findings per file, the decisions and every line number. The summary takes the conversation's place; the system prompt, with the method, stays. When no summary comes back the run goes on as it is and does not ask again.
+- **Cost.** No tool prints an estimate, so Sift computes one: the tokens the API reports for every request, a summary's included, at the list prices in `packages/agent/src/prices.ts`, by kind of token. Claude Haiku 5.5 has higher prices for a request whose prompt is over 100,000 tokens, and each request is priced by its own length. A model that has no entry in the price table is refused before any request, so that no run goes uncounted toward a day's limit. A run that fails or is stopped reports what its finished requests cost.
+- **Failures.** The API's errors become the same kinds the other providers report: 401, 402 and 403 are the key's (`api-key`); 429 is a limit that passes (`usage-limit`), with the time from `retry-after` or from the exhausted limit's reset header, except the organization's spend limit, which is the key's; 404 is `unknown-model`. A refusal by the model's safety filters, an answer cut off at the output limit and an outgrown context window end the run with a sentence, and the tools of such an answer are not run. A dropped connection, or a tool input that cannot be read, is asked for again twice.
+
+What a run of this provider touches:
+
+| | What | Decided by |
+|---|---|---|
+| Disk, read | Git's objects of the run's clone, through `git ls-tree`, `show`, `grep`, `log` and `blame` started by Sift with fixed arguments in the worktree; the run's `input` and `skill` folders | The path checks and the commit check of each function; git with every transport, lazy fetching and the person's configuration off |
+| Disk, written | `out/sift-triage.json`; the run's `log` | `submit` and `revise`; the provider |
+| Environment | Nothing reaches the model or a tool. Git gets the few names every git command of Sift's gets, without a token | `gitEnv` |
+| Network | HTTPS from the Sift process to `api.anthropic.com`, with the key. Nothing else: no function takes an address, and git cannot fetch | The SDK client, built with the key and the address given explicitly |
+| Processes | `git`, for the length of one query | The functions above |
+
+**Tested** against the API with `claude-haiku-5-5` and `claude-opus-5-5`, on macOS and in the container image, beside Claude Code 2.1.332 on the same head commits and the same models. Every run of either was accepted by the validator without a repair round.
+
+| Pull request | Model | `claude-api` | Claude Code |
+|---|---|---|---|
+| 2 files | Claude Haiku 5.5 | 44 s, 6 requests, $0.009 | 41 s, $0.014 |
+| 6 files, +358 −68 | Claude Haiku 5.5 | 100 s, 8 requests, $0.019 | 74 s, $0.022 |
+| 9 files | Claude Haiku 5.5 | 91 s, 7 requests, $0.020 | 56 s, $0.019 |
+| 57 files, +4002 −402 | Claude Haiku 5.5 | 208 s, 13 requests, $0.25 | 176 s, $0.29 |
+| 6 files, +358 −68 | Claude Opus 5.5 | 152 s, 7 requests, $0.54; walkthrough of 5 steps | 155 s, $0.90; walkthrough of 7 steps |
+| 57 files, +4002 −402 | Claude Opus 5.5 | 564 s, 10 requests, $2.34; walkthrough of 16 steps | 633 s, $3.38; walkthrough of 17 steps |
+
+Times are the agent's, without preparing the run. Costs are list prices: computed by Sift for `claude-api`, and Claude Code's own estimates. What was seen in these runs:
+
+- The cost Sift stored for each `claude-api` run equals the sum over the requests in the run's log of the API's token counts at list prices.
+- From the second request on, each request read the whole conversation so far from the cache and wrote only the last turn's additions; a run that started within five minutes of another read the system prompt from the cache too.
+- The 57-file diff is about 150,000 tokens once annotated, so on Claude Haiku 5.5 eight of the thirteen requests were over 100,000 tokens and billed at its higher prices. That is most of the $0.25.
+- On Claude Opus 5.5 the first `submit` of the 57-file triage came back with problems, and the model corrected them with one `revise` in the same round. A connection that dropped in the middle of that run was asked for again and the run went on.
+- With the limit for a summary lowered to 120,000 tokens for one run of the 57-file pull request on Claude Haiku 5.5, the API summarized the conversation once (183,000 tokens became 4,700), and the run went on from the summary to a triage the validator accepted: 21, 18 and 18 files at the three levels and 8 decisions, against 20, 18, 19 and 7 without a summary, for $0.18.
+- Claude Code asks the API for adaptive thinking at effort `medium` on both models, which is what this provider's requests get by default.
+
+Not tested: a model's refusal, a rate limit and a spend limit from the real API (each is tested against a stand-in), and a conversation that reaches the default limit of 500,000 tokens.
+
 **What pays for the model.** A provider has a credential: the person's own login to the tool (`sift`), an API key of the deployment (`sift serve`, section 13), or, for the Copilot CLI on a server, the repository's organization: each round gets a fresh installation token of Sift's GitHub App on that organization, with only the organization permission "Copilot Requests: read", as `COPILOT_GITHUB_TOKEN`. GitHub documents that token for the Copilot SDK, not for the CLI, and it has not been tried. The Claude Code provider with a key starts the tool with `ANTHROPIC_BASE_URL` pointing at a key proxy inside Sift and a secret made for the round as `ANTHROPIC_API_KEY`; nothing else changes, no flag included. `claude auth status` reports any key as signed in, so with a key Sift checks it with a request to the API that costs nothing (`GET /v1/models`). The tool is started from one place in the provider.
+
+The `claude-api` provider is paid for by a key as well, and needs no proxy: the key is held by the SDK's client in Sift's own process, and there is no other process to keep it from. Locally the key comes from `ANTHROPIC_API_KEY` in the environment `sift` was started in, and a run says so when it is missing; `sift serve` takes it from the same variable.
 
 ### Limits
 
-- 20 minutes per run by default, then the run is stopped and marked failed.
+- 20 minutes per run by default, then the run is stopped and marked failed. For `claude-api` the request in progress is ended.
 - One run at a time.
 - No automatic runs unless the person turns them on.
 - On a server: a number of runs a day, for everybody and for each person, and an amount of money a day (section 13).
@@ -159,6 +222,8 @@ Risk: Claude Code's documentation says `--bare`, which never uses the subscripti
 
 PR content is untrusted input to the agent, and a hostile or careless PR can try to steer it. Locally the agent runs on the person's machine with their rights, kept to the run's folders by the three layers below. On a server the same three layers apply, inside a boundary of the kernel that holds without them (section 13).
 
+With the `claude-api` provider there is no agent process to keep anywhere. A steered model can still only name one of Sift's nine functions and its arguments, so of the three layers the second is the whole of it: Sift's checks in its own functions, and what those functions are able to do at all. Nothing reads a path the model wrote from the file system except the run's `input` and `skill` folders; the repository comes from git's objects at one commit. This is tested by calling each function directly with what a hostile pull request could make a model send (`apps/cli/test/function-tools.test.ts`): paths with `..`, absolute paths, options, pathspec magic, a tree that holds symbolic links to `/etc/passwd`, to another run's folder, to the database and to the run's own log, commits that are ref names or options, patterns that are options or are built to hang a matcher, pages that do not exist, unknown arguments, and changes to the triage that reach for an object's prototype.
+
 - The agent has no shell. Three layers keep it to the run's folders, and none of them depends on the operating system:
   1. **Claude Code's tool list and permission rules.** The only built-in tools are Read, Grep, Glob, Write and Edit; Write and Edit are allowed for `sift-triage.json` alone; the file tools are confined to the worktree and the run's `input`, `out` and `skill` folders; the only other tools are Sift's three, allowed by name; no other MCP server, no instruction file, skill or setting of the checkout's or the person's.
   2. **Sift's checks in its own tools.** None takes a command. Every path argument is resolved to its real path and refused when it leaves the worktree, starts with `-` or `:`, or leads out through a symbolic link; a commit must be `head`, `base` or a commit id. Git runs with fixed arguments, without the person's configuration, with every transport and lazy fetching off, so nothing reaches the network. `validate` reads only the output file, and not through a link.
@@ -166,7 +231,7 @@ PR content is untrusted input to the agent, and a hostile or careless PR can try
 
   None of these three is an operating-system sandbox: the checks are made by Claude Code and by Sift, inside their own processes, before a file is opened. The hook fails open: when its address does not answer, Claude Code lets the call through, so it is a second line and not a boundary. 21 attempts to get around them were tried against Claude Code in a prepared run, and all were refused.
 - Owner guidance (`CLAUDE.md`, `REVIEW.md`, `.sift/review.md`, `CODEOWNERS`) is given to the agent as it is at the merge base, so the author of the pull request cannot change it for their own triage.
-- What this does not stop: anything in the checkout reaches the model, and text in the PR can still steer what the agent writes. Locally, Claude Code keeps session transcripts, with the code it read, under `~/.claude/projects`; on a server they are in the run's folder and go when the run ends.
+- What this does not stop, with any provider: anything in the checkout reaches the model, and text in the PR can still steer what the agent writes. Locally, Claude Code keeps session transcripts, with the code it read, under `~/.claude/projects`; on a server they are in the run's folder and go when the run ends.
 - It works in Sift's own clone, never in a checkout the person uses.
 - Sift validates the output strictly, enforces length limits, and the UI renders every string as plain text.
 - Nothing in Sift acts automatically on a triage result. A manipulated triage can mislead a reviewer but cannot approve or merge.
@@ -263,10 +328,10 @@ What else a person does in Sift (decision responses, viewed walkthrough steps, t
 | Topic | Server mode |
 |---|---|
 | Who the person is | Whoever signed in with GitHub in the browser, through Sift's GitHub App. `gh` is never asked |
-| What pays for runs | The deployment's Anthropic API key, behind the key proxy. Or the Copilot CLI, billed to the repository's organization through an installation of the App (untested) |
+| What pays for runs | The deployment's Anthropic API key: behind the key proxy for Claude Code, in Sift's own process for `claude-api`. Or the Copilot CLI, billed to the repository's organization through an installation of the App (untested) |
 | Addresses | Listens on `SIFT_LISTEN_ADDRESS`, any address. `SIFT_PUBLIC_URL` is `https://`, or `http://` on a loopback address. The `Host` check and the check of requests from other websites accept localhost and the host of `SIFT_PUBLIC_URL`; `GET /api/health` answers any host, for a load balancer's probe, and names no file |
 | Settings page | The person's own settings, then what the deployment set, read only: the variables, never a file path or a secret |
-| What keeps a run in its folders | The tool's rules, Sift's checks and the hook, as locally, inside a boundary of the kernel. Sift does not start on a host that cannot set it up |
+| What keeps a run in its folders | With an agent tool: the tool's rules, Sift's checks and the hook, as locally, inside a boundary of the kernel; Sift does not start on a host that cannot set it up. With `claude-api`: no agent tool is started, the model can only call Sift's own functions (section 7), and no boundary is set up or needed |
 | What bounds the spending | Limits for a day on runs, on each person's runs, and on money |
 | Logs | One JSON line per event on standard output: start and stop, the App and key checks, sign-ins and sign-outs, inbox refreshes, each run's queueing, phases and end with its tokens and cost estimate, runs a limit refused, failed requests. No code, token or key; a person turned away is not named |
 
@@ -310,6 +375,7 @@ One deployment holds the code of every repository it has triaged, and its enviro
 - **Other processes.** Landlock refuses the memory and environment of a process outside the boundary (`/proc/<pid>/environ`, `mem`, `maps`), signals to it, and its abstract Unix sockets, though `/proc` is readable and the user is the same. Signals need Landlock ABI 6 (Linux 6.12), which is why Sift requires it.
 - **At start,** `sift serve` asks the launcher to set the boundary up in a child process. When it cannot (no Landlock, an older ABI, a seccomp profile that blocks it, not Linux), Sift does not start, and says what the host lacks. `SIFT_RUN_BOUNDARY=none` starts runs without it and is accepted only when `SIFT_PUBLIC_URL` and `SIFT_LISTEN_ADDRESS` are loopback addresses, or inside the image every address of the container, whose port is then to be published on the host's loopback address; the log and the settings page then say so.
 - **The tool's own files.** `HOME`, `TMPDIR` and `CLAUDE_CONFIG_DIR` point into the run's folder. Claude Code's session transcripts, which hold the code it read, are there and nowhere else; a repair round resumes the session from there; the folders are deleted when the run ends.
+- **Not for `claude-api`.** `SIFT_AGENT_PROVIDER=claude-api` starts no agent tool, so `sift serve` neither checks for the boundary nor requires it: it starts on any host, at any address, and `SIFT_RUN_BOUNDARY` is not used. The start line of the log and the settings page say `no-tool` where they otherwise name the boundary.
 - **What it does not do.** A Landlock rule names a port, not a host: a run could reach those two port numbers on another machine if one listened there. The run's secret for the proxy is readable inside the boundary; it is worth nothing elsewhere or after the round. Everything in the checkout still reaches the model. The Copilot CLI reaches GitHub itself, so for it the files and processes are bounded and the network is left open; that provider is untested.
 
 **Checked** in the image on Linux 7.0 (Landlock ABI 8), by `scripts/boundary/attempts.ts`, which reads every outcome from what came back:
@@ -324,7 +390,7 @@ A whole triage of the sample ran the same way: 119 s on Claude Haiku 5.5, accept
 ### Limits and spending
 
 - **Three limits for a day** of UTC, from the environment: runs for everybody (`SIFT_LIMIT_RUNS_PER_DAY`, 200), runs one person may cause (`SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY`, 50) and dollars (`SIFT_LIMIT_USD_PER_DAY`, 20). `0` turns one off.
-- **What counts.** A run counts from when it waits in the queue: waiting, running, or one whose agent ran, however it ended. A run that ended while Sift prepared it (GitHub or git failed, the head moved) spent nothing and does not count. Money is the sum of what the agent tool reported for each run, which equals the API's own token counts at list prices; a run stopped mid-way reports none, so it counts as a run and is missing from the sum.
+- **What counts.** A run counts from when it waits in the queue: waiting, running, or one whose agent ran, however it ended. A run that ended while Sift prepared it (GitHub or git failed, the head moved) spent nothing and does not count. Money is the sum of what the agent tool reported for each run, which equals the API's own token counts at list prices; a run stopped mid-way reports none, so it counts as a run and is missing from the sum. For `claude-api` Sift computes the cost itself from the same token counts (section 7), and a run stopped mid-way reports what its finished requests cost.
 - **At a limit** Sift queues no new run until the day ends. Asking for one answers `429` with a sentence that names the limit and when it ends, shown where the button is; opening a page and automatic triage start none. A request for a head that already has an active run joins it and is not refused. Costs are known only when runs end, so a waiting run whose turn comes after the day's money is spent does not start: it fails with the limit's sentence. A run that has started is not stopped by a limit.
 - **Automatic runs stop first,** at 80% of each limit, so the rest of the day is for runs people ask for.
 - **The settings page** shows the runs and the cost of today and of this month, the limits, and for each person the runs they caused (today, this month, how many automatic) and their cost. No repository, pull request or title is in it, and every signed-in person sees it: there is no admin.

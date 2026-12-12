@@ -7,8 +7,8 @@ import { realpathSync } from "node:fs";
 import nodePath from "node:path";
 import { formatSummary, annotate } from "@sift/validator";
 import { checkOutput, type TriageTarget } from "./check.ts";
-import { git, GitError } from "./git.ts";
-import { ToolRefusal, type McpTool } from "./mcp-server.ts";
+import { git, GitError, type GitOptions } from "./git.ts";
+import { ToolRefusal, type McpTool } from "./tool.ts";
 import { isWithin, pathInside, realPathOf, type PathRules } from "./safe-path.ts";
 
 /** Longest answer of one call, in characters. Claude Code puts longer answers in a file outside the run. */
@@ -29,6 +29,11 @@ export interface RunToolContext {
   baseSha: string;
   /** Path functions; another platform's in tests. */
   rules?: PathRules;
+  /**
+   * The run's `input` and `skill` folders, as real paths, for the tools of an
+   * agent that has no file tools of its own (`function-tools.ts`).
+   */
+  folders?: { input: string; skill: string };
 }
 
 /** The names the agent calls them by, after `mcp__<server>__`. */
@@ -38,30 +43,35 @@ export function runTools(context: RunToolContext): McpTool[] {
   return [validateTool(context), annotateTool(context), gitTool(context)];
 }
 
-function validateTool(context: RunToolContext): McpTool {
+/** Sift's verdict on the triage in the output file, as the agent reads it. */
+export function verdictText(context: RunToolContext): { ok: boolean; text: string } {
+  const verdict = checkOutput(context.output, context.diffText, context.target, context.headSha);
+  if (verdict.ok) return { ok: true, text: formatSummary(verdict.summary) };
+  return {
+    ok: false,
+    text: [
+      `${verdict.problems.length} problem(s):`,
+      ...verdict.problems.map((p) => ` - ${p}`),
+    ].join("\n"),
+  };
+}
+
+export function validateTool(
+  context: RunToolContext,
+  description = "Validate the triage file you wrote against the pull request's diff, with the validator Sift will judge it by. Takes no arguments. Answers OK with a summary, or lists every problem. Use it in place of the skill's validate_triage.py.",
+): McpTool {
   return {
     name: "validate",
-    description:
-      "Validate the triage file you wrote against the pull request's diff, with the validator Sift will judge it by. Takes no arguments. Answers OK with a summary, or lists every problem. Use it in place of the skill's validate_triage.py.",
+    description,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     call(args) {
       known(args, []);
-      const verdict = checkOutput(
-        context.output,
-        context.diffText,
-        context.target,
-        context.headSha,
-      );
-      if (verdict.ok) return formatSummary(verdict.summary);
-      return [
-        `${verdict.problems.length} problem(s):`,
-        ...verdict.problems.map((p) => ` - ${p}`),
-      ].join("\n");
+      return verdictText(context).text;
     },
   };
 }
 
-function annotateTool(context: RunToolContext): McpTool {
+export function annotateTool(context: RunToolContext): McpTool {
   return {
     name: "annotate",
     description:
@@ -92,7 +102,7 @@ function annotateTool(context: RunToolContext): McpTool {
 
 type GitQuery = "log" | "show" | "blame" | "file";
 
-function gitTool(context: RunToolContext): McpTool {
+export function gitTool(context: RunToolContext): McpTool {
   return {
     name: "git",
     description: [
@@ -177,23 +187,38 @@ function gitTool(context: RunToolContext): McpTool {
         default:
           throw new ToolRefusal('query must be "log", "show", "blame" or "file".');
       }
-      let text: string;
-      try {
-        text = await readOnlyGit(context.checkout, gitArgs, signal);
-      } catch (error) {
-        if (error instanceof GitError) {
-          const said = error.stderr.trim().split("\n").slice(-3).join("\n");
-          throw new ToolRefusal(`git ${query} failed${said ? `: ${said}` : "."}`);
-        }
-        throw error;
-      }
+      const text = await gitAnswer(query, context.checkout, gitArgs, signal);
       return paged(text === "" ? "(no output)\n" : text, args.page);
     },
   };
 }
 
+/** What a query of the agent's printed; git's own last words as a refusal when it failed. */
+export async function gitAnswer(
+  query: string,
+  cwd: string,
+  args: string[],
+  signal: AbortSignal,
+  limits: Pick<GitOptions, "timeoutMs" | "maxOutput"> = {},
+): Promise<string> {
+  try {
+    return await readOnlyGit(cwd, args, signal, limits);
+  } catch (error) {
+    if (error instanceof GitError && error.kind !== "timeout" && error.kind !== "too-much") {
+      const said = error.stderr.trim().split("\n").slice(-3).join("\n");
+      throw new ToolRefusal(`git ${query} failed${said ? `: ${said}` : "."}`);
+    }
+    throw error;
+  }
+}
+
 /** Git with the agent's queries: nothing fetched, nothing written, no pager, no program of the repository's. */
-function readOnlyGit(cwd: string, args: string[], signal: AbortSignal): Promise<string> {
+export function readOnlyGit(
+  cwd: string,
+  args: string[],
+  signal: AbortSignal,
+  limits: Pick<GitOptions, "timeoutMs" | "maxOutput"> = {},
+): Promise<string> {
   return git(
     [
       "--no-pager",
@@ -215,6 +240,7 @@ function readOnlyGit(cwd: string, args: string[], signal: AbortSignal): Promise<
       token: null,
       signal,
       env: { GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0", GIT_NO_REPLACE_OBJECTS: "1" },
+      ...limits,
     },
   );
 }
@@ -226,7 +252,12 @@ function commitOf(value: unknown, context: RunToolContext): string {
   throw new ToolRefusal('commit must be "head", "base" or a commit id (hexadecimal).');
 }
 
-function whole(value: unknown, label: string, min: number, max?: number): number | undefined {
+export function whole(
+  value: unknown,
+  label: string,
+  min: number,
+  max?: number,
+): number | undefined {
   if (value === undefined) return undefined;
   if (
     typeof value !== "number" ||
@@ -241,7 +272,7 @@ function whole(value: unknown, label: string, min: number, max?: number): number
   return value;
 }
 
-function known(args: Record<string, unknown>, names: string[]): void {
+export function known(args: Record<string, unknown>, names: string[]): void {
   const extra = Object.keys(args).filter((name) => !names.includes(name));
   if (extra.length > 0) throw new ToolRefusal(`Unknown argument(s): ${extra.join(", ")}.`);
 }
