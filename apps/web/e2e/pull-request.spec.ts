@@ -380,7 +380,9 @@ test("a file's reason shows while the pointer is on its path", async ({ page }) 
   await expect(reason).toHaveCount(0);
   await file.getByRole("heading", { level: 2 }).hover();
   await expect(reason).toBeVisible();
-  await expect(reason).toContainText(/^Must read\. \S/);
+  // The reason alone: the tint of the name already says the level.
+  await expect(reason).toHaveText(/\S/);
+  await expect(reason).not.toContainText("Must read");
   // Away in steps, as a hand moves: the pointer may go from the path onto the reason.
   await page.mouse.move(0, 0, { steps: 10 });
   await expect(reason).toHaveCount(0);

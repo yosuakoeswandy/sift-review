@@ -2,7 +2,6 @@
 
 import type { DiffLine } from "@sift/api-types";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { ATTENTION_LABELS } from "@sift/schema";
 import { memo } from "react";
 import { ThreadCard, ThreadOnLine } from "@/components/pull-request/comment";
 import {
@@ -213,7 +212,7 @@ function FilePath({ id, view }: { id: string; view: FileView }) {
         </span>
       )}
       <span className="text-muted-foreground">{folder}</span>
-      {/* An empty title: the reason below says the level too. */}
+      {/* An empty title, so that the browser shows no second tooltip beside the reason. */}
       <AttentionName name={name} attention={attention} title={reason === null ? undefined : ""} />
     </h2>
   );
@@ -222,9 +221,7 @@ function FilePath({ id, view }: { id: string; view: FileView }) {
     <>
       <Tooltip>
         <TooltipTrigger asChild>{heading}</TooltipTrigger>
-        <TooltipContent data-reason="">
-          <span className="font-medium">{ATTENTION_LABELS[attention]}.</span> {reason}
-        </TooltipContent>
+        <TooltipContent data-reason="">{reason}</TooltipContent>
       </Tooltip>
       <p className="sr-only">{reason}</p>
     </>
