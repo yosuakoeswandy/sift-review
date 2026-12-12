@@ -552,18 +552,13 @@ export class TriageQueue {
       cacheReadTokens: outcome.usage?.cacheReadTokens ?? null,
       cacheWriteTokens: outcome.usage?.cacheWriteTokens ?? null,
     });
-    // A provider that reports what a run cost, but not all of it, says so
-    // here: the day's money limit cannot count that run.
-    const without = outcome.usage?.raw?.callsWithoutCredits;
-    if (
-      outcome.usage &&
-      outcome.usage.costUsd === null &&
-      typeof without === "number" &&
-      without > 0
-    ) {
+    // Where the day's money is limited, a run whose agent ran but reported no
+    // cost is one the limit cannot count: the log says so.
+    if (this.#options.limits && outcome.usage && outcome.usage.costUsd === null) {
+      const without = outcome.usage.raw?.callsWithoutCredits;
       this.#log("run.cost_unknown", {
         run: current.runId,
-        message: `${without} model call(s) of this run reported no complete cost, so the run's cost is unknown and the day's money limit does not count it.`,
+        message: `${typeof without === "number" ? `${without} model call(s) of this run` : "This run"} reported no complete cost, so the run's cost is unknown and the day's money limit does not count it.`,
       });
     }
     if (outcome.status === "failed") {

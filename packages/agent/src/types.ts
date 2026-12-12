@@ -38,11 +38,18 @@ export interface AgentFailure {
 export type CheckResult =
   { ok: true; version: string; account: string | null } | { ok: false; failure: AgentFailure };
 
+/** An Anthropic API key, held by Sift's own process (`claude-api`). */
+export interface AgentCredential {
+  kind: "api-key";
+  key: string;
+}
+
 /**
- * What pays for the model: the person's own login to the agent tool, or an
- * Anthropic API key held by Sift's own process (`claude-api`).
+ * What pays for the model: the person's own login to the agent tool or to
+ * Copilot, an Anthropic API key, or an organization's Copilot, through an
+ * installation of Sift's GitHub App.
  */
-export type AgentCredential = { kind: "login" } | { kind: "api-key"; key: string };
+export type CredentialKind = "login" | "api-key" | "organization";
 
 /** A command the agent may run: these words exactly, then any arguments. */
 export interface AllowedCommand {
@@ -193,11 +200,8 @@ export interface AgentProvider {
   readonly defaultModel: string;
   /** How the agent gets Sift's tools. */
   readonly toolMode: ToolMode;
-  /**
-   * What pays for the model. Never the key itself. "organization": an
-   * organization's Copilot, through an installation of Sift's GitHub App.
-   */
-  readonly credential: AgentCredential["kind"] | "organization";
+  /** What pays for the model. Never the key itself. */
+  readonly credential: CredentialKind;
   /** Installed, new enough, signed in. */
   check(): Promise<CheckResult>;
   session(options: SessionOptions): AgentSession;

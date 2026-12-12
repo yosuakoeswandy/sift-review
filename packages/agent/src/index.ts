@@ -26,13 +26,10 @@ export {
 } from "./prices.ts";
 export {
   COPILOT_SDK_DEFAULT_MODEL,
+  COPILOT_SDK_MAX_RUN_MINUTES,
   COPILOT_SDK_VERSION,
-  copilotClientOptions,
   copilotCostUsd,
-  copilotFolders,
-  copilotRuntimeEnv,
   copilotSdkProvider,
-  copilotSessionOptions,
   type CopilotSdk,
   type CopilotSdkClient,
   type CopilotSdkEvent,
@@ -54,7 +51,6 @@ export {
   type FakeCopilotOptions,
   type FakeCopilotRound,
   type FakeCopilotTurn,
-  type FakeToolCall as FakeCopilotToolCall,
 } from "./fake-copilot.ts";
 export {
   fakeAnthropic,
@@ -69,6 +65,7 @@ export { compareVersions, minimalEnv } from "./process.ts";
 export type {
   AgentCredential,
   AgentEvent,
+  CredentialKind,
   AgentFailure,
   AgentFailureKind,
   AgentProvider,

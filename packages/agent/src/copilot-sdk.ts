@@ -17,9 +17,10 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ApiUsage } from "./api-key.ts";
+import { describeInput } from "./claude-api.ts";
 import { localTime } from "./claude.ts";
 import { USD_PER_AI_CREDIT } from "./prices.ts";
-import { stopFailure } from "./process.ts";
+import { reasonOf, stopFailure } from "./process.ts";
 import type {
   AgentEvent,
   AgentFailure,
@@ -29,12 +30,17 @@ import type {
   CheckResult,
   RoundResult,
   SessionOptions,
-  StopReason,
   Usage,
 } from "./types.ts";
 
 /** The version in package.json, pinned exactly. A test holds the two together. */
 export const COPILOT_SDK_VERSION = "1.0.34";
+
+/**
+ * The longest a run may take: one installation token, made when the run's
+ * runtime starts, lasts an hour, and a run never outlives it.
+ */
+export const COPILOT_SDK_MAX_RUN_MINUTES = 60;
 
 /** Copilot picks the model. The resolved model is recorded from what the runtime reports. */
 export const COPILOT_SDK_DEFAULT_MODEL = "auto";
@@ -140,7 +146,7 @@ const loadSdk = async (): Promise<CopilotSdk> =>
  * runtime inherits all of Sift's, keys and the App's private key included.
  * The SDK adds the token, `COPILOT_HOME` and `COPILOT_DISABLE_KEYTAR`.
  */
-export function copilotRuntimeEnv(
+function copilotRuntimeEnv(
   folders: { state: string; home: string; tmp: string },
   from: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
@@ -162,9 +168,9 @@ export function copilotRuntimeEnv(
   };
 }
 
-/** The folders of a run that the runtime uses, all beneath `stateDir`. */
-export function copilotFolders(stateDir: string) {
-  return {
+/** The folders of a run that the runtime uses, all beneath `stateDir`, made here. */
+function copilotFolders(stateDir: string) {
+  const folders = {
     state: stateDir,
     /** The runtime's own home (`baseDirectory`): its transcript and settings. */
     base: join(stateDir, "copilot"),
@@ -174,10 +180,14 @@ export function copilotFolders(stateDir: string) {
     /** Its working folder: empty, outside any repository. */
     cwd: join(stateDir, "cwd"),
   };
+  for (const folder of [folders.base, folders.home, folders.tmp, folders.cwd]) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+  }
+  return folders;
 }
 
 /** The client's options. Every condition that is a setting of the client is here. */
-export function copilotClientOptions(
+function copilotClientOptions(
   folders: ReturnType<typeof copilotFolders>,
   token: string | null,
   env: NodeJS.ProcessEnv,
@@ -200,7 +210,7 @@ export function copilotClientOptions(
 }
 
 /** The session's options. Every condition that is a setting of the session is here. */
-export function copilotSessionOptions(
+function copilotSessionOptions(
   session: Pick<SessionOptions, "model" | "system">,
   folders: ReturnType<typeof copilotFolders>,
   tools: CopilotSdkTool[],
@@ -225,7 +235,7 @@ export function copilotSessionOptions(
   };
 }
 
-function sdkTool(tool: AgentTool, signal: () => AbortSignal): CopilotSdkTool {
+function sdkTool(tool: AgentTool, signal: AbortSignal): CopilotSdkTool {
   return {
     name: tool.name,
     description: tool.description,
@@ -233,7 +243,7 @@ function sdkTool(tool: AgentTool, signal: () => AbortSignal): CopilotSdkTool {
     skipPermission: true,
     async handler(args) {
       const value = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
-      const answer = await tool.call(value, signal());
+      const answer = await tool.call(value, signal);
       return answer.isError
         ? { textResultForLlm: answer.text, resultType: "failure" }
         : answer.text;
@@ -255,7 +265,7 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
       } catch (error) {
         return {
           kind: "github",
-          message: `Sift could not get a token for Copilot from its GitHub App: ${error instanceof Error ? error.message : String(error)}`,
+          message: `Sift could not get a token for Copilot from its GitHub App: ${errorMessage(error)}`,
         };
       }
     }
@@ -277,9 +287,6 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
       // A run's own folders do not exist yet: the runtime gets a passing one.
       const dir = mkdtempSync(join(tmpdir(), "sift-copilot-check-"));
       const folders = copilotFolders(dir);
-      for (const folder of [folders.base, folders.home, folders.tmp, folders.cwd]) {
-        mkdirSync(folder, { recursive: true, mode: 0o700 });
-      }
       let client: CopilotSdkClient | null = null;
       try {
         const loaded = await sdk();
@@ -332,7 +339,8 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
       const id = randomUUID();
       const tools = session.tools ?? [];
       const totals = emptyTotals();
-      const stopped = new AbortController().signal;
+      // The run's signal, or one that never stops, for Sift's functions.
+      const signal = session.signal ?? new AbortController().signal;
       let client: CopilotSdkClient | null = null;
       let sdkSession: CopilotSdkSession | null = null;
       let model: string | null = null;
@@ -402,9 +410,6 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
           };
         }
         const folders = copilotFolders(session.stateDir);
-        for (const folder of [folders.base, folders.home, folders.tmp, folders.cwd]) {
-          mkdirSync(folder, { recursive: true, mode: 0o700 });
-        }
         const loaded = await sdk();
         // One client per run, with the token made for it: an installation
         // token lasts an hour, longer than a run may.
@@ -414,7 +419,7 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
           copilotSessionOptions(
             session,
             folders,
-            tools.map((tool) => sdkTool(tool, () => session.signal ?? stopped)),
+            tools.map((tool) => sdkTool(tool, signal)),
             onEvent,
             options.modelProvider,
           ),
@@ -431,9 +436,8 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
           mkdirSync(session.logDir, { recursive: true });
           const log = (event: unknown) => appendFileSync(logFile, JSON.stringify(event) + "\n");
           const before = { ...totals };
-          let text: string | null = null;
 
-          const done = (failure: AgentFailure | null): RoundResult => {
+          const done = (failure: AgentFailure | null, text: string | null = null): RoundResult => {
             const usage = usageOf(totals);
             log({ type: "result", failure, usage });
             return {
@@ -448,42 +452,32 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
             };
           };
 
-          if (session.signal?.aborted) return done(stopFailure(reasonOf(session.signal)));
+          const stoppedRound = () => done(stopFailure(reasonOf(signal)));
+          if (signal.aborted) return stoppedRound();
           log({ type: "prompt", prompt });
 
-          let ended!: (failure: AgentFailure | null) => void;
-          const outcome = new Promise<AgentFailure | null>((resolve) => (ended = resolve));
-          let settled = false;
-          current = {
-            log,
-            text: null,
-            failed: false,
-            end: (failure) => {
-              if (settled) return;
-              settled = true;
-              ended(failure);
-            },
-          };
-          const round = current;
+          // The first of an idle, an error or a stop ends the round; later ones do nothing.
+          let end!: (failure: AgentFailure | null) => void;
+          const outcome = new Promise<AgentFailure | null>((resolve) => (end = resolve));
+          const round = (current = { log, text: null, failed: false, end });
           const onAbort = () => {
             void sdkSession?.abort().catch(() => undefined);
-            round.end(stopFailure(reasonOf(session.signal ?? stopped)));
+            round.end(stopFailure(reasonOf(signal)));
           };
-          session.signal?.addEventListener("abort", onAbort, { once: true });
+          signal.addEventListener("abort", onAbort, { once: true });
           try {
             const opened = sdkSession ?? (await open());
             if ("kind" in opened) return done(opened);
-            if (session.signal?.aborted) return done(stopFailure(reasonOf(session.signal)));
+            if (signal.aborted) return stoppedRound();
             await opened.send({ prompt });
             const failure = await outcome;
-            text = round.text;
-            return done(failure);
+            return done(failure, round.text);
           } catch (error) {
-            if (session.signal?.aborted) return done(stopFailure(reasonOf(session.signal)));
+            if (signal.aborted) return stoppedRound();
             log({ type: "error", message: errorMessage(error) });
             return done(failureOfMessage(errorMessage(error), organization));
           } finally {
-            session.signal?.removeEventListener("abort", onAbort);
+            signal.removeEventListener("abort", onAbort);
             current = null;
           }
         },
@@ -519,10 +513,6 @@ async function stopClient(client: CopilotSdkClient | null): Promise<void> {
   } finally {
     clearTimeout(timer);
   }
-}
-
-function reasonOf(signal: AbortSignal): StopReason {
-  return signal.reason === "time-limit" ? "time-limit" : "stopped";
 }
 
 // --- Usage and cost.
@@ -621,7 +611,7 @@ async function failureOf(
   client: CopilotSdkClient | null,
 ): Promise<AgentFailure> {
   const said = str(data.message) ?? "";
-  const toolMessage = said ? { toolMessage: said.slice(0, 2000) } : {};
+  const toolMessage = detail(said);
   const type = str(data.errorType);
   const status = num(data.statusCode);
   if (type === "quota" || type === "rate_limit" || status === 429) {
@@ -644,7 +634,12 @@ async function failureOf(
       ...toolMessage,
     };
   }
-  return { ...failureOfMessage(said, organization), ...toolMessage };
+  return failureOfMessage(said, organization);
+}
+
+/** The runtime's own words, for `toolMessage`, cut to a length a page can show. */
+function detail(said: string): { toolMessage?: string } {
+  return said ? { toolMessage: said.slice(0, 2000) } : {};
 }
 
 /** The failure an error's text means. The runtime puts a refused token's 401 only in the text. */
@@ -655,19 +650,19 @@ function failureOfMessage(said: string, organization: boolean): AgentFailure {
           kind: "github",
           message:
             "Copilot refused the token of Sift's GitHub App for this repository's organization. The App needs the organization permission Copilot Requests: read, and the organization must allow Copilot requests from GitHub App installations.",
-          toolMessage: said.slice(0, 2000),
+          ...detail(said),
         }
       : {
           kind: "not-signed-in",
           message:
             "Copilot refused the token in COPILOT_GITHUB_TOKEN. Set a token of an account with Copilot, and start Sift again.",
-          toolMessage: said.slice(0, 2000),
+          ...detail(said),
         };
   }
   return {
     kind: "agent-error",
     message: "The Copilot runtime reported an error.",
-    ...(said ? { toolMessage: said.slice(0, 2000) } : {}),
+    ...detail(said),
   };
 }
 
@@ -688,16 +683,6 @@ async function quotaReset(client: CopilotSdkClient | null): Promise<string | nul
   } catch {
     return null;
   }
-}
-
-function describeInput(input: unknown): string {
-  if (!input || typeof input !== "object") return "";
-  const value = input as Record<string, unknown>;
-  for (const key of ["path", "pattern", "file", "query"]) {
-    if (typeof value[key] === "string") return value[key];
-  }
-  const text = JSON.stringify(value);
-  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
 }
 
 function errorMessage(error: unknown): string {

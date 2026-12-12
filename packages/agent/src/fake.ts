@@ -5,9 +5,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ApiUsage } from "./api-key.ts";
-import { stopFailure } from "./process.ts";
+import { reasonOf, stopFailure } from "./process.ts";
 import type {
-  AgentCredential,
+  CredentialKind,
   AgentEvent,
   AgentFailure,
   AgentProvider,
@@ -47,7 +47,7 @@ export interface FakeScript {
   /** How it takes Sift's tools; `mcp` by default. */
   toolMode?: ToolMode;
   /** What pays for the model; `login` by default. */
-  credential?: AgentCredential["kind"];
+  credential?: CredentialKind;
 }
 
 export interface FakeProvider extends AgentProvider {
@@ -105,7 +105,7 @@ export function fakeProvider(script: FakeScript): FakeProvider {
           mkdirSync(options.logDir, { recursive: true });
           writeFileSync(join(options.logDir, `round-${index}.jsonl`), `{"type":"fake"}\n`);
           options.onEvent?.({ type: "started", model, sessionId: id });
-          if (options.signal?.aborted) return done(stopFailure(reason(options.signal)));
+          if (options.signal?.aborted) return done(stopFailure(reasonOf(options.signal)));
           await round.onStart?.(options);
           for (const event of round.events ?? []) options.onEvent?.(event);
           if (round.hang) {
@@ -115,7 +115,7 @@ export function fakeProvider(script: FakeScript): FakeProvider {
               if (signal.aborted) resolve();
               else signal.addEventListener("abort", () => resolve(), { once: true });
             });
-            return done(stopFailure(reason(signal)));
+            return done(stopFailure(reasonOf(signal)));
           }
           if (round.write !== undefined) {
             const value = typeof round.write === "function" ? round.write(options) : round.write;
@@ -129,8 +129,4 @@ export function fakeProvider(script: FakeScript): FakeProvider {
       };
     },
   };
-}
-
-function reason(signal: AbortSignal) {
-  return signal.reason === "time-limit" ? ("time-limit" as const) : ("stopped" as const);
 }
