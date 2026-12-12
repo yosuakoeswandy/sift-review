@@ -398,29 +398,27 @@ function ByFile({
   );
   const [skimCollapsed, setSkimCollapsed] = useState(false);
   // The attention levels whose files the person took out of the list and the tree.
-  const [hiddenLevels, setHiddenLevels] = useState(NO_LEVELS);
-  const toggleLevel = (attention: Attention) =>
-    setHiddenLevels((current) => {
-      const next = new Set(current);
-      if (!next.delete(attention)) next.add(attention);
-      return next;
-    });
+  // Without a triage no file has a level, so none is hidden.
+  const [hidden, setHiddenLevels] = useState(NO_LEVELS);
+  const setLevelHidden = useCallback(
+    (attention: Attention, hide: boolean) =>
+      setHiddenLevels((current) => {
+        if (current.has(attention) === hide) return current;
+        const next = new Set(current);
+        if (hide) next.add(attention);
+        else next.delete(attention);
+        return next;
+      }),
+    [],
+  );
   // Going to a place in a hidden file shows its level again.
   const showLevelOf = useCallback(
     (index: number) => {
       const attention = views[index]?.attention;
-      if (!attention) return;
-      setHiddenLevels((current) => {
-        if (!current.has(attention)) return current;
-        const next = new Set(current);
-        next.delete(attention);
-        return next;
-      });
+      if (attention) setLevelHidden(attention, false);
     },
-    [views],
+    [views, setLevelHidden],
   );
-  // Without a triage there are no levels to hide by.
-  const hidden = triage ? hiddenLevels : NO_LEVELS;
   const isShown = useCallback(
     (view: (typeof views)[number]) => view.attention === null || !hidden.has(view.attention),
     [hidden],
@@ -493,7 +491,7 @@ function ByFile({
         <AttentionBar
           counts={attentionCounts(triage)}
           hidden={hidden}
-          onToggle={toggleLevel}
+          onToggle={(attention) => setLevelHidden(attention, !hidden.has(attention))}
           skimCollapsed={skimCollapsed}
           onCollapseSkim={collapseSkim}
         />

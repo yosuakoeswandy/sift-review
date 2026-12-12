@@ -297,14 +297,14 @@ function MoveButton({
   );
 }
 
-function Response({ who, children }: { who: string; children: ReactNode }) {
+function ReviewerResponse({ children }: { children: ReactNode }) {
   return (
     <div
       role="group"
-      aria-label={`${who} response`}
+      aria-label="Reviewer response"
       className="flex min-w-0 flex-[1_1_240px] flex-wrap content-start items-center gap-x-2.5 gap-y-1.5 rounded-md border bg-background px-2.5 py-2"
     >
-      <span className="w-full text-xs font-medium text-muted-foreground">{who}</span>
+      <span className="w-full text-xs font-medium text-muted-foreground">Reviewer</span>
       {children}
     </div>
   );
@@ -431,7 +431,7 @@ export function DecisionResponses({
   return (
     <div className="mt-1 flex flex-wrap gap-2" aria-busy={busy || undefined}>
       {reviewer && (
-        <Response who="Reviewer">
+        <ReviewerResponse>
           <div
             role="group"
             aria-label={`Your response to decision ${number}`}
@@ -474,7 +474,7 @@ export function DecisionResponses({
               {thread}
             </>
           )}
-        </Response>
+        </ReviewerResponse>
       )}
       {error !== null && <WriteError>Your answer was not saved. {error}</WriteError>}
     </div>

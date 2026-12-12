@@ -219,7 +219,7 @@ function FilePath({ id, view }: { id: string; view: FileView }) {
       )}
       <span className="text-muted-foreground">{folder}</span>
       {/* An empty title, so that the browser shows no second tooltip beside the reason. */}
-      <AttentionName name={name} attention={attention} title={reason === null ? undefined : ""} />
+      <AttentionName name={name} attention={attention} title={explained ? "" : undefined} />
     </h2>
   );
   if (!explained) return heading;

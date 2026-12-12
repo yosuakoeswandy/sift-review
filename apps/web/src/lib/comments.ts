@@ -147,6 +147,18 @@ function restore(storageKey: string | null): Partial<CommentState> {
   }
 }
 
+/** The lines from one to another of a side, in either order; one line when `from` is null. */
+const linePlace = (
+  path: string,
+  side: LinePlace["side"],
+  line: number,
+  from: number | null,
+): LinePlace => {
+  const first = from === null ? line : Math.min(from, line);
+  const last = from === null ? line : Math.max(from, line);
+  return { path, side, line: last, startLine: first < last ? first : null };
+};
+
 const with_ = <K, V>(map: ReadonlyMap<K, V>, key: K, value: V) => new Map(map).set(key, value);
 
 // ---------------------------------------------------------------------------
@@ -296,14 +308,8 @@ export function useCommentsOf(pr: PrDetail, viewer: string | null): Comments {
       line: number,
       from: number | null,
     ): FormTarget => {
-      const first = from === null ? line : Math.min(from, line);
-      const last = from === null ? line : Math.max(from, line);
       const { moving } = store.state;
-      return {
-        kind: "line",
-        place: { path, side, line: last, startLine: first < last ? first : null },
-        moving,
-      };
+      return { kind: "line", place: linePlace(path, side, line, from), moving };
     };
 
     const textOfMoved = (draftId: number | null) =>
@@ -506,10 +512,7 @@ export function useLineCommenting(path: string, commentable: boolean): LineComme
         else actions.openLine(path, side, line, from);
       },
       onDrag: (side, from, to) => {
-        if (to === null) return actions.dragLines(null);
-        const line = Math.max(from, to);
-        const first = Math.min(from, to);
-        actions.dragLines({ path, side, line, startLine: first < line ? first : null });
+        actions.dragLines(to === null ? null : linePlace(path, side, to, from));
       },
     };
   }, [actions, commentable, path]);
