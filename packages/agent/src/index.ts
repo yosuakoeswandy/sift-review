@@ -63,7 +63,7 @@ export {
 } from "./fake-anthropic.ts";
 export { addUsage, checkApiKey, emptyUsage, keyFailure, type ApiUsage } from "./api-key.ts";
 export { compareVersions, minimalEnv } from "./process.ts";
-export { DEFAULT_EFFORT, EFFORT_LEVELS } from "./types.ts";
+export { DEFAULT_EFFORT, EFFORT_LEVELS, isEffort } from "./types.ts";
 export type {
   AgentCredential,
   AgentEvent,

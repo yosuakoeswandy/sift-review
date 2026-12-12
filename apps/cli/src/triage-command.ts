@@ -5,8 +5,8 @@ import { parseArgs } from "node:util";
 import {
   EFFORT_LEVELS,
   PROVIDER_NAMES,
+  isEffort,
   type AgentEvent,
-  type Effort,
   type ProviderName,
 } from "@sift/agent";
 import { ATTENTION_LABELS } from "@sift/schema";
@@ -215,14 +215,11 @@ export async function triageCommand(
     return 2;
   }
   const provider = values.provider as ProviderName | undefined;
-  if (
-    values.effort !== undefined &&
-    !(EFFORT_LEVELS as readonly string[]).includes(values.effort)
-  ) {
-    console.error(`--effort is one of ${EFFORT_LEVELS.join(", ")} (got ${values.effort}).`);
+  const effort = values.effort;
+  if (effort !== undefined && !isEffort(effort)) {
+    console.error(`--effort is one of ${EFFORT_LEVELS.join(", ")} (got ${effort}).`);
     return 2;
   }
-  const effort = values.effort as Effort | undefined;
 
   const paths = dataPaths(resolveDataDir(values["data-dir"]));
   let config;

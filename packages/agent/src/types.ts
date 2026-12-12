@@ -10,6 +10,10 @@ export const EFFORT_LEVELS = ["low", "medium", "high"] as const;
 
 export type Effort = (typeof EFFORT_LEVELS)[number];
 
+export function isEffort(value: string): value is Effort {
+  return (EFFORT_LEVELS as readonly string[]).includes(value);
+}
+
 /** The effort of a run when the setting names none. */
 export const DEFAULT_EFFORT: Effort = "medium";
 

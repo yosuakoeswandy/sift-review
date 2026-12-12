@@ -12,6 +12,7 @@ import {
   COPILOT_SDK_DEFAULT_MODEL,
   DEFAULT_EFFORT,
   EFFORT_LEVELS,
+  isEffort,
   PROVIDER_NAMES,
   type ProviderName,
 } from "@sift/agent";
@@ -418,7 +419,7 @@ export function serverSettingsFromEnv(
   }
 
   const effortRaw = read("SIFT_AGENT_EFFORT") ?? DEFAULT_EFFORT;
-  if (!(EFFORT_LEVELS as readonly string[]).includes(effortRaw)) {
+  if (!isEffort(effortRaw)) {
     problems.push(`SIFT_AGENT_EFFORT must be ${EFFORT_LEVELS.join(", ")} (got "${effortRaw}").`);
   }
 

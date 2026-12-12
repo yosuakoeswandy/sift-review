@@ -74,7 +74,7 @@ const PASSED = [
 ];
 
 /** How long the runtime gets to list its models before the run goes on without an effort. */
-export const LIST_MODELS_WAIT_MS = 15_000;
+const LIST_MODELS_WAIT_MS = 15_000;
 
 /** How long the runtime gets to stop by itself before it is killed. */
 const STOP_GRACE_MS = 5_000;
@@ -249,12 +249,6 @@ function copilotSessionOptions(
   onEvent: (event: CopilotSdkEvent) => void,
   modelProvider?: CopilotSdkModelProvider,
 ): Record<string, unknown> {
-  const inference: Record<string, unknown> = {
-    ...(effort ? { reasoningEffort: effort } : {}),
-    ...(modelProvider
-      ? { providers: [{ name: MODEL_PROVIDER, ...modelProvider }], defaultProvider: MODEL_PROVIDER }
-      : {}),
-  };
   return {
     model: session.model,
     tools: {
@@ -271,7 +265,19 @@ function copilotSessionOptions(
     // Nothing of Sift's asks for permission; anything else that does is refused.
     permissions: { onRequest: () => ({ kind: "reject" }) },
     events: { onEvent },
-    ...(Object.keys(inference).length > 0 ? { inference } : {}),
+    ...(effort || modelProvider
+      ? {
+          inference: {
+            ...(effort ? { reasoningEffort: effort } : {}),
+            ...(modelProvider
+              ? {
+                  providers: [{ name: MODEL_PROVIDER, ...modelProvider }],
+                  defaultProvider: MODEL_PROVIDER,
+                }
+              : {}),
+          },
+        }
+      : {}),
     ...(modelProvider ? { github: { capi: { enabled: false } } } : {}),
   };
 }
@@ -290,22 +296,19 @@ export async function copilotEffort(
   signal: AbortSignal,
   waitMs: number = LIST_MODELS_WAIT_MS,
 ): Promise<Effort | null> {
+  // A signal of this call only: its listener goes with it.
   const stop = AbortSignal.any([signal, AbortSignal.timeout(waitMs)]);
-  let onStop!: () => void;
-  const stopped = new Promise<never>((_, reject) => {
-    onStop = () => reject(new Error("The runtime did not list its models in time."));
-    if (stop.aborted) onStop();
-    else stop.addEventListener("abort", onStop, { once: true });
-  });
   try {
+    stop.throwIfAborted();
+    const stopped = new Promise<never>((_, reject) =>
+      stop.addEventListener("abort", () => reject(stop.reason), { once: true }),
+    );
     const models = await Promise.race([client.listModels(), stopped]);
     const found = models.find((one) => one.id === model);
     return found?.supportedReasoningEfforts?.includes(effort) ? effort : null;
   } catch {
     // Not knowing what the model takes is no reason to fail the run.
     return null;
-  } finally {
-    stop.removeEventListener("abort", onStop);
   }
 }
 
