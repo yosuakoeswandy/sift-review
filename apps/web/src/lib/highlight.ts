@@ -6,6 +6,7 @@
 
 import type { DiffLine } from "@sift/api-types";
 import { useEffect, useMemo, useState } from "react";
+import { isOnSide } from "@/lib/files-view";
 
 /** A piece of a line and its colour in each theme; no colour keeps the page's text colour. */
 export interface CodeToken {
@@ -15,7 +16,7 @@ export interface CodeToken {
 }
 
 /** A run of lines longer than this is left plain, so that a large hunk stays quick to open. */
-export const MAX_HIGHLIGHTED_LINES = 4000;
+const MAX_HIGHLIGHTED_LINES = 4000;
 
 /**
  * Splits lines into runs that follow each other in both files: a new run starts
@@ -48,7 +49,8 @@ interface RunState {
   lines: readonly DiffLine[];
   /** The tokens of each line once ready; a line without any stays plain. */
   tokens?: Map<DiffLine, readonly CodeToken[] | null>;
-  work?: Promise<void>;
+  /** Settles when the tokens are set, or when the run is forgotten after a failure. */
+  work: Promise<void>;
 }
 
 /**
@@ -71,14 +73,18 @@ function stateOf(run: readonly DiffLine[]): RunState | undefined {
 
 async function highlightRun(run: readonly DiffLine[], path: string) {
   const done = new Map<DiffLine, readonly CodeToken[] | null>();
+  if (run.length > MAX_HIGHLIGHTED_LINES) return done;
   const { languageOf, tokenize } = await import("@/lib/highlighter");
   const language = languageOf(path);
-  if (!language || run.length > MAX_HIGHLIGHTED_LINES) return done;
-  const sides = [
-    run.filter((line) => line.kind !== "add"),
-    run.filter((line) => line.kind !== "del"),
-  ];
+  if (!language) return done;
+  // Without removed lines, the old side adds no colours: its unchanged lines take the new side's.
+  const sides = run.some((line) => line.kind === "del")
+    ? [run.filter((line) => isOnSide(line, "LEFT")), run.filter((line) => isOnSide(line, "RIGHT"))]
+    : [[], run];
   for (const [index, side] of sides.entries()) {
+    if (side.length === 0) continue;
+    // Gives the page a turn between pieces of work, so that a large diff does not hold it up.
+    await new Promise((resolve) => setTimeout(resolve));
     const tokens = await tokenize(side.map((line) => line.text).join("\n"), language);
     side.forEach((line, at) => {
       // An unchanged line is in both sides; it takes the colours of the new one.
@@ -95,26 +101,28 @@ async function highlightRun(run: readonly DiffLine[], path: string) {
 function start(runs: readonly DiffLine[][], path: string): Promise<void>[] {
   const waits: Promise<void>[] = [];
   for (const run of runs) {
+    const [first] = run;
+    if (!first) continue;
     let state = stateOf(run);
     if (!state) {
-      const created: RunState = { lines: run };
-      created.work = highlightRun(run, path).then(
-        (tokens) => {
-          created.tokens = tokens;
-          created.work = undefined;
-        },
-        () => {
-          // Forgotten, so that the run is tried again the next time it is shown.
-          const states = cache.get(run[0] as DiffLine) ?? [];
-          states.splice(states.indexOf(created), 1);
-        },
-      );
-      const states = cache.get(run[0] as DiffLine);
-      if (states) states.push(created);
-      else cache.set(run[0] as DiffLine, [created]);
+      const states = cache.get(first) ?? [];
+      cache.set(first, states);
+      const created: RunState = {
+        lines: run,
+        work: highlightRun(run, path).then(
+          (tokens) => {
+            created.tokens = tokens;
+          },
+          () => {
+            // Forgotten, so that the run is tried again the next time it is shown.
+            states.splice(states.indexOf(created), 1);
+          },
+        ),
+      };
+      states.push(created);
       state = created;
     }
-    if (state.work) waits.push(state.work);
+    if (!state.tokens) waits.push(state.work);
   }
   return waits;
 }
@@ -127,21 +135,27 @@ export function useHighlight(
   lines: readonly DiffLine[],
   path: string | undefined,
 ): (line: DiffLine) => readonly CodeToken[] | null {
-  const [, setVersion] = useState(0);
+  const [version, setVersion] = useState(0);
   const runs = useMemo(() => (path === undefined ? [] : runsOf(lines)), [lines, path]);
-  const tokens = new Map<DiffLine, readonly CodeToken[] | null>();
-  let ready = true;
-  for (const run of runs) {
-    const done = stateOf(run)?.tokens;
-    if (!done) ready = false;
-    else for (const [line, pieces] of done) tokens.set(line, pieces);
-  }
+  // Gathered again only when a run finishes, not on every render of the rows.
+  const { tokens, ready } = useMemo(() => {
+    const tokens = new Map<DiffLine, readonly CodeToken[] | null>();
+    let ready = true;
+    for (const run of runs) {
+      const done = stateOf(run)?.tokens;
+      if (!done) ready = false;
+      else for (const [line, pieces] of done) tokens.set(line, pieces);
+    }
+    return { tokens, ready };
+    // `version` changes when a run finishes, which this reads from outside React.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runs, version]);
   useEffect(() => {
-    if (path === undefined) return;
+    // Without a path there are no runs, and so nothing to do.
+    if (ready || path === undefined) return;
     const waits = start(runs, path);
-    // With nothing to wait for, render again only when the runs finished elsewhere
-    // between this render and now.
-    if (waits.length === 0 && ready) return;
+    // With nothing to wait for, the runs finished elsewhere between the render and
+    // now; Promise.all of none still renders again.
     let live = true;
     void Promise.all(waits).then(() => live && setVersion((version) => version + 1));
     return () => {

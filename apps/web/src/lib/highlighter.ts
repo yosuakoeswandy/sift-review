@@ -67,7 +67,6 @@ function getHighlighter() {
 }
 
 async function load(core: HighlighterCore, language: string) {
-  if (core.getLoadedLanguages().includes(language)) return;
   let promise = loading.get(language);
   if (!promise) {
     const input = bundledLanguages[language as keyof typeof bundledLanguages];
