@@ -73,7 +73,8 @@ A shared Sift gives no agent tool to the model: all it can do is call Sift's own
 | `SIFT_PORT` | `7438` | |
 | `SIFT_LISTEN_ADDRESS` | `0.0.0.0` in the image, else `127.0.0.1` | |
 | `SIFT_AGENT_PROVIDER` | `claude-api` | The Anthropic API, called by Sift itself. `copilot-sdk`: GitHub Copilot through its SDK, billed to each repository's organization through the App, which then needs the organization permission Copilot Requests read (`pnpm github-app --copilot`); untested with an organization. `claude` and `copilot` are refused: they start an agent tool, which only the local `sift` does |
-| `SIFT_AGENT_MODEL` | `claude-haiku-5-5`; `auto` with `copilot-sdk` | |
+| `SIFT_AGENT_MODEL` | `claude-haiku-5-5`; `claude-haiku-5.5` with `copilot-sdk` | With `copilot-sdk`, `auto` lets Copilot choose |
+| `SIFT_AGENT_EFFORT` | `medium` | `low`, `medium` or `high` |
 | `SIFT_TRIAGE_AUTO` | `false` | Triage the pull requests that request someone's review after their inbox refreshes. Each person can turn it off for themselves on the settings page |
 | `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | |
 | `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day (UTC) for everybody together; `0` for no limit |

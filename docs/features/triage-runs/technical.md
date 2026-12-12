@@ -58,6 +58,17 @@ All providers implement `AgentProvider` (`packages/agent`): start a round, resum
 | `claude-api` | No process: a loop over the Anthropic API inside Sift | An Anthropic API key | Local and server (server default) |
 | `copilot-sdk` | GitHub's Copilot runtime, started through its SDK, with Sift's functions as its only tools | The person's Copilot token, or on a server an installation token of Sift's App per run | Local and server |
 
+**Model and effort.** Every provider defaults to Claude Haiku 5.5 (`claude-haiku-5-5`, or `claude-haiku-5.5` as Copilot names it). The effort (`low`, `medium` or `high`; `EFFORT_LEVELS` in `packages/agent/src/types.ts`) comes from `agent.effort`, `SIFT_AGENT_EFFORT` or `sift triage --effort`, and is `medium` by default. It goes to the provider in `SessionOptions.effort`, and the provider reports in `RoundResult.effort` what it gave the model, or null when it left the model's default:
+
+| Provider | How the effort is passed | When it is left unset |
+|---|---|---|
+| `claude` | `--effort <level>` | Never |
+| `copilot` | `--reasoning-effort=<level>` (documented; the provider is untested) | Never |
+| `claude-api` | `output_config.effort` in every request | Never: every model in the price table takes the three levels |
+| `copilot-sdk` | `inference.reasoningEffort` in the session's options | When `listModels()` does not list the level for the model: `auto`, a model without efforts, or a listing that fails, takes over 15 seconds or outlasts the run |
+
+The run's row stores the effort next to the model (`triage_runs.effort`, null when it was left unset), and the API returns it with each run and with the shown triage.
+
 **Why two families.** An agent tool on the person's own login means Sift never handles model credentials and whatever subscription they have just works; it is right for one person's own machine. A shared server holds many people's code, so there it starts no agent tool: the model can call only Sift's own functions.
 
 ### With an agent tool (`claude`, `copilot`)

@@ -25,6 +25,7 @@ const LOCAL: SettingsResponse = {
   names: {
     provider: "agent.provider",
     model: "agent.model",
+    effort: "agent.effort",
     autoTriage: "triage.auto",
     timeoutMinutes: "triage.timeoutMinutes",
   },
@@ -34,6 +35,7 @@ const LOCAL: SettingsResponse = {
   providerTested: true,
   model: "claude-haiku-5-5",
   modelIsDefault: true,
+  effort: "medium",
   autoTriage: false,
   timeoutMinutes: 20,
   check: {
@@ -57,6 +59,7 @@ const SHARED: SettingsResponse = {
   names: {
     provider: "SIFT_AGENT_PROVIDER",
     model: "SIFT_AGENT_MODEL",
+    effort: "SIFT_AGENT_EFFORT",
     autoTriage: "SIFT_TRIAGE_AUTO",
     timeoutMinutes: "SIFT_TRIAGE_TIMEOUT_MINUTES",
   },

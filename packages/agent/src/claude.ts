@@ -23,7 +23,7 @@ import type {
   Usage,
 } from "./types.ts";
 
-/** The newest version any flag below needs. Only 2.1.332 was tested. */
+/** The newest version any flag below needs (`--effort` is older). Only 2.1.332 was tested. */
 export const CLAUDE_MIN_VERSION = "2.1.314";
 /** The model used when the setting names none: fast and cheap enough to triage every pull request. */
 export const CLAUDE_DEFAULT_MODEL = "claude-haiku-5-5";
@@ -152,6 +152,7 @@ export function claudeProvider(options: ClaudeOptions = {}): AgentProvider {
           return {
             sessionId: report.sessionId ?? id,
             model: report.model,
+            effort: session.effort,
             usage: report.usage,
             apiUsage: null,
             denied: report.denied,
@@ -242,6 +243,8 @@ export function claudeArgs(options: SessionOptions, sessionId: string, resume: b
     "--verbose",
     "--model",
     options.model,
+    "--effort",
+    options.effort,
   ];
 }
 

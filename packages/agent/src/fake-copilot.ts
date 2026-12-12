@@ -57,6 +57,12 @@ export interface FakeCopilotOptions {
     | { fails: string };
   /** The runtime's version, as `getStatus` gives it. */
   version?: string;
+  /**
+   * What `listModels` answers, the message it fails with, or that it never
+   * answers. By default Claude Haiku 5.5, which takes low, medium and high effort.
+   */
+  models?:
+    { id: string; supportedReasoningEfforts?: string[] }[] | { fails: string } | { hangs: true };
 }
 
 export interface FakeToolCall {
@@ -139,6 +145,14 @@ export function fakeCopilot(options: FakeCopilotOptions): FakeCopilot {
         },
       },
     };
+
+    listModels() {
+      const models = options.models ?? [
+        { id: "claude-haiku-5.5", supportedReasoningEfforts: ["low", "medium", "high"] },
+      ];
+      if ("hangs" in models) return new Promise<never>(() => undefined);
+      return "fails" in models ? Promise.reject(new Error(models.fails)) : Promise.resolve(models);
+    }
 
     createSession(config: Record<string, unknown>): Promise<CopilotSdkSession> {
       fake.sessions.push(config);

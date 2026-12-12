@@ -24,6 +24,7 @@ import { reasonOf, stopFailure } from "./process.ts";
 import type {
   AgentEvent,
   AgentFailure,
+  Effort,
   AgentProvider,
   AgentSession,
   AgentTool,
@@ -42,8 +43,12 @@ export const COPILOT_SDK_VERSION = "2.0.12";
  */
 export const COPILOT_SDK_MAX_RUN_MINUTES = 60;
 
-/** Copilot picks the model. The resolved model is recorded from what the runtime reports. */
-export const COPILOT_SDK_DEFAULT_MODEL = "auto";
+/**
+ * The model used when the setting names none, as the Copilot runtime names it.
+ * `auto` lets Copilot pick; the model it picked is recorded from what the
+ * runtime reports.
+ */
+export const COPILOT_SDK_DEFAULT_MODEL = "claude-haiku-5.5";
 
 /** The built-in GitHub MCP server, which connects with the session's token unless disabled. */
 const GITHUB_MCP_SERVER = "github-mcp-server";
@@ -67,6 +72,9 @@ const PASSED = [
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
 ];
+
+/** How long the runtime gets to list its models before the run goes on without an effort. */
+const LIST_MODELS_WAIT_MS = 15_000;
 
 /** How long the runtime gets to stop by itself before it is killed. */
 const STOP_GRACE_MS = 5_000;
@@ -103,6 +111,8 @@ export interface CopilotSdkClient {
   forceStop(): Promise<void>;
   getStatus(): Promise<{ version: string }>;
   createSession(config: Record<string, unknown>): Promise<CopilotSdkSession>;
+  /** The models the account may use, with the effort levels each takes. */
+  listModels(): Promise<{ id: string; supportedReasoningEfforts?: string[] }[]>;
   readonly rpc: {
     account: {
       getQuota(params: Record<string, never>): Promise<{
@@ -233,6 +243,7 @@ function copilotClientOptions(
 /** The session's options. Every condition that is a setting of the session is here. */
 function copilotSessionOptions(
   session: Pick<SessionOptions, "model" | "system">,
+  effort: Effort | null,
   folders: ReturnType<typeof copilotFolders>,
   tools: CopilotSdkTool[],
   onEvent: (event: CopilotSdkEvent) => void,
@@ -254,16 +265,51 @@ function copilotSessionOptions(
     // Nothing of Sift's asks for permission; anything else that does is refused.
     permissions: { onRequest: () => ({ kind: "reject" }) },
     events: { onEvent },
-    ...(modelProvider
+    ...(effort || modelProvider
       ? {
           inference: {
-            providers: [{ name: MODEL_PROVIDER, ...modelProvider }],
-            defaultProvider: MODEL_PROVIDER,
+            ...(effort ? { reasoningEffort: effort } : {}),
+            ...(modelProvider
+              ? {
+                  providers: [{ name: MODEL_PROVIDER, ...modelProvider }],
+                  defaultProvider: MODEL_PROVIDER,
+                }
+              : {}),
           },
-          github: { capi: { enabled: false } },
         }
       : {}),
+    ...(modelProvider ? { github: { capi: { enabled: false } } } : {}),
   };
+}
+
+/**
+ * The effort to give the model: the one asked for when the runtime lists it
+ * for this model, otherwise none, so that the model's own default applies.
+ * The runtime takes an effort only for a model that supports one, and `auto`
+ * names no model until a call is made. A listing that takes too long, or a
+ * run that is stopped meanwhile, also gives none.
+ */
+export async function copilotEffort(
+  client: Pick<CopilotSdkClient, "listModels">,
+  model: string,
+  effort: Effort,
+  signal: AbortSignal,
+  waitMs: number = LIST_MODELS_WAIT_MS,
+): Promise<Effort | null> {
+  // A signal of this call only: its listener goes with it.
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(waitMs)]);
+  try {
+    stop.throwIfAborted();
+    const stopped = new Promise<never>((_, reject) =>
+      stop.addEventListener("abort", () => reject(stop.reason), { once: true }),
+    );
+    const models = await Promise.race([client.listModels(), stopped]);
+    const found = models.find((one) => one.id === model);
+    return found?.supportedReasoningEfforts?.includes(effort) ? effort : null;
+  } catch {
+    // Not knowing what the model takes is no reason to fail the run.
+    return null;
+  }
 }
 
 function sdkTool(tool: AgentTool, signal: AbortSignal): CopilotSdkTool {
@@ -376,6 +422,8 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
       let client: CopilotSdkClient | null = null;
       let sdkSession: CopilotSdkSession | null = null;
       let model: string | null = null;
+      /** The effort the session was given; null until it starts, or when the model takes none. */
+      let effort: Effort | null = null;
       let roundIndex = 0;
       /** The round in progress: where its events go, and how it ends. */
       let current: {
@@ -447,9 +495,11 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
         // token lasts an hour, longer than a run may.
         client = new loaded.CopilotClient(copilotClientOptions(loaded, folders, token, env));
         await client.start();
+        effort = await copilotEffort(client, session.model, session.effort, signal);
         return (sdkSession = await client.createSession(
           copilotSessionOptions(
             session,
+            effort,
             folders,
             tools.map((tool) => sdkTool(tool, signal)),
             onEvent,
@@ -475,6 +525,7 @@ export function copilotSdkProvider(options: CopilotSdkOptions = {}): AgentProvid
             return {
               sessionId: sdkSession?.sessionId ?? id,
               model: model ?? session.model,
+              effort,
               usage,
               apiUsage: apiUsageSince(before, totals),
               denied: [],

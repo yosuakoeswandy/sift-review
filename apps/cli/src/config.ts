@@ -10,6 +10,9 @@ import { resolve } from "node:path";
 import {
   CLAUDE_API_DEFAULT_MODEL,
   COPILOT_SDK_DEFAULT_MODEL,
+  DEFAULT_EFFORT,
+  EFFORT_LEVELS,
+  isEffort,
   PROVIDER_NAMES,
   type ProviderName,
 } from "@sift/agent";
@@ -43,6 +46,10 @@ const configSchema = z.looseObject({
       provider: z.enum(PROVIDER_NAMES).default("claude"),
       /** Model name passed to the tool; null uses the provider's default model. */
       model: z.string().min(1).nullable().default(null),
+      /** How hard the model thinks: low, medium or high. */
+      effort: z
+        .enum(EFFORT_LEVELS, { error: `must be ${EFFORT_LEVELS.join(", ")}` })
+        .default(DEFAULT_EFFORT),
     })
     .prefault({}),
   triage: z
@@ -107,6 +114,7 @@ export type SettingsOrigin = { source: "file"; configFile: string } | { source: 
 export interface SettingNames {
   provider: string;
   model: string;
+  effort: string;
   autoTriage: string;
   timeoutMinutes: string;
 }
@@ -115,6 +123,7 @@ export interface SettingNames {
 export const FILE_SETTING_KEYS: SettingNames = {
   provider: "agent.provider",
   model: "agent.model",
+  effort: "agent.effort",
   autoTriage: "triage.auto",
   timeoutMinutes: "triage.timeoutMinutes",
 };
@@ -126,6 +135,7 @@ export const FILE_SETTING_NAMES = Object.fromEntries(
 export const ENV_SETTING_NAMES: SettingNames = {
   provider: "SIFT_AGENT_PROVIDER",
   model: "SIFT_AGENT_MODEL",
+  effort: "SIFT_AGENT_EFFORT",
   autoTriage: "SIFT_TRIAGE_AUTO",
   timeoutMinutes: "SIFT_TRIAGE_TIMEOUT_MINUTES",
 };
@@ -243,6 +253,11 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
     name: "SIFT_AGENT_MODEL",
     value: `${CLAUDE_API_DEFAULT_MODEL}; ${COPILOT_SDK_DEFAULT_MODEL} with copilot-sdk`,
     about: "The model each run uses",
+  },
+  {
+    name: "SIFT_AGENT_EFFORT",
+    value: DEFAULT_EFFORT,
+    about: `How hard the model thinks: ${EFFORT_LEVELS.join(", ")}. Left unset for a model that takes none`,
   },
   { name: "SIFT_TRIAGE_AUTO", value: "false", about: "Triage pull requests that request review" },
   { name: "SIFT_TRIAGE_TIMEOUT_MINUTES", value: "20", about: "Time limit of one run" },
@@ -403,6 +418,11 @@ export function serverSettingsFromEnv(
     );
   }
 
+  const effortRaw = read("SIFT_AGENT_EFFORT") ?? DEFAULT_EFFORT;
+  if (!isEffort(effortRaw)) {
+    problems.push(`SIFT_AGENT_EFFORT must be ${EFFORT_LEVELS.join(", ")} (got "${effortRaw}").`);
+  }
+
   let auto = false;
   const autoRaw = read("SIFT_TRIAGE_AUTO");
   if (autoRaw !== undefined) {
@@ -457,7 +477,7 @@ export function serverSettingsFromEnv(
     port,
     openBrowser: false,
     sync: { intervalMinutes: Math.max(interval, 1) },
-    agent: { provider, model },
+    agent: { provider, model, effort: effortRaw },
     triage: { auto, timeoutMinutes },
   });
   return {

@@ -34,6 +34,12 @@ You can **cancel** a run while it waits or works. A cancelled run is not started
 
 When a newer commit arrives while a run works on an older one, the older run is replaced by one for the newer commit.
 
+## Model and effort
+
+Unless you choose otherwise, every run uses Claude Haiku 5.5 at **medium** effort, whichever agent runs it. Effort is how hard the model thinks before it answers: `low` is faster and cheaper, `high` slower and dearer. Change it with `agent.effort` in `config.json`, `--effort` on `sift triage`, or `SIFT_AGENT_EFFORT` on a team server; the Settings page shows the current one.
+
+When a model cannot take an effort level, Sift does not fail the run: the model uses its own default. With Copilot through its SDK this happens with `auto`, and with any model Copilot does not list an effort for. The triage's "Made by" line names the effort a run used, and leaves it out when the model kept its own.
+
 ## When a run fails
 
 The header shows **Triage failed** with the reason, and **Try again**. Common reasons:

@@ -188,6 +188,10 @@ describe("start", () => {
     await expect(start({ dataDir, port: 0 })).rejects.toThrow(
       /config\.json has settings Sift cannot use/,
     );
+    writeFileSync(join(dataDir, "config.json"), JSON.stringify({ agent: { effort: "max" } }));
+    await expect(start({ dataDir, port: 0 })).rejects.toThrow(
+      /agent\.effort: must be low, medium, high/,
+    );
   });
 
   it("says so when the port is taken", async () => {

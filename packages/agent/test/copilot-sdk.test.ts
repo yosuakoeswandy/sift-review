@@ -11,6 +11,7 @@ import packageJson from "../package.json" with { type: "json" };
 import {
   COPILOT_SDK_VERSION,
   copilotCostUsd,
+  copilotEffort,
   copilotSdkProvider,
   fakeCopilot,
   USD_PER_AI_CREDIT,
@@ -80,7 +81,8 @@ function setup(
     readDirs: [],
     writeFile: join(dir, "out.json"),
     commands: [],
-    model: "auto",
+    model: "claude-haiku-5.5",
+    effort: "medium",
     logDir: join(dir, "log"),
     stateDir: join(dir, "state"),
     tools,
@@ -100,7 +102,7 @@ describe("the Copilot SDK provider", () => {
       toolMode: "functions",
       tested: false,
       credential: "login",
-      defaultModel: "auto",
+      defaultModel: "claude-haiku-5.5",
     });
     const organization = copilotSdkProvider({ runToken: () => Promise.resolve("ghs_x") });
     expect(organization.credential).toBe("organization");
@@ -152,7 +154,7 @@ describe("the Copilot SDK provider", () => {
 
     const config = fake.sessions[0] ?? {};
     expect(config).toMatchObject({
-      model: "auto",
+      model: "claude-haiku-5.5",
       // Condition 2: only Sift's functions.
       tools: { availableTools: ["custom:*"] },
       // Condition 3: the GitHub MCP server off.
@@ -166,8 +168,8 @@ describe("the Copilot SDK provider", () => {
       ["read", "never"],
       ["submit", "never"],
     ]);
-    // Copilot's own models, with no endpoint of one's own.
-    expect(config.inference).toBeUndefined();
+    // Copilot's own models, with no endpoint of one's own, at the effort asked for.
+    expect(config.inference).toEqual({ reasoningEffort: "medium" });
     expect(config.github).toBeUndefined();
     const ask = (config.permissions as { onRequest: () => unknown }).onRequest;
     expect(ask()).toEqual({ kind: "reject" });
@@ -178,6 +180,49 @@ describe("the Copilot SDK provider", () => {
     // Condition 7: the working folder is an empty repository of its own.
     expect(readdirSync(join(state, "cwd"))).toEqual([".git"]);
     expect(readFileSync(join(state, "cwd", ".git", "HEAD"), "utf8")).toBe("ref: refs/heads/main\n");
+  });
+
+  describe("effort", () => {
+    const effortOf = (config: Record<string, unknown> | undefined) =>
+      (config?.inference as { reasoningEffort?: string } | undefined)?.reasoningEffort;
+
+    it("gives the model the effort asked for, when the runtime lists it for the model", async () => {
+      const { fake, session } = setup(
+        { rounds: [{ turns: [{ text: "Done." }] }] },
+        {
+          effort: "high",
+        },
+      );
+      const result = await session.send("Triage it.");
+      await session.close?.();
+      expect(effortOf(fake.sessions[0])).toBe("high");
+      expect(result.effort).toBe("high");
+    });
+
+    const cases: [string, Partial<FakeCopilotOptions>, Partial<SessionOptions>][] = [
+      ["auto names no model yet", {}, { model: "auto" }],
+      ["the model takes no effort", { models: [{ id: "claude-haiku-5.5" }] }, {}],
+      [
+        "the model does not take this level",
+        { models: [{ id: "claude-haiku-5.5", supportedReasoningEfforts: ["low"] }] },
+        {},
+      ],
+      ["the runtime could not list its models", { models: { fails: "no models" } }, {}],
+    ];
+    for (const [why, fakeOptions, more] of cases) {
+      it(`leaves the effort to the model when ${why}, and the run goes on`, async () => {
+        const { fake, session } = setup(
+          { rounds: [{ turns: [{ text: "Done." }] }], ...fakeOptions },
+          more,
+        );
+        const result = await session.send("Triage it.");
+        await session.close?.();
+        expect(result.failure).toBeNull();
+        expect(effortOf(fake.sessions[0])).toBeUndefined();
+        expect(fake.sessions[0]?.inference).toBeUndefined();
+        expect(result.effort).toBeNull();
+      });
+    }
   });
 
   it("runs the model's calls through Sift's functions, and the runtime refuses any other tool", async () => {
@@ -218,7 +263,7 @@ describe("the Copilot SDK provider", () => {
     // A refusal of Sift's goes back to the model as a failed call, with its words.
     expect(fake.calls[2]?.result).toBe("No such folder.");
     expect(events.filter((event) => event.type !== "other")).toEqual([
-      { type: "started", model: "auto", sessionId: "fake-session-1" },
+      { type: "started", model: "claude-haiku-5.5", sessionId: "fake-session-1" },
       { type: "tool", name: "read", input: "src/a.ts" },
       { type: "tool", name: "bash", input: '{"command":"cat /etc/passwd"}' },
       { type: "tool", name: "search", input: "../.." },
@@ -336,6 +381,25 @@ describe("the Copilot SDK provider", () => {
     expect(result.usage?.costUsd).toBeCloseTo(0.002 * USD_PER_AI_CREDIT, 12);
     await session.close?.();
     expect(fake.stopped).toBe(1);
+  });
+
+  it("stops a run whose runtime never lists its models", async () => {
+    const controller = new AbortController();
+    const { session } = setup(
+      { rounds: [{ turns: [{ text: "Done." }] }], models: { hangs: true } },
+      { signal: controller.signal },
+    );
+    const pending = session.send("Triage it.");
+    setTimeout(() => controller.abort("time-limit"), 20);
+    const result = await pending;
+    expect(result.failure?.kind).toBe("time-limit");
+    await session.close?.();
+  });
+
+  it("goes on without an effort when the runtime takes too long to list its models", async () => {
+    const hanging = { listModels: () => new Promise<never>(() => undefined) };
+    const signal = new AbortController().signal;
+    expect(await copilotEffort(hanging, "claude-haiku-5.5", "medium", signal, 20)).toBeNull();
   });
 
   it("does not start when the run was stopped before it", async () => {

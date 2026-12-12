@@ -27,7 +27,9 @@ test("opening a pull request shows its run, then its tier", async ({ page }) => 
 
   await page.goto(address(90));
   await page.getByRole("button", { name: "High risk. Show why" }).click();
-  await expect(page.getByText(/^Made by Claude Code, fake-model-1, just now/)).toBeVisible();
+  await expect(
+    page.getByText(/^Made by Claude Code, fake-model-1, medium effort, just now/),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Run again" })).toBeVisible();
 });
 

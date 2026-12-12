@@ -41,7 +41,8 @@ Settings are read from a file when Sift starts. The Settings page shows its path
 | Setting | What it does | Default |
 |---|---|---|
 | `agent.provider` | What writes the triage: `claude` (Claude Code), `copilot` (Copilot CLI), `claude-api` (the Anthropic API with your key) or `copilot-sdk` (Copilot through your token) | `claude` |
-| `agent.model` | Which model to use | The provider's default |
+| `agent.model` | Which model to use | The provider's default: Claude Haiku 5.5 |
+| `agent.effort` | How hard the model thinks: `low`, `medium` or `high`. A model that takes no effort level keeps its own | `medium` |
 | `triage.auto` | Triage every pull request that requests your review, after each inbox refresh | Off |
 | `triage.timeoutMinutes` | Stop a run after this many minutes | 20 |
 | `sync.intervalMinutes` | How often the inbox refreshes from GitHub | 3 |

@@ -71,7 +71,7 @@ beforeEach(() => {
   ];
   fake.github.fullOver = { changedFiles: 11, additions: 107, deletions: 7 };
   fake.github.baseSha = MAIN;
-  config = { ...defaultConfig(), agent: { provider: "claude-api", model: null } };
+  config = { ...defaultConfig(), agent: { provider: "claude-api", model: null, effort: "medium" } };
 });
 
 afterEach(() => {
@@ -398,7 +398,7 @@ describe("a run through the Anthropic API", () => {
   });
 
   it("refuses a model without a price, so that no run goes uncounted", async () => {
-    config = { ...config, agent: { provider: "claude-api", model: "claude-future-9" } };
+    config = { ...config, agent: { ...config.agent, model: "claude-future-9" } };
     const { api, deps } = setup([done]);
     const outcome = await runTriage(deps, request);
     expect(outcome.status).toBe("failed");

@@ -84,8 +84,10 @@ function MadeBy({ pr, state }: { pr: PrDetail; state: TriageState }) {
   const disabled = useTriageDisabled();
   const actions = useTriageActions(pr);
   if (!pr.triage) return null;
-  const { provider, model, createdAt } = pr.triage;
-  const who = [provider && PROVIDER_LABELS[provider], model].filter(Boolean).join(", ");
+  const { provider, model, effort, createdAt } = pr.triage;
+  const who = [provider && PROVIDER_LABELS[provider], model, effort && `${effort} effort`]
+    .filter(Boolean)
+    .join(", ");
   const again = !disabled && triageAction(state) === "again";
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t pt-2.5 text-xs text-muted-foreground">

@@ -26,6 +26,7 @@ import {
   type AgentProvider,
   type AgentTool,
   type AllowedCommand,
+  type Effort,
   type ProviderName,
   type RoundResult,
   type ToolServer,
@@ -93,7 +94,14 @@ export interface TriageDeps {
 
 export type Progress =
   | { phase: "reading" }
-  | { phase: "preparing"; runId: number; headSha: string; provider: string; model: string }
+  | {
+      phase: "preparing";
+      runId: number;
+      headSha: string;
+      provider: string;
+      model: string;
+      effort: Effort;
+    }
   | { phase: "analysing"; round: number; startedAt: number }
   | { phase: "checking"; round: number }
   | { phase: "repairing"; round: number; problems: number; startedAt: number }
@@ -104,6 +112,7 @@ export type Progress =
 export interface TriageRequest extends TriageTarget {
   provider?: ProviderName;
   model?: string;
+  effort?: Effort;
   /** A queued row to run instead of a new one. */
   runId?: number;
   /** Stops the run; its folder is cleaned up as after any other end. */
@@ -124,6 +133,8 @@ interface Common {
   durationMs: number;
   repairRounds: number;
   model: string | null;
+  /** The effort the model was given; null when the provider left the model's own default. */
+  effort: Effort | null;
   usage: Usage | null;
   notes: string[];
 }
@@ -207,6 +218,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   const providerName = request.provider ?? config.agent.provider;
   const agent = (deps.providers ?? realProvider)(providerName);
   const model = request.model ?? config.agent.model ?? agent.defaultModel;
+  const effort = request.effort ?? config.agent.effort;
   const timeLimitMs = config.triage.timeoutMinutes * 60_000;
   const names = deps.names ?? FILE_SETTING_NAMES;
 
@@ -223,6 +235,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     durationMs: 0,
     repairRounds: 0,
     model: null,
+    effort,
     usage: null,
     notes: [],
     headSha: null,
@@ -236,6 +249,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   };
   const runFields = () => ({
     model: state.model ?? model,
+    effort: state.effort,
     repairRounds: state.repairRounds,
     usage: state.usage ? ({ ...state.usage } as Record<string, unknown>) : null,
     notes: state.notes,
@@ -315,6 +329,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
           requestedBy: login,
           provider: providerName,
           model,
+          effort,
           startedAt: now(),
         })
         .returning({ id: triageRuns.id })
@@ -345,12 +360,12 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
         };
       }
       db.update(triageRuns)
-        .set({ status: "running", startedAt: now(), provider: providerName, model })
+        .set({ status: "running", startedAt: now(), provider: providerName, model, effort })
         .where(eq(triageRuns.id, state.runId))
         .run();
     }
     const runId = state.runId;
-    progress({ phase: "preparing", runId, headSha, provider: agent.label, model });
+    progress({ phase: "preparing", runId, headSha, provider: agent.label, model, effort });
 
     if (!agent.tested) {
       const text = `The ${agent.label} provider has never been tested against the real tool. Expect it to fail; Sift's README says how to help test it.`;
@@ -612,6 +627,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       ...(functions ?? {}),
       commands,
       model,
+      effort,
       logDir: dirs.log,
       stateDir: join(runDir, "state"),
       signal,
@@ -636,6 +652,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       timings.agent ??= 0;
       const result: RoundResult = await session.send(text);
       state.model ??= result.model;
+      state.effort = result.effort;
       // Claude Code reports the session's totals after each round.
       state.usage = result.usage ?? state.usage;
       // What the model's API itself reported is added up over the rounds.

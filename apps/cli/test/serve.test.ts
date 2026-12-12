@@ -26,7 +26,7 @@ import {
 } from "@sift/agent";
 import type { SettingsResponse, TriageState } from "@sift/api-types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ConfigError, serverSettingsFromEnv } from "../src/config.ts";
+import { ConfigError, SERVER_VARIABLES, serverSettingsFromEnv } from "../src/config.ts";
 import { serve, type ServeOptions } from "../src/serve.ts";
 import type { Running } from "../src/start.ts";
 import { fileRemote, HEAD, MAIN, sampleSource, sampleTriage } from "./fake-agent.ts";
@@ -82,7 +82,7 @@ describe("settings from the environment", () => {
       port: 7438,
       openBrowser: false,
       sync: { intervalMinutes: 3 },
-      agent: { provider: "claude-api", model: null },
+      agent: { provider: "claude-api", model: null, effort: "medium" },
       triage: { auto: false, timeoutMinutes: 20 },
     });
   });
@@ -103,6 +103,7 @@ describe("settings from the environment", () => {
       SIFT_PUBLIC_URL: "https://sift.example.com",
       SIFT_AGENT_PROVIDER: "claude-api",
       SIFT_AGENT_MODEL: "claude-opus-5-5",
+      SIFT_AGENT_EFFORT: "high",
       SIFT_TRIAGE_AUTO: "true",
       SIFT_TRIAGE_TIMEOUT_MINUTES: "45",
       SIFT_SYNC_INTERVAL_MINUTES: "0",
@@ -115,7 +116,7 @@ describe("settings from the environment", () => {
     expect(settings.publicUrl.origin).toBe("https://sift.example.com");
     expect(settings.config).toMatchObject({
       port: 8080,
-      agent: { model: "claude-opus-5-5" },
+      agent: { model: "claude-opus-5-5", effort: "high" },
       triage: { auto: true, timeoutMinutes: 45 },
     });
     // A key pasted with its line breaks written as \n.
@@ -199,6 +200,12 @@ describe("settings from the environment", () => {
     }
   });
 
+  it("lists the effort, with its default, in sift serve --help", () => {
+    const effort = SERVER_VARIABLES.find((variable) => variable.name === "SIFT_AGENT_EFFORT");
+    expect(effort).toMatchObject({ value: "medium" });
+    expect(effort?.about).toContain("low, medium, high");
+  });
+
   it("names the variable of each wrong or missing setting, in one sentence", () => {
     const cases: [Record<string, string>, string][] = [
       [{ SIFT_DATA_DIR: "" }, "SIFT_DATA_DIR is not set"],
@@ -215,6 +222,8 @@ describe("settings from the environment", () => {
       [{ SIFT_AGENT_PROVIDER: "constructor" }, "SIFT_AGENT_PROVIDER must be claude-api"],
       [{ SIFT_AGENT_PROVIDER: "toString" }, "SIFT_AGENT_PROVIDER must be claude-api"],
       [{ SIFT_AGENT_MODEL: "two words" }, "SIFT_AGENT_MODEL must be a model name"],
+      [{ SIFT_AGENT_EFFORT: "max" }, 'SIFT_AGENT_EFFORT must be low, medium, high (got "max")'],
+      [{ SIFT_AGENT_EFFORT: "Medium" }, "SIFT_AGENT_EFFORT must be low, medium, high"],
       [{ SIFT_TRIAGE_AUTO: "maybe" }, "SIFT_TRIAGE_AUTO must be true or false"],
       [{ SIFT_TRIAGE_TIMEOUT_MINUTES: "0" }, "SIFT_TRIAGE_TIMEOUT_MINUTES must be a number"],
       [{ SIFT_SYNC_INTERVAL_MINUTES: "often" }, "SIFT_SYNC_INTERVAL_MINUTES must be a number"],
@@ -576,7 +585,8 @@ describe("sift serve", () => {
       providerLabel: "GitHub Copilot SDK",
       providerTested: false,
       credential: "organization",
-      model: "auto",
+      model: "claude-haiku-5.5",
+      effort: "medium",
       agentTool: false,
       check: { ok: true, account: "Each repository's organization, through Sift's GitHub App" },
     });
@@ -603,7 +613,8 @@ describe("sift serve", () => {
     const events = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(events.find((line) => line.event === "sift.started")).toMatchObject({
       provider: "copilot-sdk",
-      model: "auto",
+      model: "claude-haiku-5.5",
+      effort: "medium",
       credential: "organization",
     });
   });

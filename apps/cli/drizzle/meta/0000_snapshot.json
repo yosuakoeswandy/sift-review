@@ -1049,6 +1049,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "effort": {
+          "name": "effort",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "skill_version": {
           "name": "skill_version",
           "type": "text",

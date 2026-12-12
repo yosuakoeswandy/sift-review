@@ -122,6 +122,7 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     data: running.paths.dataDir,
     provider: sample ? null : running.config.agent.provider,
     model: agent ? (running.config.agent.model ?? agent.defaultModel) : null,
+    effort: agent ? running.config.agent.effort : null,
     credential: agent?.credential ?? null,
     signIn: !sample,
     limitRunsPerDay: sample ? null : settings.limits.runsPerDay,
