@@ -245,6 +245,7 @@ function AddComment({
   side,
   line,
   onAdd,
+  onDrag,
   unavailable,
 }: {
   side: DiffSide;
@@ -261,25 +262,36 @@ function AddComment({
     const box = button.current?.closest("[role=region]");
     const extend = event.shiftKey;
     event.preventDefault();
+    // The line the drag has reached: the last line of this side that the pointer
+    // was on, and the line it started on once the pointer is outside the box.
+    let reached = number;
+    const reach = (pointer: PointerEvent): number => {
+      // Not every browser engine places points (a test's does not).
+      const under = document.elementFromPoint?.(pointer.clientX, pointer.clientY);
+      if (under?.closest("[role=region]") !== box) return (reached = number);
+      const row = under?.closest<HTMLElement>("[data-comment-line]");
+      if (row?.dataset.commentSide === side) reached = Number(row.dataset.commentLine);
+      return reached;
+    };
+    // The lines the comment would be on show as chosen while the pointer is down.
+    const move = (at: PointerEvent) => onDrag?.(side, number, reach(at));
     // A pointer the browser takes back (a touch that scrolls) adds nothing.
     const stop = () => {
+      window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", stop);
+      document.documentElement.style.removeProperty("cursor");
+      onDrag?.(side, number, null);
     };
     const end = (up: PointerEvent) => {
       stop();
-      // Not every browser engine places points (a test's does not).
-      const row = document
-        .elementFromPoint?.(up.clientX, up.clientY)
-        ?.closest<HTMLElement>("[data-comment-line]");
-      const to = Number(row?.dataset.commentLine);
-      const sameBox = row?.closest("[role=region]") === box;
-      if (row && sameBox && row.dataset.commentSide === side && to !== number) {
-        onAdd(side, to, { from: number, extend: false });
-      } else {
-        onAdd(side, number, { from: null, extend });
-      }
+      const to = reach(up);
+      if (to !== number) onAdd(side, to, { from: number, extend: false });
+      else onAdd(side, number, { from: null, extend });
     };
+    onDrag?.(side, number, number);
+    document.documentElement.style.setProperty("cursor", "row-resize");
+    window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", stop);
   };

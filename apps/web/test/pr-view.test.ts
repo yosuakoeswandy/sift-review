@@ -218,40 +218,22 @@ describe("decisions", () => {
     answerViews(prOf({ triage: triageOf(undefined, { responses }) }), viewer);
   const each = (answers: ReadonlyMap<string, AnswerView>) => [...answers.values()];
 
-  it("for a reviewer: the source decides the author line, and they can respond", () => {
+  it("for a reviewer: they can respond", () => {
     const views = states("dnovak");
-    expect(each(views).map((v) => v.author.kind)).toEqual([
-      "stated",
-      "not-stated",
-      "not-stated",
-      "stated",
-      "not-stated",
-      "stated",
-    ]);
     expect(each(views).map((v) => v.reviewer?.response?.answer)).toEqual(["agree", ...Array(5)]);
     expect(answeredCount(views)).toBe(1);
   });
 
-  it("for the author: no reviewer line, and what the description lacks is theirs to confirm", () => {
+  it("for the author: no reviewer line", () => {
     const confirmed = answer({ decisionId: "d2", role: "author", answer: "confirmed-intended" });
     const views = states("Mira-K", [confirmed]);
-    expect(each(views).map((v) => v.author.kind)).toEqual([
-      "stated",
-      "confirmed",
-      "unconfirmed",
-      "stated",
-      "unconfirmed",
-      "stated",
-    ]);
     expect(each(views).every((v) => v.reviewer === null)).toBe(true);
-    // As the inbox counts: three stated and one confirmed.
+    // As the inbox counts: three stated in the description and one answered.
     expect(answeredCount(views)).toBe(4);
   });
 
   it("offer nothing while it is not known who looks", () => {
-    expect(
-      each(states(null)).every((v) => v.reviewer === null && v.author.kind !== "unconfirmed"),
-    ).toBe(true);
+    expect(each(states(null)).every((v) => v.reviewer === null)).toBe(true);
   });
 
   it("have one part of the bar each", () => {

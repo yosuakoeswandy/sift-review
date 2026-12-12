@@ -22,6 +22,7 @@ The validator enforces what keeps decisions placeable and unambiguous:
 
 - **Keyed to the triage.** Answers belong to one stored triage. A new triage, of a new head or the same one, starts with none; old rows stay, which is why `triage_id` is not a foreign key. Decision ids are only unique within one triage, so carrying answers across would attach them to different choices.
 - **Who answers what is checked on the server,** not only in the page: the pull request's author may confirm a decision with `askOf: author`; everyone else may agree or discuss.
+- **The page offers the reviewer's answers only.** A card shows neither the decision's `source` nor a line for the author, and has no control for `confirmed-intended`. The server still accepts and counts that answer.
 - **Discuss writes to GitHub.** It posts a review comment on the primary anchor of the current head, quoting the title, and stores the thread's id with the answer. It needs a triage of the current head, because the anchor's line numbers mean nothing on another diff. Withdrawing the answer deletes the row, not the thread.
 - **Agree and confirm stay in Sift.** They are not written to GitHub.
 

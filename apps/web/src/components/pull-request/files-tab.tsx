@@ -3,7 +3,7 @@
 import { ATTENTION_LABELS, ATTENTION_LEVELS } from "@sift/schema";
 import type { Attention, PrDetail, PrDiff, ReviewThread, Triage } from "@sift/api-types";
 import { getRouteApi } from "@tanstack/react-router";
-import { ChevronsDownUp, FileText, PanelLeft, Route, Search } from "lucide-react";
+import { ChevronsDownUp, Eye, EyeOff, FileText, PanelLeft, Route, Search } from "lucide-react";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { Notice } from "@/components/problem";
 import { ThreadList } from "@/components/pull-request/comment";
@@ -42,6 +42,7 @@ const route = getRouteApi("/$owner/$repo/pull/$number");
 
 const NO_DECISIONS: readonly DecisionView[] = [];
 const NO_THREADS: readonly ReviewThread[] = [];
+const NO_LEVELS: ReadonlySet<Attention> = new Set();
 
 export function FilesTab({ pr, params }: { pr: PrDetail; params: PrParams }) {
   const search = route.useSearch();
@@ -396,6 +397,38 @@ function ByFile({
     [],
   );
   const [skimCollapsed, setSkimCollapsed] = useState(false);
+  // The attention levels whose files the person took out of the list and the tree.
+  const [hiddenLevels, setHiddenLevels] = useState(NO_LEVELS);
+  const toggleLevel = (attention: Attention) =>
+    setHiddenLevels((current) => {
+      const next = new Set(current);
+      if (!next.delete(attention)) next.add(attention);
+      return next;
+    });
+  // Going to a place in a hidden file shows its level again.
+  const showLevelOf = useCallback(
+    (index: number) => {
+      const attention = views[index]?.attention;
+      if (!attention) return;
+      setHiddenLevels((current) => {
+        if (!current.has(attention)) return current;
+        const next = new Set(current);
+        next.delete(attention);
+        return next;
+      });
+    },
+    [views],
+  );
+  // Without a triage there are no levels to hide by.
+  const hidden = triage ? hiddenLevels : NO_LEVELS;
+  const isShown = useCallback(
+    (view: (typeof views)[number]) => view.attention === null || !hidden.has(view.attention),
+    [hidden],
+  );
+  const shownViews = useMemo(
+    () => (hidden.size === 0 ? views : views.filter(isShown)),
+    [views, hidden, isShown],
+  );
   // Ticking a file closes it, as on GitHub; unticking opens it again. GitHub
   // keeps the mark for the current head, so another commit's diff cannot set it.
   const onViewed = useMemo(
@@ -430,6 +463,7 @@ function ByFile({
     const place = parseFilesHash(arrivedAt);
     const index = place && indexes.get(place.path);
     if (!place || index === null || index === undefined) return;
+    showLevelOf(index);
     setOpen(place.path, true);
     const file = fileId(index);
     jumpTo({
@@ -445,26 +479,21 @@ function ByFile({
       const card = cards[position];
       const index = card && indexes.get(card.path);
       if (card === undefined || index === undefined) return;
+      showLevelOf(index);
       setOpen(card.path, true);
       const id = decisionId(index, card.decisionId);
       jumpTo({ ids: [id], block: "center", focus: id });
     },
-    [cards, indexes, setOpen, jumpTo],
+    [cards, indexes, setOpen, jumpTo, showLevelOf],
   );
-  const goToFirst = (attention: Attention) => {
-    const index = views.findIndex((view) => view.attention === attention);
-    const path = views[index]?.file.path;
-    if (path === undefined) return;
-    if (!(skimCollapsed && attention === "skim-or-skip")) setOpen(path, true);
-    jumpTo({ ids: [fileId(index)], block: "start", focus: fileId(index) });
-  };
 
   return (
     <>
       {triage && (
         <AttentionBar
           counts={attentionCounts(triage)}
-          onPick={goToFirst}
+          hidden={hidden}
+          onToggle={toggleLevel}
           skimCollapsed={skimCollapsed}
           onCollapseSkim={collapseSkim}
         />
@@ -472,7 +501,7 @@ function ByFile({
       <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
         {tree && (
           <FileTree
-            views={views}
+            views={shownViews}
             filter={filter}
             viewed={viewed}
             params={stableParams}
@@ -480,29 +509,36 @@ function ByFile({
           />
         )}
         <div className="flex min-w-0 flex-[999_1_min(560px,100%)] flex-col gap-4">
-          {views.map((view, index) => (
-            <FileCard
-              key={view.file.path}
-              view={view}
-              index={index}
-              open={
-                openByHand.get(view.file.path) ??
-                (fileStartsOpen(view.file) && !viewed.has(view.file.path))
-              }
-              onOpen={setOpen}
-              layout={layout}
-              target={target?.path === view.file.path ? target : null}
-              viewed={viewed.has(view.file.path)}
-              onViewed={onViewed}
-              viewedError={viewedErrors.get(view.file.path) ?? null}
-              cards={cardPositions}
-              onCard={goToCard}
-              params={stableParams}
-              diff={choice}
-              commentable={shown.threads}
-              base={pr.url}
-            />
-          ))}
+          {shownViews.length === 0 && views.length > 0 && (
+            <p className="m-0 rounded-lg border bg-card px-3 py-2 text-[13px] text-muted-foreground">
+              Every file is hidden. Press an attention level above to show its files again.
+            </p>
+          )}
+          {views.map((view, index) =>
+            !isShown(view) ? null : (
+              <FileCard
+                key={view.file.path}
+                view={view}
+                index={index}
+                open={
+                  openByHand.get(view.file.path) ??
+                  (fileStartsOpen(view.file) && !viewed.has(view.file.path))
+                }
+                onOpen={setOpen}
+                layout={layout}
+                target={target?.path === view.file.path ? target : null}
+                viewed={viewed.has(view.file.path)}
+                onViewed={onViewed}
+                viewedError={viewedErrors.get(view.file.path) ?? null}
+                cards={cardPositions}
+                onCard={goToCard}
+                params={stableParams}
+                diff={choice}
+                commentable={shown.threads}
+                base={pr.url}
+              />
+            ),
+          )}
           <ThreadList
             title="Threads on files that are not in this diff"
             threads={elsewhere}
@@ -517,12 +553,15 @@ function ByFile({
 
 function AttentionBar({
   counts,
-  onPick,
+  hidden,
+  onToggle,
   skimCollapsed,
   onCollapseSkim,
 }: {
   counts: Record<Attention, number>;
-  onPick: (attention: Attention) => void;
+  /** The levels whose files are not shown. */
+  hidden: ReadonlySet<Attention>;
+  onToggle: (attention: Attention) => void;
   skimCollapsed: boolean;
   onCollapseSkim: (collapse: boolean) => void;
 }) {
@@ -536,18 +575,29 @@ function AttentionBar({
       {ATTENTION_LEVELS.map((attention) => {
         const label = ATTENTION_LABELS[attention];
         const count = counts[attention];
+        const shown = !hidden.has(attention);
+        const Icon = shown ? Eye : EyeOff;
         return (
           <button
             key={attention}
             type="button"
             disabled={count === 0}
-            aria-label={`${label}: ${plural(count, "file")}${count > 0 ? ". Jump to the first one" : ""}`}
-            title={count > 0 ? `Jump to the first ${label} file` : `No ${label} files`}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border bg-background pr-2 pl-1 hover:bg-muted disabled:cursor-default disabled:opacity-60"
-            onClick={() => onPick(attention)}
+            aria-pressed={shown}
+            aria-label={`${label}: ${plural(count, "file")}${count > 0 ? (shown ? ", shown" : ", hidden") : ""}`}
+            title={
+              count === 0 ? `No ${label} files` : `${shown ? "Hide" : "Show"} the ${label} files`
+            }
+            className={cn(
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border bg-background pr-2 pl-1 hover:bg-muted disabled:cursor-default disabled:opacity-60",
+              !shown && "border-dashed text-muted-foreground",
+            )}
+            onClick={() => onToggle(attention)}
           >
-            <AttentionLabel attention={attention} />
+            <span className={cn(!shown && "line-through opacity-60")}>
+              <AttentionLabel attention={attention} />
+            </span>
             <span className="font-semibold tabular-nums">{count}</span>
+            {count > 0 && <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />}
           </button>
         );
       })}
@@ -555,7 +605,7 @@ function AttentionBar({
       <button
         type="button"
         aria-pressed={skimCollapsed}
-        disabled={counts["skim-or-skip"] === 0}
+        disabled={counts["skim-or-skip"] === 0 || hidden.has("skim-or-skip")}
         className={cn(
           "inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-[12.5px] font-medium hover:bg-muted disabled:cursor-default disabled:opacity-60",
           skimCollapsed && "border-ring bg-muted",

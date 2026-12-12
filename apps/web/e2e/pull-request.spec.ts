@@ -348,7 +348,7 @@ test("next and previous move through the cards, and open what is closed", async 
   await expect(page.locator("[data-decision]:focus")).toHaveAttribute("data-decision", "d1");
 });
 
-test("the tree and the attention bar go to files", async ({ page }) => {
+test("the tree goes to files, and the attention bar hides and shows them", async ({ page }) => {
   await page.goto(address(88, "?tab=files&view=files"));
   const tree = page.getByRole("navigation", { name: "Changed files" });
   const link = tree.getByRole("link", { name: /^totals\.ts/ });
@@ -358,8 +358,32 @@ test("the tree and the attention bar go to files", async ({ page }) => {
     await expect(page.locator('[data-file="src/orders/totals.ts"]')).toBeInViewport();
     await page.evaluate(() => window.scrollTo(0, 0));
   }
-  await page.getByRole("button", { name: /^Must read: / }).click();
-  await expect(page.locator('[data-file="src/invoices/renderInvoice.ts"]')).toBeInViewport();
+  const files = page.locator("[data-file]");
+  const mustRead = page.getByRole("button", { name: /^Must read: / });
+  await expect(mustRead).toHaveAttribute("aria-pressed", "true");
+  await mustRead.click();
+  await expect(mustRead).toHaveAttribute("aria-pressed", "false");
+  await expect(files).toHaveCount(9);
+  await expect(page.locator('[data-file="src/orders/totals.ts"]')).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  // A place in a hidden file shows its level again.
+  await page.evaluate(() => (location.hash = "#R55:src/orders/totals.ts"));
+  await expect(page.locator('[data-file="src/orders/totals.ts"]')).toBeInViewport();
+  await expect(mustRead).toHaveAttribute("aria-pressed", "true");
+  await expect(files).toHaveCount(11);
+});
+
+test("a file's reason shows while the pointer is on its path", async ({ page }) => {
+  await page.goto(address(88, "?tab=files&view=files"));
+  const file = page.locator('[data-file="src/orders/totals.ts"]');
+  const reason = page.locator("[data-reason]");
+  await expect(reason).toHaveCount(0);
+  await file.getByRole("heading", { level: 2 }).hover();
+  await expect(reason).toBeVisible();
+  await expect(reason).toContainText(/^Must read\. \S/);
+  // Away in steps, as a hand moves: the pointer may go from the path onto the reason.
+  await page.mouse.move(0, 0, { steps: 10 });
+  await expect(reason).toHaveCount(0);
 });
 
 /** Open every closed file or slice: large and deleted files start closed. */

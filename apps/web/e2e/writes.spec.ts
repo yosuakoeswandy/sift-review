@@ -89,7 +89,11 @@ test("two comments added to a review are submitted with an approval", async ({ p
   const to = totals.locator('[data-comment-line="40"][data-comment-side="RIGHT"]');
   await from.hover();
   await page.mouse.down();
+  // The lines show as chosen while the button is held, before any form is open.
+  await expect(totals.locator("[data-selected]")).toHaveCount(1);
   await to.hover();
+  await expect(totals.locator("[data-selected]")).toHaveCount(4);
+  await expect(totals.getByRole("textbox")).toHaveCount(0);
   await page.mouse.up();
   const range = totals.getByRole("group", { name: "src/orders/totals.ts, lines 37–40" });
   await expect(totals.locator("[data-selected]")).toHaveCount(4);

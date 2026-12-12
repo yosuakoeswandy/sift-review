@@ -336,7 +336,7 @@ Decisions that every write follows:
 - **New comments and replies go over REST,** because GraphQL's thread mutations put them in a pending review, and GitHub allows one pending review per person and pull request. A pending review the person started on github.com is never touched; Sift says so and links to it.
 - **A review is one request,** so a failure leaves nothing half-sent on GitHub.
 - **Answers and viewed steps belong to one triage.** A new triage, of a new head or of the same one, starts with none; the old rows stay.
-- **Who answers what is checked by the server.** The author confirms decisions found in the code; anyone else agrees or discusses.
+- **Who answers what is checked by the server.** The author confirms decisions found in the code; anyone else agrees or discusses. The page offers only Agree and Discuss; it has no control for the author's confirmation.
 - **Every write** is refused when a page of another website sends it, and a write that fails puts the control back as it was, with the reason.
 - **Permissions:** locally the token needs `repo` (`public_repo` for public repositories) or, for a fine-grained token, Pull requests: read and write. On a server the App's permissions decide (section 13), and a refusal names them.
 

@@ -155,15 +155,6 @@ export interface AnchorView {
   lines: DiffLine[];
 }
 
-export type AuthorState =
-  /** "Stated in the description". */
-  | { kind: "stated" }
-  /** "Not stated in the description": found in the code, and the person is not the author. */
-  | { kind: "not-stated" }
-  /** The person is the author and has not answered. */
-  | { kind: "unconfirmed" }
-  | { kind: "confirmed"; response: DecisionResponse };
-
 /**
  * A decision as the triage has it. Answers are apart, in `AnswerView`, so that
  * answering one does not make the files and slices that hold its card anew.
@@ -178,7 +169,6 @@ export interface DecisionView {
 
 /** Where a decision stands with the person running Sift. */
 export interface AnswerView {
-  author: AuthorState;
   /** Null when the person is the author, who does not review. */
   reviewer: { response: DecisionResponse | null } | null;
   /** Whether the person has dealt with it, counted as the inbox counts. */
@@ -224,17 +214,9 @@ export function answerViews(
   const author = isAuthor(pr, viewer);
   for (const decision of pr.triage.triage.decisions) {
     const mine = responses.filter((response) => response.decisionId === decision.id);
-    const asAuthor = mine.find((response) => response.role === "author");
     const asReviewer = mine.find((response) => response.role === "reviewer") ?? null;
     const stated = decision.source === "description";
     out.set(decision.id, {
-      author: stated
-        ? { kind: "stated" }
-        : !author
-          ? { kind: "not-stated" }
-          : asAuthor
-            ? { kind: "confirmed", response: asAuthor }
-            : { kind: "unconfirmed" },
       reviewer: author || viewer === null ? null : { response: asReviewer },
       answered: mine.length > 0 || (author && stated),
     });

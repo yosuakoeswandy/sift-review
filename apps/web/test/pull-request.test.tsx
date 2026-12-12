@@ -350,6 +350,51 @@ describe("Files changed", () => {
     expect(screen.queryByRole("group", { name: "Files by attention" })).toBeNull();
   });
 
+  it("hides and shows the files of an attention level, in the list and the tree", async () => {
+    await files(prOf());
+    const bar = within(screen.getByRole("group", { name: "Files by attention" }));
+    const tree = () => within(screen.getByRole("navigation", { name: "Changed files" }));
+    const skim = () => bar.getByRole<HTMLButtonElement>("button", { name: /^Skim\/skip: / });
+    const before = all('[data-attention="skim-or-skip"]');
+    expect(before).toBeGreaterThan(0);
+    expect([skim().getAttribute("aria-pressed"), skim().title]).toEqual([
+      "true",
+      "Hide the Skim/skip files",
+    ]);
+    await userEvent.click(skim());
+    expect([skim().getAttribute("aria-pressed"), skim().title]).toEqual([
+      "false",
+      "Show the Skim/skip files",
+    ]);
+    expect(skim().getAttribute("aria-label")).toMatch(/, hidden$/);
+    expect(all('[data-attention="skim-or-skip"]')).toBe(0);
+    expect(all("[data-file]")).toBe(8);
+    expect(tree().queryByRole("link", { name: /^pricing\.md/ })).toBeNull();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Collapse skim/skip" }).disabled,
+    ).toBe(true);
+
+    for (const name of [/^Must read: /, /^Worth a look: /]) {
+      await userEvent.click(bar.getByRole("button", { name }));
+    }
+    expect(all("[data-file]")).toBe(0);
+    screen.getByText(/^Every file is hidden\./);
+
+    await userEvent.click(skim());
+    expect(all("[data-file]")).toBe(3);
+    expect(all('[data-attention="skim-or-skip"]')).toBe(before);
+  });
+
+  it("keeps a file's reason out of sight, for the pointer on its path", async () => {
+    await files(prOf());
+    const reason = sampleTriage().files.find((one) => one.path === "src/orders/totals.ts")?.reason;
+    if (!reason) throw new Error("not in the sample");
+    const said = [...document.querySelectorAll('[data-file="src/orders/totals.ts"] p')].filter(
+      (one) => one.textContent === reason,
+    );
+    expect(said.map((one) => one.className)).toEqual(["sr-only"]);
+  });
+
   it("with a triage without a walkthrough keeps the annotations", async () => {
     const { walkthrough: _none, ...triage } = sampleTriage();
     await files(prOf({ triage: triageOf(triage) }));
@@ -466,8 +511,11 @@ describe("a decision card", () => {
   it("has its tags, its anchors and the reviewer's controls", async () => {
     await open(prOf({ triage: triageOf(undefined, { responses: [answer()] }) }));
     const card = within(await screen.findByRole("article", { name: /^Decision 1 of 6/ }));
-    for (const tag of ["Product", "High impact", "Stated by author"]) card.getByText(tag);
-    card.getByText("Stated in the description");
+    for (const tag of ["Product", "High impact"]) card.getByText(tag);
+    // Where the decision came from is not on the card, and the author has no line.
+    for (const gone of [/Stated/, /Found in code/]) expect(screen.queryByText(gone)).toBeNull();
+    expect(screen.queryByRole("group", { name: "Author response" })).toBeNull();
+    card.getByRole("group", { name: "Reviewer response" });
     card.getByText("You agreed");
     const agree = card.getByRole<HTMLButtonElement>("button", { name: "Agree" });
     expect([agree.getAttribute("aria-pressed"), agree.disabled]).toEqual(["true", false]);
@@ -486,13 +534,9 @@ describe("a decision card", () => {
     card.getByText(/const freeShippingGapCents/);
     await userEvent.click(card.getByRole("button", { name: "Hide line 55 of totals.ts" }));
     expect(card.queryByText(/const freeShippingGapCents/)).toBeNull();
-
-    const second = within(screen.getByRole("article", { name: /^Decision 2 of 6/ }));
-    second.getByText("Found in code");
-    second.getByText("Not stated in the description");
   });
 
-  it("gives the author something to confirm and nothing to review", async () => {
+  it("gives the author nothing to answer", async () => {
     const responses = [
       answer({
         decisionId: "d2",
@@ -503,14 +547,10 @@ describe("a decision card", () => {
     ];
     await open(prOf({ triage: triageOf(undefined, { responses }) }), "mira-k");
     await screen.findByRole("button", { name: /^Decisions 4 of 6 answered/ });
-    expect(screen.queryByRole("button", { name: "Agree" })).toBeNull();
-    const card = (n: number) =>
-      within(screen.getByRole("article", { name: new RegExp(`^Decision ${n} of 6`) }));
-    card(2).getByText("Confirmed intended");
-    expect(
-      card(3).getByRole<HTMLButtonElement>("button", { name: "Confirm intended" }).disabled,
-    ).toBe(false);
-    card(2).getByRole("button", { name: "Undo" });
+    for (const name of ["Agree", "Discuss", "Confirm intended", "Undo"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.queryByRole("group", { name: /response$/ })).toBeNull();
   });
 
   it("calls its handlers when it has them", async () => {
@@ -520,31 +560,28 @@ describe("a decision card", () => {
         handlers={{
           onAgree: () => called.push("agree"),
           onDiscuss: () => called.push("discuss"),
-          onConfirm: () => called.push("confirm"),
         }}
       />,
     );
-    for (const name of ["Agree", "Discuss", "Confirm intended"]) {
+    for (const name of ["Agree", "Discuss"]) {
       const button = screen.getByRole<HTMLButtonElement>("button", { name });
       expect(button.disabled).toBe(false);
       await userEvent.click(button);
     }
-    expect(called).toEqual(["agree", "discuss", "confirm"]);
+    expect(called).toEqual(["agree", "discuss"]);
   });
 
   it("disables a control without a handler, and says why", () => {
     render(<ActionsForTest handlers={{ onAgree: () => undefined }} />);
-    for (const name of ["Discuss", "Confirm intended"]) {
-      const button = screen.getByRole<HTMLButtonElement>("button", { name });
-      expect([button.disabled, button.title]).toEqual([true, "Not available in Sift yet"]);
-    }
+    const discuss = screen.getByRole<HTMLButtonElement>("button", { name: "Discuss" });
+    expect([discuss.disabled, discuss.title]).toEqual([true, "Not available in Sift yet"]);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Agree" }).disabled).toBe(false);
   });
 
   it("waits while a change is on its way, and says why one failed", () => {
-    const handlers = { onAgree: () => undefined, onConfirm: () => undefined };
+    const handlers = { onAgree: () => undefined, onDiscuss: () => undefined };
     render(<ActionsForTest handlers={handlers} busy error="GitHub could not be reached." />);
-    for (const name of ["Agree", "Confirm intended"]) {
+    for (const name of ["Agree", "Discuss"]) {
       const button = screen.getByRole<HTMLButtonElement>("button", { name });
       expect([button.disabled, button.title]).toEqual([true, ""]);
     }
@@ -650,27 +687,6 @@ describe("what the person changes", () => {
     );
     expect(agree.getAttribute("aria-pressed")).toBe("false");
     screen.getByRole("button", { name: /^Decisions 0 of 6 answered/ });
-  });
-
-  it("confirms as the author, and undoes it", async () => {
-    const sent: unknown[] = [];
-    await open(prOf(), "mira-k", "", (_path, body) => {
-      sent.push(body);
-      const confirmed = (body as { answer: string | null }).answer !== null;
-      const responses = confirmed
-        ? [answer({ decisionId: "d2", role: "author", answer: "confirmed-intended" })]
-        : [];
-      return Response.json({ responses });
-    });
-    const card = within(await screen.findByRole("article", { name: /^Decision 2 of 6/ }));
-    await userEvent.click(card.getByRole("button", { name: "Confirm intended" }));
-    await card.findByText("Confirmed intended");
-    await userEvent.click(card.getByRole("button", { name: "Undo" }));
-    await card.findByRole("button", { name: "Confirm intended" });
-    expect(sent).toEqual([
-      { role: "author", answer: "confirmed-intended" },
-      { role: "author", answer: null },
-    ]);
   });
 
   it("ticks a file as viewed, which closes it, and shows what GitHub then says", async () => {

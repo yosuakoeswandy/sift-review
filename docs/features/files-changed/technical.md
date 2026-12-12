@@ -8,7 +8,7 @@ The Files view renders a parsed diff with the triage's attention, focus ranges a
 |---|---|
 | Tab, view and layout switches, attention bar | `apps/web/src/components/pull-request/files-tab.tsx` |
 | One file | `file-card.tsx`, `file-parts.tsx` |
-| Lines, gutter, markers, focus bands, line selection | `diff-lines.tsx` |
+| Lines, gutter, markers, focus bands, line selection | `diff-lines.tsx`; the lines under a drag and those of open forms come from `useSelectedLines` in `apps/web/src/lib/comments.ts` |
 | Tree | `file-tree.tsx` |
 | What goes on which line | `apps/web/src/lib/files-view.ts` |
 | Diff parsing and ranges | `packages/diff` (`parseDiff`, `resolveRange`, `linesInRange`) |

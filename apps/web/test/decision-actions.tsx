@@ -2,9 +2,8 @@ import { DecisionResponses } from "../src/components/pull-request/decision-card"
 import type { AnswerView } from "../src/lib/pr-view";
 import type { DecisionHandlers } from "../src/lib/review-writes";
 
-/** An answer with both lines: the author's unconfirmed, and the reviewer's empty. */
+/** A reviewer who has not answered. */
 const BOTH: AnswerView = {
-  author: { kind: "unconfirmed" },
   reviewer: { response: null },
   answered: false,
 };
