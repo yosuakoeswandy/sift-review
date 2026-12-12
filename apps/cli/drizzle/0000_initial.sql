@@ -154,6 +154,7 @@ CREATE TABLE `triage_runs` (
 	`trigger` text DEFAULT 'asked' NOT NULL,
 	`provider` text NOT NULL,
 	`model` text,
+	`effort` text,
 	`skill_version` text,
 	`repair_rounds` integer DEFAULT 0 NOT NULL,
 	`usage` text,

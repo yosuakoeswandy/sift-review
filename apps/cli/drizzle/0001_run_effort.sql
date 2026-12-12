@@ -1,1 +1,0 @@
-ALTER TABLE `triage_runs` ADD `effort` text;
