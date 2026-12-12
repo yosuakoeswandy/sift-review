@@ -156,10 +156,12 @@ function sentence(failure: AgentFailure, label: string): string {
 
 /**
  * In a run's folder, what holds the repository's code and goes when the run
- * ends: the checkout, and the agent tool's own files, its session transcripts
- * among them, when the tool's home folder is the run's.
+ * ends: the checkout, and a provider's own files, such as an agent runtime's
+ * transcript of the code its model read. `home` and `tmp` held an agent
+ * tool's files in earlier versions of Sift: a run that was killed before it
+ * ended left them, and they go too.
  */
-const GONE_AFTER_A_RUN = ["checkout", "home", "tmp"];
+const GONE_AFTER_A_RUN = ["checkout", "state", "home", "tmp"];
 
 /** Delete run folders beyond the newest `keep`, and what runs no longer running left of their code. */
 export async function pruneRuns(
@@ -282,6 +284,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   let runDir: string | null = null;
   let clone: string | null = null;
   let server: RunningMcpServer | null = null;
+  let closeSession: (() => Promise<void>) | undefined;
   try {
     // Which pull request, and which head.
     progress({ phase: "reading" });
@@ -374,14 +377,6 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     for (const dir of [dirs.input, dirs.out, dirs.log]) {
       mkdirSync(dir, { recursive: true });
     }
-    // A tool paid for by the deployment has no login to find in a home folder,
-    // so it gets one of the run's, and leaves its transcripts there. A provider
-    // that starts no tool has no files of its own.
-    const home =
-      agent.credential === "login" || agent.toolMode === "functions"
-        ? undefined
-        : { dir: join(runDir, "home"), tmp: join(runDir, "tmp") };
-    if (home) for (const dir of Object.values(home)) mkdirSync(dir, { recursive: true });
 
     let token: string;
     try {
@@ -618,10 +613,11 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       commands,
       model,
       logDir: dirs.log,
-      ...(home ? { home } : {}),
+      stateDir: join(runDir, "state"),
       signal,
       onEvent: (event) => progress({ phase: "event", event }),
     });
+    closeSession = session.close?.bind(session);
     let text = prompt;
     let apiUsage: ApiUsage | null = null;
     for (let round = 0; round <= MAX_REPAIRS; round++) {
@@ -642,7 +638,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       state.model ??= result.model;
       // Claude Code reports the session's totals after each round.
       state.usage = result.usage ?? state.usage;
-      // What the API itself reported to Sift's key proxy is added up over the rounds.
+      // What the model's API itself reported is added up over the rounds.
       if (result.apiUsage) apiUsage = addUsage(apiUsage ?? emptyUsage(), result.apiUsage);
       if (apiUsage) state.usage = withApiUsage(state.usage, apiUsage);
       if (result.denied.length > 0) {
@@ -712,6 +708,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
   } finally {
     clearTimeout(timer);
     request.signal?.removeEventListener("abort", onStop);
+    await closeSession?.().catch(ignore);
     await server?.close();
     if (runDir) {
       const checkout = join(runDir, "checkout");

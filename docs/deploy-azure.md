@@ -2,7 +2,7 @@
 
 `docs/deploy.md` on Azure, as commands to paste: one virtual machine running Ubuntu 24.04 and Docker, a managed data disk for Sift's data, and Caddy in front for HTTPS. Read `docs/deploy.md` for what each step is for, every setting, limits, and what to do when Sift does not start.
 
-Why a virtual machine: Sift's database needs a disk that behaves like a local one, and each run's agent needs a kernel with Landlock (Linux 6.12 or newer). A managed disk and Ubuntu 24.04's Azure kernel give both. Container Apps and App Service offer only a file share (Azure Files) as persistent storage, which SQLite cannot lock safely, so they do not fit. AKS fits with one replica and an Azure Disk volume, if its node image's kernel is new enough; this guide does not cover it.
+Why a virtual machine: Sift's database needs a disk that behaves like a local one. A managed disk gives that. Container Apps and App Service offer only a file share (Azure Files) as persistent storage, which SQLite cannot lock safely, so they do not fit. AKS fits with one replica and an Azure Disk volume; this guide does not cover it.
 
 You need the Azure CLI signed in (`az login`) to a subscription where you may create a resource group, and, on your own machine, a clone of the repository with Node 24 and pnpm.
 
@@ -38,19 +38,14 @@ echo "Sift will be at https://$HOST"
 ssh azureuser@$HOST
 ```
 
-On the machine, bring it up to date and restart it, so that it runs its current kernel:
+On the machine, bring it up to date and restart it:
 
 ```
 sudo apt-get update && sudo apt-get -y full-upgrade
 sudo reboot
 ```
 
-Connect again, and check the kernel:
-
-```
-uname -r                       # 6.12 or newer
-cat /sys/kernel/security/lsm   # names landlock
-```
+Then connect again.
 
 Format the data disk and mount it. The first data disk of a machine of this size is `/dev/disk/azure/scsi1/lun0`; check with `lsblk` that it is the empty 32 GB disk before you format it.
 
@@ -99,6 +94,8 @@ SIFT_ALLOWED_ORGS=your-organization
 ANTHROPIC_API_KEY=sk-ant-…
 ```
 
+For Copilot of the organization in place of an API key, add `--copilot` to `pnpm github-app` and leave out `ANTHROPIC_API_KEY`; `docs/deploy.md`, "Copilot instead of an API key", has the organization's side, and the check to run on the machine after step 5.
+
 `SIFT_PUBLIC_URL` is already in the file. Copy it to the machine:
 
 ```
@@ -106,7 +103,7 @@ scp local/sift.env azureuser@$HOST:sift.env
 ssh azureuser@$HOST chmod 600 sift.env
 ```
 
-## 5. Start Sift and check the boundary
+## 5. Start Sift
 
 On the machine:
 
@@ -116,13 +113,7 @@ sudo docker run -d --name sift --restart unless-stopped \
 sudo docker logs sift
 ```
 
-The first line is `sift.started` with `"boundary":"landlock"`. Then:
-
-```
-sudo docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell
-```
-
-It must end with `… attempts refused, 0 wrong`.
+The first line is `sift.started` with `"provider":"claude-api"`.
 
 ## 6. HTTPS
 
@@ -176,7 +167,7 @@ sudo docker run -d --name sift --restart unless-stopped \
   -p 127.0.0.1:7438:7438 -v /mnt/sift/data:/data --env-file sift.env sift
 ```
 
-A run in progress is stopped and marked as interrupted. After a kernel update, run the check of step 5 again.
+A run in progress is stopped and marked as interrupted.
 
 ## Remove everything
 

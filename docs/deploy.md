@@ -10,25 +10,25 @@ How it works is in `docs/architecture.md`, sections 7 and 13.
 people's browsers ──HTTPS──▶ your proxy ──HTTP──▶ sift (one container) ──▶ /data (a disk)
                                                     │
                                                     ├──▶ github.com, api.github.com
-                                                    └──▶ api.anthropic.com
+                                                    └──▶ api.anthropic.com (or, with copilot-sdk,
+                                                         GitHub's Copilot hosts)
 ```
 
 - **One container, one copy.** Sift keeps a SQLite database and runs one triage at a time. Do not run two copies on the same data.
 - **A GitHub App** of your own, which people sign in through. Each person acts with their own GitHub token.
-- **An Anthropic API key**, which pays for triage runs. The agent tool never sees it.
+- **An Anthropic API key**, which pays for triage runs. Sift calls the model with it from its own process; no agent tool is started. Or, with `SIFT_AGENT_PROVIDER=copilot-sdk`, **Copilot of the organization** each repository belongs to (see "Copilot instead of an API key" below).
 
 ## What the host must provide
 
 | Need | Why | How to check |
 |---|---|---|
-| Linux, x86-64 or arm64, **kernel 6.12 or newer with Landlock enabled** | Each run's agent tool is put inside a boundary of the kernel (Landlock and a seccomp filter). Sift refuses to start without it. Not needed with `SIFT_AGENT_PROVIDER=claude-api`, which starts no agent tool | `uname -r`; `cat /sys/kernel/security/lsm` names `landlock` |
-| A container runtime with a seccomp profile that allows Landlock's system calls | Docker's default profile does. No added capability, no `--privileged`, no root in the container | The check in step 5 |
+| Linux, x86-64 or arm64, with a container runtime | The image. No added capability, no `--privileged`, no root in the container | `docker version` |
 | A disk that behaves like a local one for `/data` | SQLite's locking fails on a network file share (SMB, NFS, Azure Files, EFS). A Docker volume or a folder of a mounted disk is right. Not a folder of a Mac shared into Docker Desktop | |
 | HTTPS in front, forwarding to port 7438 with the `Host` header unchanged | The sign-in cookie is only sent over HTTPS, and Sift answers only at the host of `SIFT_PUBLIC_URL` | |
-| Outbound HTTPS to `github.com`, `api.github.com` and `api.anthropic.com` | Sign-in, pull requests, clones, the model | |
+| Outbound HTTPS to `github.com`, `api.github.com` and `api.anthropic.com` | Sign-in, pull requests, clones, the model. With `copilot-sdk`, GitHub's Copilot hosts in place of `api.anthropic.com` | |
 | 2 CPUs, 4 GB of memory, 20 GB of disk or more | Building the image needs the memory; clones are partial and only the last ten runs' folders are kept | |
 
-Ubuntu 26.04 and Debian 13 fit. Ubuntu 24.04 fits where it runs a newer kernel than the 6.8 it was released with: its images on Azure and AWS do, and elsewhere its `linux-generic-hwe-24.04` package installs one. Ubuntu 22.04's kernel is too old. Step 5 tells for any host. Kubernetes fits with one replica and a disk volume (ReadWriteOnce), if the node's kernel does. A container service whose only persistent storage is a file share does not fit.
+Any current Linux with Docker fits, such as Ubuntu 24.04 or Debian 13. Kubernetes fits with one replica and a disk volume (ReadWriteOnce). A container service whose only persistent storage is a file share does not fit.
 
 ## Steps
 
@@ -42,7 +42,7 @@ cd sift-review
 docker build -t sift .
 ```
 
-The image holds Node, git, Claude Code at the version whose restrictions were tested, and Sift. It runs as a user that is not root.
+The image holds Node, git and Sift, and no agent tool. It runs as a user that is not root.
 
 ### 2. Create the GitHub App
 
@@ -53,7 +53,7 @@ pnpm install
 pnpm github-app --url https://sift.example.com --org your-organization
 ```
 
-Use the address people will open. A page on localhost shows one button; GitHub creates the App with the permissions Sift needs (Metadata read, Pull requests read and write, Contents read, Checks read, Commit statuses read; no webhook), and the script writes the App's id, client id, client secret and private key, with a new encryption key, to `local/sift.env`, readable by you only.
+Use the address people will open. A page on localhost shows one button; GitHub creates the App with the permissions Sift needs (Metadata read, Pull requests read and write, Contents read, Checks read, Commit statuses read; no webhook; with `--copilot`, also Copilot Requests read), and the script writes the App's id, client id, client secret and private key, with a new encryption key, to `local/sift.env`, readable by you only.
 
 Create the App on an organization (`--org`): an organization's private App lets its members sign in, while a private App on a personal account lets only its owner sign in.
 
@@ -82,23 +82,9 @@ docker run -d --name sift --restart unless-stopped \
 docker logs sift
 ```
 
-Publishing the port on `127.0.0.1` keeps it reachable only through the proxy on the same host. The first log line is `sift.started`, with `"boundary":"landlock"`. If Sift does not start, it prints one sentence for each setting that is missing or wrong, or says what the host lacks for the boundary.
+Publishing the port on `127.0.0.1` keeps it reachable only through the proxy on the same host. The first log line is `sift.started`, with `"provider":"claude-api"`. If Sift does not start, it prints one sentence for each setting that is missing or wrong.
 
-### 5. Check the boundary on this host
-
-```
-docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell
-```
-
-This makes about forty attempts to get out of a run (the database, another repository's clone, other runs, Sift's own environment and memory, the network, signals), first without the boundary to show what would be reached, then inside it, with none of Sift's other checks. It ends with `… attempts refused, 0 wrong` and exit code 0. Anything else means this host does not hold a run: do not let people in.
-
-With the key in your shell, the same attempts go through the real agent tool, with Sift's checks on (a few cents):
-
-```
-docker run --rm -e ANTHROPIC_API_KEY --entrypoint node sift /app/scripts/boundary/attempts.ts agent
-```
-
-### 6. Put HTTPS in front
+### 5. Put HTTPS in front
 
 Any reverse proxy or load balancer that ends TLS and forwards to `127.0.0.1:7438`, leaving the `Host` header as it is. `GET /api/health` answers `200` for any `Host`, for a health probe. Sift's answers are small, except diffs; no special timeouts are needed, and there are no WebSockets.
 
@@ -110,9 +96,9 @@ sift.example.com {
 }
 ```
 
-### 7. Sign in
+### 6. Sign in
 
-Open the address. Sign in with GitHub. The inbox shows the open pull requests that involve you in the repositories the App is installed on. Open one: its triage starts, and the page follows the run. Settings shows what the deployment set, what surrounds a run, and what was spent.
+Open the address. Sign in with GitHub. The inbox shows the open pull requests that involve you in the repositories the App is installed on. Open one: its triage starts, and the page follows the run. Settings shows what the deployment set and what was spent.
 
 ## Every setting
 
@@ -128,19 +114,20 @@ A missing or wrong variable stops the start with a sentence that names it. `dock
 | `SIFT_ENCRYPTION_KEY` | required | 32 random bytes (`openssl rand -base64 32`) that encrypt the tokens Sift stores |
 | `SIFT_ALLOWED_USERS` | | GitHub logins that may sign in, separated by commas |
 | `SIFT_ALLOWED_ORGS` | | Organizations whose people may sign in. One of the two lists is required |
-| `ANTHROPIC_API_KEY` | required with `claude` and `claude-api` | Pays for triage runs |
-| `SIFT_AGENT_PROVIDER` | `claude` | `claude-api`: Sift calls the Anthropic API itself and starts no agent tool. The model can only call Sift's own functions, so Sift then sets up no boundary and does not need the kernel named above; the first log line says `"boundary":"no-tool"`. `copilot`: the Copilot CLI billed to the repository's organization through the App. Untested |
-| `SIFT_AGENT_MODEL` | `claude-haiku-5-5` | The model each run uses |
+| `ANTHROPIC_API_KEY` | required with `claude-api` | Pays for triage runs |
+| `SIFT_AGENT_PROVIDER` | `claude-api` | `claude-api`: Sift calls the Anthropic API itself and starts no agent tool. `copilot-sdk`: GitHub Copilot through its SDK, billed to each repository's organization (below); untested with an organization. `claude` and `copilot` are refused: they start an agent tool, which only the local `sift` does |
+| `SIFT_AGENT_MODEL` | `claude-haiku-5-5`; `auto` with `copilot-sdk` | The model each run uses |
 | `SIFT_TRIAGE_AUTO` | `false` | Triage the pull requests that request someone's review after their inbox refreshes. Each person can turn it off for themselves |
-| `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | A run is stopped after this long |
+| `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | A run is stopped after this long; at most 60 with `copilot-sdk`, the hour its token for the run lasts |
 | `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day for everybody together; `0` for no limit |
 | `SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY` | `50` | Runs a day that one person may cause; `0` for no limit |
-| `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the costs the agent tool reports; `0` for no limit |
-| `SIFT_RUN_BOUNDARY` | `landlock` | Not used with `claude-api`. `none` starts runs without the boundary of the kernel. Accepted only when `SIFT_PUBLIC_URL` and `SIFT_LISTEN_ADDRESS` are loopback addresses (inside the image, `0.0.0.0` with the port published on the host's loopback address): for trying Sift on one machine |
+| `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the cost Sift computes for each; `0` for no limit |
 | `SIFT_SYNC_INTERVAL_MINUTES` | `3` | Minutes between inbox refreshes; `0` for none |
 | `SIFT_DATA_DIR` | `/data` in the image | Database, clones and runs |
 | `SIFT_PORT` | `7438` | |
 | `SIFT_LISTEN_ADDRESS` | `0.0.0.0` in the image | |
+
+`SIFT_RUN_BOUNDARY`, a setting of earlier versions, is ignored; the log says so in one line. Remove it.
 
 ## What it costs, and the limits
 
@@ -148,15 +135,33 @@ Every run is a charge on the API key's account. A small pull request costs about
 
 A day is a day of UTC. When a limit is reached, Sift starts no more runs until the day ends: someone who asks for a run is told which limit and when it ends, and opening a pull request starts none. Automatic runs stop earlier, at 80% of each limit, so the rest of the day goes to the runs people ask for. A run that has started is not stopped by a limit; the time limit of a run bounds it.
 
-The money limit counts what the agent tool reports for each run, which matches the API's own token counts at list prices. A run that is stopped mid-way reports no cost: it counts as a run, and its cost is missing from the sum. Settings shows the day's and the month's runs and cost, the limits, and how many runs each person caused, without repository names or titles. The bill itself is in the Claude Console.
+The money limit counts the cost Sift computes for each run from the API's own token counts at list prices. A run that is stopped mid-way counts what its finished requests cost. Settings shows the day's and the month's runs and cost, the limits, and how many runs each person caused, without repository names or titles. The bill itself is in the Claude Console.
 
 Set a spending limit on the key's workspace in the Claude Console as well: it holds whatever Sift does.
 
+## Copilot instead of an API key
+
+With `SIFT_AGENT_PROVIDER=copilot-sdk`, each run is paid for by the Copilot of the organization that owns the repository, through Sift's GitHub App. No Anthropic API key is needed. This has not yet been run against an organization; it follows GitHub's documentation.
+
+1. Create the App with `--copilot`: `pnpm github-app --url https://sift.example.com --org your-organization --copilot`. It also asks for the organization permission "Copilot Requests: read", and writes `SIFT_AGENT_PROVIDER=copilot-sdk` to the file. An existing App can be given that permission on its settings page; each organization then accepts the change.
+2. In each organization's Copilot policies, allow Copilot requests from GitHub App installations, and install the App on the organization. An installation on a personal account cannot pay.
+3. Start Sift as above. Each run gets a new installation token with only that permission.
+
+Sift starts GitHub's Copilot runtime for each run, set to offer its model only Sift's functions; the runtime refuses any other tool. That setting is GitHub's, not Sift's code. Check it on the host, as CI does on every change:
+
+```
+docker run --rm --entrypoint node sift /app/scripts/copilot-sdk/check.ts
+```
+
+It ends with `… checks, 0 wrong`. Run it again after an update.
+
+The cost of a run is computed from the AI credits Copilot reports, at $0.01 a credit, and counts toward `SIFT_LIMIT_USD_PER_DAY`. When Copilot does not report all of a run's credits, its cost is unknown and the log says so (`run.cost_unknown`). GitHub has no budget for one App or installation: set the organization's Copilot budget to stop at its limit.
+
 ## What keeps a run in its folders
 
-A pull request is untrusted input to the agent that reads it. On a server the agent tool is started inside a boundary of the kernel, set up by a small launcher in the image before the tool starts. Inside it, the tool and everything it starts can read the checkout and the run's inputs, write its one output file and its own files, and open TCP connections to two ports of Sift (its tools and the proxy that adds the API key), and nothing else: not the database, not another repository's clone, not another run, not Sift's environment or memory, not the network. Sift's own checks (no shell, a hook on every file tool call, checked tool arguments) stay on as well. The tool's own files, among them session transcripts that hold the code it read, are in the run's folder and are deleted when the run ends.
+A pull request is untrusted input to the model that reads it. On a server no agent tool is started: Sift calls the model's API from its own process, and all the model can do is ask for one of Sift's functions. They read the repository from git's objects at the pull request's commits, read the inputs Sift prepared for the run, and take the triage; none takes a command, an address or a path outside the repository. So the model cannot reach the database, another repository's clone, another run, Sift's environment or the network.
 
-What this does not do: Landlock rules name ports, not hosts, so a run could reach those two port numbers on another machine if one listened there. Everything in the checkout reaches the model. And a manipulated triage can still mislead a reader; it cannot approve or merge.
+What this does not do: everything in the repository at those commits can reach the model. And a manipulated triage can still mislead a reader; it cannot approve or merge.
 
 ## Back up and restore
 
@@ -192,7 +197,6 @@ docker run -d --name sift --restart unless-stopped \
 
 Take a backup first. Sift applies any new database migrations when it starts. When it is stopped, a run in progress is stopped with it and marked as interrupted, with a sentence that says so; open its pull request and run it again. Queued runs start after the restart. People stay signed in.
 
-After a kernel or Docker update, and after an update that changes the Claude Code version, run step 5 again.
 
 ## Logs and health
 
@@ -213,8 +217,7 @@ The volume holds the database, clones of the repositories and the last runs' fol
 | It says | Do |
 |---|---|
 | `… is not set` or `… must be …` | Fix that variable in `sift.env` |
-| `This host cannot set up the boundary around a run: this kernel has no Landlock …` | Enable Landlock (`lsm=` in the kernel's boot parameters), or use a kernel that has it |
-| `… this kernel's Landlock is older than ABI 6 (Linux 6.12) …` | Update the kernel to 6.12 or newer |
-| `… the kernel refused Landlock (a seccomp profile may be blocking its system calls)` | Run the container with Docker's default seccomp profile, or one that allows `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self` |
+| `SIFT_AGENT_PROVIDER=claude is not offered by sift serve …` | Remove `SIFT_AGENT_PROVIDER`, or set it to `claude-api` |
+| `SIFT_AGENT_PROVIDER=copilot is not offered by sift serve …` | Set it to `copilot-sdk` |
 | `database is locked`, or it stops at once on a new volume | `/data` is on a file share. Use a disk |
 | `Port 7438 is already in use` | Another Sift is running, or set `SIFT_PORT` |

@@ -71,7 +71,7 @@ export interface ReviewSummary {
 // Triage runs
 
 /** An agent tool (`claude`, `copilot`), or the model's API called by Sift itself (`claude-api`). */
-export type AgentProviderName = "claude" | "copilot" | "claude-api";
+export type AgentProviderName = "claude" | "copilot" | "claude-api" | "copilot-sdk";
 
 /**
  * queued -> running -> succeeded | failed. A run for a newer head commit
@@ -646,26 +646,16 @@ export interface SettingsResponse {
    * when Sift runs for one person, whose settings are all in `source`.
    */
   personal: PersonalSettings | null;
-  /** What surrounds the agent tool's process during a run. */
-  boundary: RunBoundary;
+  /**
+   * Whether a run's agent is a command-line tool with tools of its own. False
+   * when the model can only call Sift's functions.
+   */
+  agentTool: boolean;
   /**
    * What the deployment's runs cost and who caused them. Null when Sift runs
    * for one person, on their own subscription.
    */
   spending: Spending | null;
-}
-
-/**
- * What keeps a run's agent to its folders besides the tool's own rules and
- * Sift's checks: nothing more, or a boundary of the operating system.
- */
-export interface RunBoundary {
-  /** `no-tool`: no agent tool is started, so there is no process to surround. */
-  name: "none" | "landlock" | "no-tool";
-  /** False when the host cannot set it up; runs then fail to start. */
-  ok: boolean;
-  /** What holds, such as the kernel's Landlock version, or what the host lacks. */
-  detail: string | null;
 }
 
 /** Runs and what the agent tool reported they cost, over a day or a month (UTC). */

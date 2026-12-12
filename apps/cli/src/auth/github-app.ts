@@ -171,15 +171,21 @@ export class GitHubApp {
    * no person present. Kept until shortly before it expires.
    * @param permissions narrower permissions, such as Copilot requests only
    * @param organizationOnly refuse an installation on a personal account
+   * @param fresh make a new token, with its whole hour left, and keep it for nobody else
    * @throws GitHubError "not-found" when the App is not installed there
    */
   async installationToken(
     owner: string,
     name: string,
-    options: { permissions?: Record<string, string>; organizationOnly?: boolean } = {},
+    options: {
+      permissions?: Record<string, string>;
+      organizationOnly?: boolean;
+      fresh?: boolean;
+    } = {},
   ): Promise<string> {
-    const key = `${owner}/${name}`.toLowerCase() + JSON.stringify(options);
-    const cached = this.#installationTokens.get(key);
+    const { fresh, ...kept } = options;
+    const key = `${owner}/${name}`.toLowerCase() + JSON.stringify(kept);
+    const cached = fresh ? undefined : this.#installationTokens.get(key);
     if (cached) {
       const token = await cached.catch(() => null);
       if (token && token.expiresAt - INSTALLATION_MARGIN_MS > this.#now()) return token.token;
@@ -199,7 +205,7 @@ export class GitHubApp {
         }
         throw error;
       })) as { id?: number; account?: { type?: string } };
-      if (options.organizationOnly && installation.account?.type !== "Organization") {
+      if (kept.organizationOnly && installation.account?.type !== "Organization") {
         throw new GitHubError(
           "forbidden",
           `Sift's GitHub App is installed on ${owner}'s personal account. This needs an installation on an organization.`,
@@ -207,7 +213,7 @@ export class GitHubApp {
       }
       const body = (await this.#call(`/app/installations/${installation.id}/access_tokens`, app, {
         method: "POST",
-        body: JSON.stringify(options.permissions ? { permissions: options.permissions } : {}),
+        body: JSON.stringify(kept.permissions ? { permissions: kept.permissions } : {}),
       })) as { token?: unknown; expires_at?: unknown };
       if (typeof body.token !== "string") {
         throw new GitHubError("unavailable", "GitHub did not give an installation token.");
@@ -216,6 +222,7 @@ export class GitHubApp {
         typeof body.expires_at === "string" ? Date.parse(body.expires_at) : this.#now() + 3600_000;
       return { token: body.token, expiresAt };
     })();
+    if (fresh) return (await request).token;
     this.#installationTokens.set(key, request);
     request.catch(() => {
       if (this.#installationTokens.get(key) === request) this.#installationTokens.delete(key);

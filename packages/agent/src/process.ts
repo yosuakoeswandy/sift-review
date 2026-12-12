@@ -180,7 +180,8 @@ export function spawnLogged(options: SpawnOptions): Promise<Spawned> {
   });
 }
 
-function reasonOf(signal: AbortSignal | undefined): StopReason {
+/** Why a signal stopped a round: its time limit, or a stop from outside. */
+export function reasonOf(signal: AbortSignal | undefined): StopReason {
   return signal?.reason === "time-limit" ? "time-limit" : "stopped";
 }
 

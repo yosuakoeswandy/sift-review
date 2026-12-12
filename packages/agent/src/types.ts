@@ -1,10 +1,9 @@
 // What Sift needs from whatever runs the triage agent: a coding-agent
 // command-line tool, or the model's API called from inside Sift.
 
-import type { Boundary } from "./boundary.ts";
-import type { ApiUsage } from "./key-proxy.ts";
+import type { ApiUsage } from "./api-key.ts";
 
-export type ProviderName = "claude" | "copilot" | "claude-api";
+export type ProviderName = "claude" | "copilot" | "claude-api" | "copilot-sdk";
 
 /**
  * Why a run, or the check before it, ended without a result. Each kind has a
@@ -39,12 +38,18 @@ export interface AgentFailure {
 export type CheckResult =
   { ok: true; version: string; account: string | null } | { ok: false; failure: AgentFailure };
 
+/** An Anthropic API key, held by Sift's own process (`claude-api`). */
+export interface AgentCredential {
+  kind: "api-key";
+  key: string;
+}
+
 /**
- * What pays for the agent tool's model: the person's own login to the tool
- * (local mode), or an API key of the deployment (server mode). A key never
- * reaches the tool: it talks to a proxy in Sift that adds the key.
+ * What pays for the model: the person's own login to the agent tool or to
+ * Copilot, an Anthropic API key, or an organization's Copilot, through an
+ * installation of Sift's GitHub App.
  */
-export type AgentCredential = { kind: "login" } | { kind: "api-key"; key: string };
+export type CredentialKind = "login" | "api-key" | "organization";
 
 /** A command the agent may run: these words exactly, then any arguments. */
 export interface AllowedCommand {
@@ -125,11 +130,11 @@ export interface SessionOptions {
   /** Where to keep the tool's event stream, one file per round. Outside what the agent may read. */
   logDir: string;
   /**
-   * Folders of the run for the tool's own files and its temporary ones, used
-   * as its home folder when its credential does not live in the person's: the
-   * tool's session transcripts hold the code it read.
+   * A folder of the run for a provider's own files, such as an agent
+   * runtime's transcript and settings. It does not exist yet: a provider that
+   * keeps files creates it. Deleted when the run ends, with the checkout.
    */
-  home?: { dir: string; tmp: string };
+  stateDir?: string;
   /** Stops the running round. The reason given to `abort` is reported back. */
   signal?: AbortSignal;
   /** Each event of the tool's output as it comes. */
@@ -164,8 +169,8 @@ export interface RoundResult {
   model: string | null;
   usage: Usage | null;
   /**
-   * Token counts as the API itself reported them, to Sift's key proxy or to
-   * a provider that calls the API; null when Sift saw none.
+   * Token counts as the model's API reported them, to a provider that calls
+   * the API from Sift's process; null when Sift saw none.
    */
   apiUsage: ApiUsage | null;
   /** Calls the tool refused, as "Tool: input". */
@@ -181,6 +186,8 @@ export interface AgentSession {
   readonly id: string;
   /** Send a prompt. The first call starts the session; later calls resume it. One at a time. */
   send(prompt: string): Promise<RoundResult>;
+  /** Stop whatever the session started. Called once, when the run ends. */
+  close?(): Promise<void>;
 }
 
 export interface AgentProvider {
@@ -193,13 +200,8 @@ export interface AgentProvider {
   readonly defaultModel: string;
   /** How the agent gets Sift's tools. */
   readonly toolMode: ToolMode;
-  /**
-   * What pays for the model. Never the key itself. "organization": an
-   * organization's Copilot, through an installation of Sift's GitHub App.
-   */
-  readonly credential: AgentCredential["kind"] | "organization";
-  /** What surrounds the tool's process: nothing, or a boundary of the operating system. */
-  readonly boundary: Boundary;
+  /** What pays for the model. Never the key itself. */
+  readonly credential: CredentialKind;
   /** Installed, new enough, signed in. */
   check(): Promise<CheckResult>;
   session(options: SessionOptions): AgentSession;

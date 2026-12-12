@@ -18,26 +18,40 @@ export {
   isLongPrompt,
   MODEL_PRICES,
   promptTokens,
+  USD_PER_AI_CREDIT,
   requestCost,
   type ModelPrices,
   type RequestTokens,
   type TokenPrices,
 } from "./prices.ts";
 export {
+  COPILOT_SDK_DEFAULT_MODEL,
+  COPILOT_SDK_MAX_RUN_MINUTES,
+  COPILOT_SDK_VERSION,
+  copilotCostUsd,
+  copilotSdkProvider,
+  type CopilotSdk,
+  type CopilotSdkClient,
+  type CopilotSdkEvent,
+  type CopilotSdkModelProvider,
+  type CopilotSdkOptions,
+  type CopilotSdkSession,
+  type CopilotSdkTool,
+} from "./copilot-sdk.ts";
+export {
   COPILOT_DEFAULT_MODEL,
   copilotArgs,
   copilotProvider,
   type CopilotOptions,
 } from "./copilot.ts";
-export {
-  landlockBoundary,
-  noBoundary,
-  runGrants,
-  type Boundary,
-  type BoundaryCheck,
-  type BoundaryGrants,
-} from "./boundary.ts";
 export { fakeProvider, type FakeProvider, type FakeRound, type FakeScript } from "./fake.ts";
+export {
+  fakeCopilot,
+  type FakeCopilot,
+  type FakeCopilotOptions,
+  type FakeCopilotRound,
+  type FakeCopilotTurn,
+} from "./fake-copilot.ts";
 export {
   fakeAnthropic,
   type FakeAnswer,
@@ -46,12 +60,12 @@ export {
   type FakeStep,
   type FakeToolCall,
 } from "./fake-anthropic.ts";
-export { checkApiKey, keyFailure } from "./api-key.ts";
-export { addUsage, emptyUsage, startKeyProxy, type ApiUsage, type KeyProxy } from "./key-proxy.ts";
+export { addUsage, checkApiKey, emptyUsage, keyFailure, type ApiUsage } from "./api-key.ts";
 export { compareVersions, minimalEnv } from "./process.ts";
 export type {
   AgentCredential,
   AgentEvent,
+  CredentialKind,
   AgentFailure,
   AgentFailureKind,
   AgentProvider,
@@ -70,6 +84,7 @@ export type {
 
 import { claudeApiProvider } from "./claude-api.ts";
 import { claudeProvider } from "./claude.ts";
+import { copilotSdkProvider } from "./copilot-sdk.ts";
 import { copilotProvider } from "./copilot.ts";
 import type { AgentProvider, ProviderName } from "./types.ts";
 
@@ -78,11 +93,13 @@ export const PROVIDER_NAMES = [
   "claude",
   "copilot",
   "claude-api",
+  "copilot-sdk",
 ] as const satisfies readonly ProviderName[];
 
 /**
- * The real provider of this name: an agent tool on the person's own login, or
- * the Anthropic API with the key in `ANTHROPIC_API_KEY`.
+ * The real provider of this name: an agent tool on the person's own login, the
+ * Anthropic API with the key in `ANTHROPIC_API_KEY`, or Copilot through its
+ * SDK with the token in `COPILOT_GITHUB_TOKEN`.
  */
 export function provider(name: ProviderName, env: NodeJS.ProcessEnv = process.env): AgentProvider {
   switch (name) {
@@ -94,5 +111,7 @@ export function provider(name: ProviderName, env: NodeJS.ProcessEnv = process.en
       const key = env.ANTHROPIC_API_KEY?.trim();
       return claudeApiProvider({ credential: key ? { kind: "api-key", key } : null });
     }
+    case "copilot-sdk":
+      return copilotSdkProvider({ token: env.COPILOT_GITHUB_TOKEN?.trim() || null, env });
   }
 }

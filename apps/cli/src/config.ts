@@ -7,7 +7,12 @@ import { createPrivateKey } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { resolve } from "node:path";
-import { CLAUDE_DEFAULT_MODEL, PROVIDER_NAMES, type ProviderName } from "@sift/agent";
+import {
+  CLAUDE_API_DEFAULT_MODEL,
+  COPILOT_SDK_DEFAULT_MODEL,
+  PROVIDER_NAMES,
+  type ProviderName,
+} from "@sift/agent";
 import { z } from "zod";
 import type { AppSettings } from "./auth/github-app.ts";
 import { parseEncryptionKey } from "./auth/secrets.ts";
@@ -151,14 +156,10 @@ export interface ServerSettings {
   poll: boolean;
   /** Null only in sample mode. */
   signIn: SignInSettings | null;
-  /** The Anthropic API key; null in sample mode and with the Copilot provider. */
+  /** The Anthropic API key; null in sample mode and with `copilot-sdk`. */
   apiKey: string | null;
-  /**
-   * What surrounds the agent tool during a run: a boundary of the Linux
-   * kernel, or nothing, which is accepted only on a loopback address. Not
-   * used with the `claude-api` provider, which starts no agent tool.
-   */
-  boundary: "landlock" | "none";
+  /** Variables of an earlier Sift that are set and no longer read, for one line in the log. */
+  ignored: string[];
   /** How many runs, and how much money, a day allows. */
   limits: RunLimits;
 }
@@ -169,6 +170,20 @@ export const DEFAULT_LIMITS = {
   runsPerPersonPerDay: 50,
   usdPerDay: 20,
 } satisfies RunLimits;
+
+/** The providers `sift serve` offers, its default first. */
+export const SERVER_PROVIDERS = [
+  "claude-api",
+  "copilot-sdk",
+] as const satisfies readonly ProviderName[];
+
+/** Providers that start an agent tool on a person's own login: only for the local `sift`. */
+const LOCAL_ONLY_PROVIDERS = {
+  claude:
+    "SIFT_AGENT_PROVIDER=claude is not offered by sift serve: Claude Code runs only in the local sift, on a person's own login. Leave SIFT_AGENT_PROVIDER unset, or set it to claude-api, which uses ANTHROPIC_API_KEY.",
+  copilot:
+    "SIFT_AGENT_PROVIDER=copilot is not offered by sift serve: the Copilot CLI runs only in the local sift, on a person's own login. For Copilot billed to each repository's organization, set SIFT_AGENT_PROVIDER=copilot-sdk.",
+} as const;
 
 /** Every variable `sift serve` reads, for its help. */
 export const SERVER_VARIABLES: { name: string; value: string; about: string }[] = [
@@ -220,23 +235,21 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
   },
   {
     name: "SIFT_AGENT_PROVIDER",
-    value: "claude",
+    value: SERVER_PROVIDERS[0],
     about:
-      "What runs triage: claude (Claude Code), claude-api (the Anthropic API called by Sift itself, with no agent tool), or copilot billed to an organization (untested)",
+      "What runs triage: claude-api, the Anthropic API called by Sift itself; or copilot-sdk, Copilot through its SDK billed to each repository's organization (untested). Neither gives the model any tool but Sift's functions",
   },
-  { name: "SIFT_AGENT_MODEL", value: CLAUDE_DEFAULT_MODEL, about: "The model each run uses" },
+  {
+    name: "SIFT_AGENT_MODEL",
+    value: `${CLAUDE_API_DEFAULT_MODEL}; ${COPILOT_SDK_DEFAULT_MODEL} with copilot-sdk`,
+    about: "The model each run uses",
+  },
   { name: "SIFT_TRIAGE_AUTO", value: "false", about: "Triage pull requests that request review" },
   { name: "SIFT_TRIAGE_TIMEOUT_MINUTES", value: "20", about: "Time limit of one run" },
   {
     name: "SIFT_SYNC_INTERVAL_MINUTES",
     value: "3",
     about: "Minutes between inbox refreshes; 0 for none",
-  },
-  {
-    name: "SIFT_RUN_BOUNDARY",
-    value: "landlock",
-    about:
-      "What keeps a run's agent tool to its folders: landlock (Linux 6.12 or newer), or none, only with a loopback SIFT_PUBLIC_URL. Not used with claude-api, which starts no agent tool",
   },
   {
     name: LIMIT_NAMES.runsPerDay,
@@ -255,7 +268,7 @@ export const SERVER_VARIABLES: { name: string; value: string; about: string }[] 
   },
   {
     name: "ANTHROPIC_API_KEY",
-    value: "required with claude and claude-api",
+    value: "required with claude-api",
     about: "The API key that pays for runs",
   },
 ];
@@ -371,13 +384,15 @@ export function serverSettingsFromEnv(
 
   const signIn = sample ? null : signInFromEnv(read, problems);
 
-  const providerRaw = read("SIFT_AGENT_PROVIDER") ?? "claude";
-  let provider: ProviderName = "claude";
-  if ((PROVIDER_NAMES as readonly string[]).includes(providerRaw)) {
+  const providerRaw = read("SIFT_AGENT_PROVIDER") ?? SERVER_PROVIDERS[0];
+  let provider: ProviderName = SERVER_PROVIDERS[0];
+  if ((SERVER_PROVIDERS as readonly string[]).includes(providerRaw)) {
     provider = providerRaw as ProviderName;
+  } else if (Object.hasOwn(LOCAL_ONLY_PROVIDERS, providerRaw)) {
+    problems.push(LOCAL_ONLY_PROVIDERS[providerRaw as keyof typeof LOCAL_ONLY_PROVIDERS]);
   } else {
     problems.push(
-      `SIFT_AGENT_PROVIDER must be claude, claude-api or copilot (got "${providerRaw}").`,
+      `SIFT_AGENT_PROVIDER must be ${SERVER_PROVIDERS.join(" or ")} (got "${providerRaw}").`,
     );
   }
 
@@ -398,6 +413,13 @@ export function serverSettingsFromEnv(
   }
 
   const timeoutMinutes = number("SIFT_TRIAGE_TIMEOUT_MINUTES", 20, 1, 1440, false);
+  // copilot-sdk gives a run one installation token, made after the run
+  // starts, which lasts an hour: a run within the hour never outlives it.
+  if (provider === "copilot-sdk" && timeoutMinutes > 60) {
+    problems.push(
+      `SIFT_TRIAGE_TIMEOUT_MINUTES must be at most 60 with copilot-sdk, the hour a run's installation token lasts (got "${read("SIFT_TRIAGE_TIMEOUT_MINUTES")}").`,
+    );
+  }
   const interval = number("SIFT_SYNC_INTERVAL_MINUTES", 3, 0, 1440, false);
   if (interval > 0 && interval < 1) {
     problems.push(
@@ -420,36 +442,12 @@ export function serverSettingsFromEnv(
     usdPerDay: limit(LIMIT_NAMES.usdPerDay, DEFAULT_LIMITS.usdPerDay, false),
   };
 
-  const boundaryRaw = read("SIFT_RUN_BOUNDARY") ?? "landlock";
-  let boundary: ServerSettings["boundary"] = "landlock";
-  if (provider === "claude-api") {
-    // No agent tool is started, so nothing is there to surround: the variable
-    // is read for a mistake in it and otherwise not used.
-    if (boundaryRaw !== "landlock" && boundaryRaw !== "none") {
-      problems.push(`SIFT_RUN_BOUNDARY must be landlock or none (got "${boundaryRaw}").`);
-    }
-  } else if (boundaryRaw === "none") {
-    // Without it, the agent tool runs with Sift's own rights: for trying Sift
-    // on one's own machine, never for a deployment other people reach. So it
-    // listens as the sample does: on a loopback address, or on every address
-    // of the container image, whose port is published on the host's loopback.
-    const listenLocal =
-      isLoopbackAddress(listenAddress) || (inContainer && isWildcardAddress(listenAddress));
-    if (!isLoopbackHost(publicUrl.hostname)) {
-      problems.push(
-        "SIFT_RUN_BOUNDARY can be none only when SIFT_PUBLIC_URL is a loopback address: a Sift that other people reach must keep its runs inside the boundary.",
-      );
-    } else if (!listenLocal) {
-      problems.push(
-        `SIFT_RUN_BOUNDARY can be none only when SIFT_LISTEN_ADDRESS is a loopback address such as 127.0.0.1, or ${listenAddress} inside Sift's container image: a Sift that other people reach must keep its runs inside the boundary.`,
-      );
-    } else boundary = "none";
-  } else if (boundaryRaw !== "landlock") {
-    problems.push(`SIFT_RUN_BOUNDARY must be landlock or none (got "${boundaryRaw}").`);
-  }
+  // Runs of an earlier Sift started an agent tool inside a boundary of the
+  // kernel. No provider of `sift serve` starts one now.
+  const ignored = ["SIFT_RUN_BOUNDARY"].filter((name) => read(name) !== undefined);
 
-  const apiKey = provider === "copilot" ? null : (read("ANTHROPIC_API_KEY") ?? null);
-  if (!sample && provider !== "copilot" && apiKey === null) {
+  const apiKey = provider === "claude-api" ? (read("ANTHROPIC_API_KEY") ?? null) : null;
+  if (!sample && provider === "claude-api" && apiKey === null) {
     problems.push("ANTHROPIC_API_KEY is not set: triage runs are paid for with this key.");
   }
 
@@ -470,7 +468,7 @@ export function serverSettingsFromEnv(
     poll: interval > 0,
     signIn,
     apiKey,
-    boundary,
+    ignored,
     limits,
   };
 }

@@ -86,3 +86,12 @@ export function requestCost(prices: ModelPrices, tokens: RequestTokens): number 
     1_000_000
   );
 }
+
+/**
+ * What one GitHub AI credit costs, in dollars: the price GitHub bills for a
+ * credit (https://docs.github.com/en/billing, AI credits, as of 2026-12-11).
+ * The Copilot SDK provider reports each model call's credits in billionths
+ * (`totalNanoAiu`). GitHub's own SDK documentation says to check that this
+ * matches current billing before relying on it.
+ */
+export const USD_PER_AI_CREDIT = 0.01;

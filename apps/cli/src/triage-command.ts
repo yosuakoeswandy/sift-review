@@ -18,12 +18,14 @@ shows in the inbox and on the pull request's page. The pull request is a
 GitHub address (https://github.com/owner/name/pull/123) or owner/name#123.
 
 Options:
-  --provider <name>  claude (Claude Code), copilot, or claude-api: the Anthropic
-                     API called by Sift itself, paid for by the key in
-                     ANTHROPIC_API_KEY. Default: agent.provider in config.json
+  --provider <name>  claude (Claude Code), copilot (the Copilot CLI), claude-api
+                     (the Anthropic API called by Sift itself, paid for by the
+                     key in ANTHROPIC_API_KEY), or copilot-sdk (Copilot through
+                     its SDK, on the token in COPILOT_GITHUB_TOKEN; untested).
+                     Default: agent.provider in config.json
   --model <name>     The model for the agent. Default: agent.model in
                      config.json, else the provider's default (claude-haiku-5-5
-                     for Claude Code and for claude-api)
+                     for Claude Code and for claude-api, auto for copilot-sdk)
   --data-dir <path>  Where settings and data live. Default: $SIFT_DATA_DIR, else ~/.sift
   -h, --help         Print this help
 `;
@@ -199,7 +201,7 @@ export async function triageCommand(
     values.provider !== undefined &&
     !(PROVIDER_NAMES as readonly string[]).includes(values.provider)
   ) {
-    console.error(`--provider is claude, copilot or claude-api (got ${values.provider}).`);
+    console.error(`--provider is one of ${PROVIDER_NAMES.join(", ")} (got ${values.provider}).`);
     return 2;
   }
   const provider = values.provider as ProviderName | undefined;

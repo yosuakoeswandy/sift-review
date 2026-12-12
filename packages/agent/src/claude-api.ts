@@ -12,10 +12,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { ToolError } from "@anthropic-ai/sdk/lib/tools/ToolError";
 import { VERSION as SDK_VERSION } from "@anthropic-ai/sdk/version";
-import { checkApiKey, keyFailure, KEY_SENTENCES } from "./api-key.ts";
-import { noBoundary } from "./boundary.ts";
+import { ANTHROPIC_API, checkApiKey, keyFailure, KEY_SENTENCES, type ApiUsage } from "./api-key.ts";
 import { localTime } from "./claude.ts";
-import { ANTHROPIC_API, type ApiUsage } from "./key-proxy.ts";
 import {
   isLongPrompt,
   MODEL_PRICES,
@@ -24,7 +22,7 @@ import {
   type ModelPrices,
   type RequestTokens,
 } from "./prices.ts";
-import { stopFailure } from "./process.ts";
+import { reasonOf, stopFailure } from "./process.ts";
 import type {
   AgentCredential,
   AgentFailure,
@@ -34,7 +32,6 @@ import type {
   CheckResult,
   RoundResult,
   SessionOptions,
-  StopReason,
   Usage,
 } from "./types.ts";
 
@@ -74,7 +71,7 @@ const TURN_RETRIES = 2;
 
 export interface ClaudeApiOptions {
   /** The key that pays for the model. Null when none is set: the check then says how to set one. */
-  credential?: Extract<AgentCredential, { kind: "api-key" }> | null;
+  credential?: AgentCredential | null;
   /** The Anthropic API's address. Tests point it at a stand-in. */
   apiUpstream?: string;
   /** For every request to the API; tests pass a stand-in. */
@@ -111,7 +108,6 @@ export function claudeApiProvider(options: ClaudeApiOptions = {}): AgentProvider
     defaultModel: CLAUDE_API_DEFAULT_MODEL,
     toolMode: "functions",
     credential: "api-key",
-    boundary: noBoundary,
 
     async check(): Promise<CheckResult> {
       if (!key) return { ok: false, failure: NO_KEY };
@@ -279,10 +275,6 @@ function noPrice(model: string, known: string[]): AgentFailure {
     message: `The Claude API provider cannot use the model ${model}.`,
     toolMessage: `Sift has no price for ${model}, so it could not count what a run costs. It has prices for: ${known.join(", ")}.`,
   };
-}
-
-function reasonOf(signal: AbortSignal): StopReason {
-  return signal.reason === "time-limit" ? "time-limit" : "stopped";
 }
 
 /** One of Sift's tools as the SDK's tool runner takes it. */
@@ -513,7 +505,8 @@ function resetTime(headers: Headers | undefined, now: number = Date.now()): stri
   return times.length > 0 ? new Date(Math.max(...times)).toISOString() : null;
 }
 
-function describeInput(input: unknown): string {
+/** A tool call's input in a few words, for the run's progress. */
+export function describeInput(input: unknown): string {
   if (!input || typeof input !== "object") return "";
   const value = input as Record<string, unknown>;
   for (const key of ["path", "pattern", "file", "query"]) {

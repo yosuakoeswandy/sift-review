@@ -4,18 +4,7 @@
 // browser is opened and no config.json is read or written.
 
 import { parseArgs } from "node:util";
-import {
-  CLAUDE_API_DEFAULT_MODEL,
-  CLAUDE_DEFAULT_MODEL,
-  claudeApiProvider,
-  claudeProvider,
-  COPILOT_DEFAULT_MODEL,
-  copilotProvider,
-  landlockBoundary,
-  noBoundary,
-  type AgentProvider,
-  type Boundary,
-} from "@sift/agent";
+import { claudeApiProvider, copilotSdkProvider, type AgentProvider } from "@sift/agent";
 import { GitHubError } from "@sift/github";
 import type { ClientFactory } from "./auth/access.ts";
 import type { GitHubApp } from "./auth/github-app.ts";
@@ -27,7 +16,6 @@ import {
   type ServerSettings,
 } from "./config.ts";
 import { jsonLines, type Logger } from "./log.ts";
-import { APP_DIR } from "./paths.ts";
 import { startSample } from "./sample.ts";
 import { start, StartError, VERSION, type Running } from "./start.ts";
 import type { QueueOptions } from "./triage/queue.ts";
@@ -55,10 +43,11 @@ ${SERVER_VARIABLES.map((v) => `  ${v.name.padEnd(36)}${v.about}. ${v.value === "
 export interface ServeOptions {
   env?: Record<string, string | undefined>;
   log?: Logger;
-  /** Replaces the agent provider, for tests. */
-  provider?: (settings: ServerSettings) => AgentProvider;
-  /** Replaces the boundary around a run that the settings name, for tests. */
-  boundary?: Boundary;
+  /**
+   * Replaces the agent provider, for tests. `runToken` makes a token for a run
+   * of `copilot-sdk` on one repository; absent for the check at start.
+   */
+  provider?: (settings: ServerSettings, runToken?: () => Promise<string>) => AgentProvider;
   /** Replaces Sift's GitHub App, for tests. */
   app?: GitHubApp;
   /** Replaces the GitHub client of a token, for tests. */
@@ -73,9 +62,6 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
   const env = options.env ?? process.env;
   const log = options.log ?? jsonLines();
   const settings = serverSettingsFromEnv(env, { sample });
-  const copilot = settings.config.agent.provider === "copilot";
-  // The Anthropic API called from inside Sift: no agent tool is started.
-  const viaApi = settings.config.agent.provider === "claude-api";
   const common = {
     port: settings.config.port,
     hostname: settings.listenAddress,
@@ -86,41 +72,22 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     ...(options.webDir ? { webDir: options.webDir } : {}),
   };
   let running: Running;
-  let boundaryState: { name: string; detail: string | null } | null = null;
+  let agent: AgentProvider | null = null;
   if (sample) {
     running = await startSample(common);
   } else {
     const signIn = settings.signIn;
     if (!signIn) throw new ConfigError("Sign-in is not configured.");
-    // Runs of a shared Sift that start an agent tool stay inside a boundary of
-    // the operating system. A host that cannot set it up is refused here,
-    // before anything is served. Without an agent tool there is no process to
-    // surround, and what the model can do is what Sift's own functions do.
-    const boundary = viaApi
-      ? noBoundary
-      : (options.boundary ?? (settings.boundary === "none" ? noBoundary : landlockBoundary()));
-    const bounded = await boundary.check();
-    if (!bounded.ok) {
-      throw new StartError(
-        `${bounded.message}\nTo try Sift on this machine without the boundary, set SIFT_RUN_BOUNDARY=none; that is accepted only with a loopback SIFT_PUBLIC_URL.`,
-      );
-    }
-    boundaryState = { name: viaApi ? "no-tool" : boundary.name, detail: bounded.detail };
-    // The Copilot CLI's commands load Sift's validator, so it reads Sift's own code.
-    const copilotBounds = { boundary, boundaryReadDirs: [APP_DIR] };
-    const agent =
-      options.provider?.(settings) ??
+    // No provider of a shared Sift starts an agent tool: the model can do
+    // only what Sift's own functions do (docs/architecture.md, section 7).
+    const copilot = settings.config.agent.provider === "copilot-sdk";
+    const made = (runToken?: () => Promise<string>): AgentProvider =>
+      options.provider?.(settings, runToken) ??
       (copilot
-        ? copilotProvider({
-            githubToken: () => Promise.reject(new Error("No repository.")),
-            ...copilotBounds,
-          })
-        : viaApi
-          ? claudeApiProvider({ credential: { kind: "api-key", key: settings.apiKey ?? "" } })
-          : claudeProvider({
-              credential: { kind: "api-key", key: settings.apiKey ?? "" },
-              boundary,
-            }));
+        ? copilotSdkProvider({ runToken: runToken ?? noRepository })
+        : claudeApiProvider({ credential: { kind: "api-key", key: settings.apiKey ?? "" } }));
+    const chosen = made();
+    agent = chosen;
     running = await start({
       ...common,
       dataDir: settings.dataDir,
@@ -128,22 +95,22 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
         settings: signIn,
         ...(options.app ? { app: options.app } : {}),
         ...(options.createClient ? { createClient: options.createClient } : {}),
-        // Copilot is billed to the organization of the repository, through the App.
-        ...(copilot && !options.provider
+        // Copilot is billed to the organization of the repository, through the
+        // App: each run gets a token of its own, with only that permission.
+        ...(copilot
           ? {
               providerFor: (_name, repo, app) =>
-                copilotProvider({
-                  githubToken: () =>
-                    app.installationToken(repo.owner, repo.name, {
-                      permissions: { organization_copilot_requests: "read" },
-                      organizationOnly: true,
-                    }),
-                  ...copilotBounds,
-                }),
+                made(() =>
+                  app.installationToken(repo.owner, repo.name, {
+                    permissions: { organization_copilot_requests: "read" },
+                    organizationOnly: true,
+                    fresh: true,
+                  }),
+                ),
             }
           : {}),
       },
-      triage: { ...options.triage, providers: () => agent, limits: settings.limits },
+      triage: { ...options.triage, providers: () => chosen, limits: settings.limits },
     });
   }
 
@@ -154,29 +121,19 @@ export async function serve(sample: boolean, options: ServeOptions = {}): Promis
     sample,
     data: running.paths.dataDir,
     provider: sample ? null : running.config.agent.provider,
-    model: sample
-      ? null
-      : (running.config.agent.model ??
-        (copilot
-          ? COPILOT_DEFAULT_MODEL
-          : viaApi
-            ? CLAUDE_API_DEFAULT_MODEL
-            : CLAUDE_DEFAULT_MODEL)),
-    credential: sample ? null : copilot ? "organization" : "api-key",
+    model: agent ? (running.config.agent.model ?? agent.defaultModel) : null,
+    credential: agent?.credential ?? null,
     signIn: !sample,
-    boundary: boundaryState?.name ?? null,
-    boundaryDetail: boundaryState?.detail ?? null,
     limitRunsPerDay: sample ? null : settings.limits.runsPerDay,
     limitRunsPerPersonPerDay: sample ? null : settings.limits.runsPerPersonPerDay,
     limitUsdPerDay: sample ? null : settings.limits.usdPerDay,
   });
-  if (boundaryState?.name === "none") {
+  for (const name of settings.ignored) {
     log("sift.warning", {
-      message:
-        "SIFT_RUN_BOUNDARY is none: the agent tool runs with Sift's own rights, and only its own rules and Sift's checks keep a run in its folders. Do not let other people reach this Sift.",
+      message: `${name} is set and no longer used: no run of sift serve starts an agent tool, so nothing is put around one. Remove it from the environment.`,
     });
   }
-  if ((sample || boundaryState?.name === "none") && isWildcardAddress(settings.listenAddress)) {
+  if (sample && isWildcardAddress(settings.listenAddress)) {
     log("sift.warning", {
       message: `Sift listens on every address of the container. Publish its port on the host's loopback address only, such as -p 127.0.0.1:${running.port}:${running.port}.`,
     });
@@ -236,6 +193,9 @@ export async function serveCommand(argv: string[]): Promise<number | null> {
   process.once("SIGTERM", () => stop("SIGTERM"));
   return null;
 }
+
+/** The token maker of the provider that only checks the runtime at start: it has no repository. */
+const noRepository = () => Promise.reject(new Error("A run names its repository."));
 
 /** Say whether GitHub takes the App's key, or why not. */
 async function checkApp(app: GitHubApp, log: Logger): Promise<void> {

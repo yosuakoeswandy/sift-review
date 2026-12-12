@@ -35,9 +35,6 @@ export function dataPaths(dataDir: string): DataPaths {
   };
 }
 
-/** The folder that holds Sift's own code: the repository, or /app in the container image. */
-export const APP_DIR = fileURLToPath(new URL("../../..", import.meta.url));
-
 /** The SQL migrations shipped with the command. */
 export const MIGRATIONS_DIR = fileURLToPath(new URL("../drizzle", import.meta.url));
 
