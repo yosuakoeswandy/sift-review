@@ -4,8 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { noBoundary } from "./boundary.ts";
-import type { ApiUsage } from "./key-proxy.ts";
+import type { ApiUsage } from "./api-key.ts";
 import { stopFailure } from "./process.ts";
 import type {
   AgentCredential,
@@ -33,7 +32,7 @@ export interface FakeRound {
   onStart?: (options: SessionOptions) => void | Promise<void>;
   /** What the tool reports it used; a made-up count when undefined. */
   usage?: Usage | null;
-  /** What a key proxy counted; none when undefined. */
+  /** What the model's API counted; none when undefined. */
   apiUsage?: ApiUsage;
 }
 
@@ -77,7 +76,6 @@ export function fakeProvider(script: FakeScript): FakeProvider {
     defaultModel: "fake-default",
     toolMode: script.toolMode ?? "mcp",
     credential: script.credential ?? "login",
-    boundary: noBoundary,
     sessions,
     async check() {
       return script.check ?? { ok: true, version: "1.0.0", account: null };

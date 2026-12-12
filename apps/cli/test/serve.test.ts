@@ -1,10 +1,9 @@
 // `sift serve`: settings from the environment, the address checks, the
-// deployment's API key behind the key proxy, and the log. The agent tool is a
-// stand-in for `claude` that calls a stand-in for the Anthropic API through
-// the proxy, as the real tool would, and writes the sample's triage.
+// deployment's API key, and the log. Runs go through the `claude-api`
+// provider against a stand-in for the Anthropic API, whose model submits the
+// sample's triage.
 
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,23 +14,16 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createServer, request, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
+import { request, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  claudeApiProvider,
-  claudeProvider,
-  fakeAnthropic,
-  type Boundary,
-  type BoundaryGrants,
-} from "@sift/agent";
+import { claudeApiProvider, fakeAnthropic, type FakeAnthropic } from "@sift/agent";
 import type { SettingsResponse, TriageState } from "@sift/api-types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, serverSettingsFromEnv } from "../src/config.ts";
 import { serve, type ServeOptions } from "../src/serve.ts";
-import { StartError, type Running } from "../src/start.ts";
-import { FIXTURE, fileRemote, HEAD, MAIN, sampleSource, sampleTriage } from "./fake-agent.ts";
+import type { Running } from "../src/start.ts";
+import { fileRemote, HEAD, MAIN, sampleSource, sampleTriage } from "./fake-agent.ts";
 import { FakeApp, privateKey } from "./fake-app.ts";
 import { snapshot, type FakeGitHub } from "./fake-github.ts";
 
@@ -84,7 +76,7 @@ describe("settings from the environment", () => {
       port: 7438,
       openBrowser: false,
       sync: { intervalMinutes: 3 },
-      agent: { provider: "claude", model: null },
+      agent: { provider: "claude-api", model: null },
       triage: { auto: false, timeoutMinutes: 20 },
     });
   });
@@ -103,7 +95,7 @@ describe("settings from the environment", () => {
       SIFT_PORT: "8080",
       SIFT_LISTEN_ADDRESS: "0.0.0.0",
       SIFT_PUBLIC_URL: "https://sift.example.com",
-      SIFT_AGENT_PROVIDER: "claude",
+      SIFT_AGENT_PROVIDER: "claude-api",
       SIFT_AGENT_MODEL: "claude-opus-5-5",
       SIFT_TRIAGE_AUTO: "true",
       SIFT_TRIAGE_TIMEOUT_MINUTES: "45",
@@ -149,61 +141,31 @@ describe("settings from the environment", () => {
     );
   });
 
-  it("keeps runs inside the boundary unless the address is this machine's", () => {
-    expect(serverSettingsFromEnv(base()).boundary).toBe("landlock");
-    expect(serverSettingsFromEnv({ ...base(), SIFT_RUN_BOUNDARY: "none" }).boundary).toBe("none");
-    expect(
-      problems({ SIFT_RUN_BOUNDARY: "none", SIFT_PUBLIC_URL: "https://sift.example.com" })[0],
-    ).toMatch(/^SIFT_RUN_BOUNDARY can be none only when SIFT_PUBLIC_URL is a loopback address/);
-    // Nor when it listens where other machines reach it, outside the container image.
-    for (const address of ["0.0.0.0", "192.168.1.20"]) {
-      expect(problems({ SIFT_RUN_BOUNDARY: "none", SIFT_LISTEN_ADDRESS: address })[0]).toMatch(
-        /^SIFT_RUN_BOUNDARY can be none only when SIFT_LISTEN_ADDRESS is a loopback address/,
+  it("offers only the Anthropic API called by Sift itself, and says what to set in place of an agent tool", () => {
+    expect(serverSettingsFromEnv(base()).config.agent.provider).toBe("claude-api");
+    for (const tool of ["claude", "copilot"]) {
+      const found = problems({ SIFT_AGENT_PROVIDER: tool });
+      expect(found).toHaveLength(1);
+      expect(found[0]).toMatch(
+        new RegExp(
+          `^SIFT_AGENT_PROVIDER=${tool} is not offered by sift serve: .* runs only in the local sift`,
+        ),
       );
+      expect(found[0]).toContain("set it to claude-api");
     }
-    expect(
-      serverSettingsFromEnv({
-        ...base(),
-        SIFT_RUN_BOUNDARY: "none",
-        SIFT_LISTEN_ADDRESS: "0.0.0.0",
-        SIFT_CONTAINER: "1",
-      }).boundary,
-    ).toBe("none");
-    expect(problems({ SIFT_RUN_BOUNDARY: "docker" })[0]).toMatch(
-      /^SIFT_RUN_BOUNDARY must be landlock or none/,
-    );
   });
 
-  it("takes the Anthropic API called by Sift itself: with the key, and with no boundary to set", () => {
-    const env = { ...base(), SIFT_AGENT_PROVIDER: "claude-api" };
-    const settings = serverSettingsFromEnv(env);
-    expect(settings.config.agent.provider).toBe("claude-api");
-    expect(settings.apiKey).toBe(KEY);
-    expect(problems({ SIFT_AGENT_PROVIDER: "claude-api", ANTHROPIC_API_KEY: "" })[0]).toMatch(
-      /^ANTHROPIC_API_KEY is not set/,
-    );
-    // No agent tool is started, so where Sift listens says nothing about a boundary.
-    expect(
-      serverSettingsFromEnv({
-        ...env,
-        SIFT_RUN_BOUNDARY: "none",
+  it("ignores SIFT_RUN_BOUNDARY, whatever it holds, and names it to be logged", () => {
+    expect(serverSettingsFromEnv(base()).ignored).toEqual([]);
+    for (const value of ["landlock", "none", "docker"]) {
+      const settings = serverSettingsFromEnv({
+        ...base(),
+        SIFT_RUN_BOUNDARY: value,
         SIFT_PUBLIC_URL: "https://sift.example.com",
         SIFT_LISTEN_ADDRESS: "0.0.0.0",
-      }).config.agent.provider,
-    ).toBe("claude-api");
-    expect(problems({ SIFT_AGENT_PROVIDER: "claude-api", SIFT_RUN_BOUNDARY: "docker" })[0]).toMatch(
-      /^SIFT_RUN_BOUNDARY must be landlock or none/,
-    );
-  });
-
-  it("takes Copilot without an API key", () => {
-    const settings = serverSettingsFromEnv({
-      ...base(),
-      ANTHROPIC_API_KEY: "",
-      SIFT_AGENT_PROVIDER: "copilot",
-    });
-    expect(settings.config.agent.provider).toBe("copilot");
-    expect(settings.apiKey).toBeNull();
+      });
+      expect(settings.ignored).toEqual(["SIFT_RUN_BOUNDARY"]);
+    }
   });
 
   it("names the variable of each wrong or missing setting, in one sentence", () => {
@@ -218,7 +180,7 @@ describe("settings from the environment", () => {
         { SIFT_PUBLIC_URL: "http://localhost:7438/sift" },
         "SIFT_PUBLIC_URL must be an address without a path",
       ],
-      [{ SIFT_AGENT_PROVIDER: "gpt" }, "SIFT_AGENT_PROVIDER must be claude, claude-api or copilot"],
+      [{ SIFT_AGENT_PROVIDER: "gpt" }, "SIFT_AGENT_PROVIDER must be claude-api"],
       [{ SIFT_AGENT_MODEL: "two words" }, "SIFT_AGENT_MODEL must be a model name"],
       [{ SIFT_TRIAGE_AUTO: "maybe" }, "SIFT_TRIAGE_AUTO must be true or false"],
       [{ SIFT_TRIAGE_TIMEOUT_MINUTES: "0" }, "SIFT_TRIAGE_TIMEOUT_MINUTES must be a number"],
@@ -299,135 +261,26 @@ describe("settings from the environment", () => {
 
 // ---------------------------------------------------------------------------
 
-/** A stand-in for the Anthropic API that answers as the test says. */
-interface FakeApi {
-  url: string;
-  seen: { url: string; headers: IncomingHttpHeaders }[];
-  status: number;
-  errorType: string;
-  close(): Promise<void>;
-}
-
-async function startFakeApi(): Promise<FakeApi> {
-  const api: FakeApi = {
-    url: "",
-    seen: [],
-    status: 200,
-    errorType: "",
-    close: () => Promise.resolve(),
-  };
-  const server = createServer((req, res) => {
-    req.resume();
-    req.on("end", () => {
-      api.seen.push({ url: req.url ?? "", headers: req.headers });
-      if (api.status !== 200) {
-        res.writeHead(api.status, { "content-type": "application/json" });
-        res.end(JSON.stringify({ type: "error", error: { type: api.errorType, message: "no" } }));
-        return;
-      }
-      if (req.url?.startsWith("/v1/models")) {
-        res.writeHead(200, { "content-type": "application/json" }).end('{"data":[]}');
-        return;
-      }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
-          model: "claude-haiku-5-5",
-          usage: {
-            input_tokens: 9,
-            output_tokens: 70,
-            cache_read_input_tokens: 5000,
-            cache_creation_input_tokens: 800,
-          },
-        }),
-      );
-    });
+/** The model of a run: it submits the sample's triage, then says it is done. */
+const submitsTheSample = () =>
+  fakeAnthropic({
+    steps: [{ calls: [{ name: "submit", input: { triage: sampleTriage } }] }, { text: "Triaged." }],
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  api.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  api.close = () =>
-    new Promise((resolve) => {
-      server.close(() => resolve());
-      server.closeAllConnections();
-    });
-  return api;
-}
-
-/**
- * The stand-in for `claude`: prints its version, and for a round asks the API
- * through the address and key it was given, records its environment, writes
- * the sample's triage for the pull request in pr.json, and reports a result.
- */
-function standIn(dir: string): string {
-  const script = `#!/usr/bin/env node
-import fs from "node:fs";
-import path from "node:path";
-const dir = ${JSON.stringify(dir)};
-const args = process.argv.slice(2);
-if (args[0] === "--version") { console.log("2.1.332 (Claude Code)"); process.exit(0); }
-fs.readFileSync(0, "utf8");
-fs.appendFileSync(path.join(dir, "envs.jsonl"), JSON.stringify(process.env) + "\\n");
-// As the real tool does: a transcript of the session, with the code it read, in its own folder.
-const own = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(dir, "no-config"), "projects");
-fs.mkdirSync(own, { recursive: true });
-fs.writeFileSync(path.join(own, "session.jsonl"), "THE-CODE-IT-READ\\n");
-const answer = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
-  method: "POST",
-  headers: { "x-api-key": process.env.ANTHROPIC_API_KEY, "content-type": "application/json" },
-  body: "{}",
-});
-const said = await answer.text();
-const init = { type: "system", subtype: "init", model: "claude-haiku-5-5", session_id: "s" };
-console.log(JSON.stringify(init));
-if (!answer.ok) {
-  console.log(JSON.stringify({ type: "assistant", error: "authentication_failed", message: { content: [] } }));
-  console.log(JSON.stringify({ type: "result", is_error: true, result: "Invalid API key · Fix external API key", session_id: "s" }));
-  process.exit(1);
-}
-const rule = args[args.indexOf("--allowedTools") + 1];
-const out = rule.slice("Edit(/".length, -1);
-const input = args[args.indexOf("--add-dir") + 1];
-const pr = JSON.parse(fs.readFileSync(path.join(input, "pr.json"), "utf8"));
-const triage = JSON.parse(fs.readFileSync(${JSON.stringify(join(FIXTURE, "sift-triage.json"))}, "utf8"));
-triage.pr = { ...triage.pr, number: pr.number, headSha: pr.headRefOid };
-fs.writeFileSync(out, JSON.stringify(triage));
-console.log(JSON.stringify({
-  type: "result", is_error: false, result: "Done.", session_id: "s", num_turns: 3,
-  total_cost_usd: 0.0123,
-  usage: { input_tokens: 9, output_tokens: 70, cache_read_input_tokens: 5000, cache_creation_input_tokens: 800 },
-}));
-`;
-  const bin = join(dir, "claude");
-  writeFileSync(bin, script);
-  chmodSync(bin, 0o755);
-  return bin;
-}
 
 describe("sift serve", () => {
   let dir: string;
-  let api: FakeApi;
+  let anthropic: FakeAnthropic;
   let fake: FakeApp;
   let github: FakeGitHub;
   let lines: string[];
   let running: Running | null;
   /** The session cookie of the person signed in, "name=value". */
   let cookie: string;
-  /** What each round was granted inside the boundary. */
-  let granted: BoundaryGrants[];
-  /** A boundary that surrounds nothing and records what it was asked for. */
-  const recording: Boundary = {
-    name: "landlock",
-    check: () => Promise.resolve({ ok: true, detail: "a stand-in" }),
-    wrap: (command, args, grants) => {
-      granted.push(grants);
-      return { command, args };
-    },
-  };
 
   beforeEach(async () => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), "sift-serve-")));
     sampleSource(dir, [88]);
-    api = await startFakeApi();
+    anthropic = submitsTheSample();
     fake = new FakeApp();
     github = fake.person("alice", [{ id: 99, account: "acme", type: "Organization" }]);
     github.pulls = [snapshot(88, { headSha: HEAD, headRef: "feature/88", baseRef: "main" })];
@@ -436,12 +289,10 @@ describe("sift serve", () => {
     lines = [];
     running = null;
     cookie = "";
-    granted = [];
   });
 
   afterEach(async () => {
     await running?.close();
-    await api.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -459,7 +310,6 @@ describe("sift serve", () => {
     over: Record<string, string> = {},
     options: Partial<ServeOptions> = {},
   ): Promise<Running> {
-    const bin = standIn(dir);
     const webDir = join(dir, "web");
     mkdirSync(webDir, { recursive: true });
     writeFileSync(join(webDir, "index.html"), "<!doctype html><title>Sift</title>");
@@ -470,14 +320,11 @@ describe("sift serve", () => {
       app: fake.app(serverSettingsFromEnv(settings).signIn ?? undefined),
       createClient: fake.createClient,
       webDir,
-      boundary: recording,
       provider: (settings) =>
-        claudeProvider({
-          command: bin,
-          env: { PATH: process.env.PATH ?? "", HOME: dir },
+        claudeApiProvider({
           credential: { kind: "api-key", key: settings.apiKey ?? "" },
-          apiUpstream: api.url,
-          boundary: recording,
+          fetch: anthropic.fetch,
+          maxRetries: 0,
         }),
       triage: { remote: fileRemote(dir) },
       ...options,
@@ -578,13 +425,18 @@ describe("sift serve", () => {
     expect(events).toContain("github.checked");
   });
 
-  it("runs the agent on the key without giving it the key, and keeps the key out of every file and log line", async () => {
+  it("runs triage through the Anthropic API from its own process, and keeps the key out of every file and log line", async () => {
     await startServe();
     const settings = (await (await call("/api/settings")).json()) as SettingsResponse;
     expect(settings).toMatchObject({
       source: "environment",
       configFile: null,
+      provider: "claude-api",
+      providerLabel: "Claude API",
+      providerTested: true,
       credential: "api-key",
+      model: "claude-haiku-5-5",
+      agentTool: false,
       names: { model: "SIFT_AGENT_MODEL", timeoutMinutes: "SIFT_TRIAGE_TIMEOUT_MINUTES" },
       check: { ok: true, account: "API key" },
     });
@@ -595,148 +447,21 @@ describe("sift serve", () => {
       headers: { origin: "http://127.0.0.1:7999" },
     });
     expect(asked.status).toBe(202);
-    const state = await waitForRun();
-    expect(state.lastRun?.status).toBe("succeeded");
+    expect((await waitForRun()).lastRun?.status).toBe("succeeded");
     await running?.triage.idle();
 
-    // The agent tool had a run secret and the proxy's address; the API got the key.
-    const envs = readFileSync(join(dir, "envs.jsonl"), "utf8");
-    const secrets = [
-      KEY,
-      CLIENT_SECRET,
-      ENCRYPTION_KEY,
-      ...fake.tokens.keys(),
-      ...fake.refreshTokens.keys(),
-    ];
-    for (const secret of secrets) expect(envs).not.toContain(secret);
-    const agentEnv = JSON.parse(envs.split("\n")[0] ?? "{}") as Record<string, string>;
-    expect(agentEnv.ANTHROPIC_API_KEY).toMatch(/^sift-run-/);
-    expect(agentEnv.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-    const messages = api.seen.filter((r) => r.url === "/v1/messages");
-    expect(messages).toHaveLength(1);
-    expect(messages[0]?.headers["x-api-key"]).toBe(KEY);
+    // No tool was started, so the run has no folder for a tool's own files.
+    const run = join(realpathSync(join(dir, "data")), "runs", "1");
+    expect(readdirSync(run).sort()).toEqual(["input", "log", "out", "skill"]);
+    // The key went to the API from Sift's own process.
+    expect(anthropic.messages()).toHaveLength(2);
+    expect(JSON.stringify(anthropic.messages()[0]?.headers)).toContain(KEY);
 
     // The token counts the API reported are stored with the run.
     const usage = running?.store.sqlite
       .prepare("select usage from triage_runs order by id desc limit 1")
       .get() as { usage: string };
-    expect(JSON.parse(usage.usage).raw.api).toEqual({
-      requests: 1,
-      inputTokens: 9,
-      outputTokens: 70,
-      cacheReadTokens: 5000,
-      cacheWriteTokens: 800,
-    });
-
-    const finished = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
-    expect(finished.find((l) => l.event === "run.finished")).toMatchObject({
-      status: "succeeded",
-      costUsd: 0.0123,
-    });
-
-    // No secret in any line of the log, nor in any file under the data directory:
-    // not the key, not the App's, not alice's tokens.
-    await running?.close();
-    running = null;
-    for (const line of lines) {
-      for (const secret of secrets) expect(line).not.toContain(secret);
-    }
-    for (const file of filesUnder(join(dir, "data"))) {
-      const content = readFileSync(file);
-      for (const secret of secrets) expect(content.includes(secret), file).toBe(false);
-    }
-  });
-
-  it("puts each round inside the boundary with the run's folders and Sift's two ports, and deletes the tool's own files after the run", async () => {
-    await startServe();
-    const settings = (await (await call("/api/settings")).json()) as SettingsResponse;
-    expect(settings.boundary).toEqual({ name: "landlock", ok: true, detail: "a stand-in" });
-    await call("/api/repos/acme/shop/pulls/88/triage", {
-      method: "POST",
-      headers: { origin: "http://127.0.0.1:7999" },
-    });
-    expect((await waitForRun()).lastRun?.status).toBe("succeeded");
-    await running?.triage.idle();
-
-    const run = join(realpathSync(join(dir, "data")), "runs", "1");
-    expect(granted).toHaveLength(1);
-    expect(granted[0]?.read).toEqual([
-      join(run, "checkout"),
-      join(run, "input"),
-      join(run, "out"),
-      join(run, "skill"),
-    ]);
-    expect(granted[0]?.write).toEqual([join(run, "out"), join(run, "home"), join(run, "tmp")]);
-    // Sift's tool server and the key proxy, and nothing else on the network.
-    const agentEnv = JSON.parse(
-      readFileSync(join(dir, "envs.jsonl"), "utf8").split("\n")[0] ?? "{}",
-    ) as Record<string, string>;
-    const proxyPort = Number(new URL(agentEnv.ANTHROPIC_BASE_URL ?? "").port);
-    expect(new Set(granted[0]?.connect).size).toBe(2);
-    expect(granted[0]?.connect).toContain(proxyPort);
-    expect(granted[0]?.openNetwork).toBeUndefined();
-
-    // The tool's home was the run's, and went with the checkout.
-    expect(agentEnv.HOME).toBe(join(run, "home"));
-    expect(agentEnv.TMPDIR).toBe(join(run, "tmp"));
-    expect(agentEnv.CLAUDE_CONFIG_DIR).toBe(join(run, "home", ".claude"));
-    expect(readdirSync(run).sort()).toEqual(["input", "log", "out", "skill"]);
-    for (const file of filesUnder(join(dir, "data"))) {
-      expect(readFileSync(file).includes("THE-CODE-IT-READ"), file).toBe(false);
-    }
-  });
-
-  it("runs triage through the Anthropic API with no agent tool, on a host that could set no boundary up", async () => {
-    const anthropic = fakeAnthropic({
-      steps: [
-        { calls: [{ name: "submit", input: { triage: sampleTriage } }] },
-        { text: "Triaged." },
-      ],
-    });
-    const lacking: Boundary = {
-      ...recording,
-      check: () => Promise.resolve({ ok: false, message: "No Landlock on this host." }),
-    };
-    await startServe(
-      { SIFT_AGENT_PROVIDER: "claude-api" },
-      {
-        boundary: lacking,
-        provider: (settings) =>
-          claudeApiProvider({
-            credential: { kind: "api-key", key: settings.apiKey ?? "" },
-            fetch: anthropic.fetch,
-            maxRetries: 0,
-          }),
-      },
-    );
-    const settings = (await (await call("/api/settings")).json()) as SettingsResponse;
-    expect(settings).toMatchObject({
-      provider: "claude-api",
-      providerLabel: "Claude API",
-      providerTested: true,
-      credential: "api-key",
-      model: "claude-haiku-5-5",
-      check: { ok: true, account: "API key" },
-      boundary: { name: "no-tool", ok: true, detail: null },
-    });
-
-    const asked = await call("/api/repos/acme/shop/pulls/88/triage", {
-      method: "POST",
-      headers: { origin: "http://127.0.0.1:7999" },
-    });
-    expect(asked.status).toBe(202);
-    expect((await waitForRun()).lastRun?.status).toBe("succeeded");
-    await running?.triage.idle();
-
-    // Nothing was started, so nothing was put inside a boundary, and the run
-    // has no folder for a tool's own files.
-    expect(granted).toEqual([]);
-    expect(existsSync(join(dir, "envs.jsonl"))).toBe(false);
-    const run = join(realpathSync(join(dir, "data")), "runs", "1");
-    expect(readdirSync(run).sort()).toEqual(["input", "log", "out", "skill"]);
-    // The key went to the API from Sift's own process, and nowhere else.
-    expect(anthropic.messages()).toHaveLength(2);
-    expect(JSON.stringify(anthropic.messages()[0]?.headers)).toContain(KEY);
+    expect(JSON.parse(usage.usage).raw.api).toMatchObject({ requests: 2 });
 
     // The cost Sift computed is what the day's limit counts and the page shows.
     const cost = (2 * (10 * 0.1 + 20 * 0.5)) / 1e6;
@@ -750,19 +475,39 @@ describe("sift serve", () => {
       provider: "claude-api",
       model: "claude-haiku-5-5",
       credential: "api-key",
-      boundary: "no-tool",
     });
     expect(events.filter((line) => line.event === "sift.warning")).toEqual([]);
     expect(events.find((line) => line.event === "run.finished")).toMatchObject({
       status: "succeeded",
     });
 
+    // No secret in any line of the log, nor in any file under the data directory:
+    // not the key, not the App's, not alice's tokens.
+    const secrets = [
+      KEY,
+      CLIENT_SECRET,
+      ENCRYPTION_KEY,
+      ...fake.tokens.keys(),
+      ...fake.refreshTokens.keys(),
+    ];
     await running?.close();
     running = null;
-    for (const line of lines) expect(line).not.toContain(KEY);
-    for (const file of filesUnder(join(dir, "data"))) {
-      expect(readFileSync(file).includes(KEY), file).toBe(false);
+    for (const line of lines) {
+      for (const secret of secrets) expect(line).not.toContain(secret);
     }
+    for (const file of filesUnder(join(dir, "data"))) {
+      const content = readFileSync(file);
+      for (const secret of secrets) expect(content.includes(secret), file).toBe(false);
+    }
+  });
+
+  it("starts with SIFT_RUN_BOUNDARY set, and says in one line of its log that it is ignored", async () => {
+    await startServe({ SIFT_RUN_BOUNDARY: "landlock" });
+    const warnings = lines
+      .map((line) => JSON.parse(line) as Record<string, string>)
+      .filter((line) => line.event === "sift.warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toMatch(/^SIFT_RUN_BOUNDARY is set and no longer used/);
   });
 
   it("stops asking for runs through the API once the day's money is spent", async () => {
@@ -806,32 +551,13 @@ describe("sift serve", () => {
     });
   });
 
-  it("refuses to start on a host that cannot set the boundary up, and says what the host lacks", async () => {
-    const lacking: Boundary = {
-      ...recording,
-      check: () =>
-        Promise.resolve({
-          ok: false,
-          message: "This host cannot set up the boundary: no Landlock.",
-        }),
-    };
-    const settings = env();
-    const refused = serve(false, {
-      env: settings,
-      log: () => undefined,
-      app: fake.app(serverSettingsFromEnv(settings).signIn ?? undefined),
-      createClient: fake.createClient,
-      boundary: lacking,
-    });
-    await expect(refused).rejects.toThrow(StartError);
-    await expect(refused).rejects.toThrow(/no Landlock\.\nTo try Sift on this machine/);
-    // Nothing was opened or created.
-    expect(existsSync(join(dir, "data"))).toBe(false);
-  });
-
   it("reads a wrong key as the key's fault, on the settings page and for a run", async () => {
-    api.status = 401;
-    api.errorType = "authentication_error";
+    anthropic = fakeAnthropic({
+      steps: [
+        { error: { status: 401, type: "authentication_error", message: "invalid x-api-key" } },
+      ],
+      models: { status: 401, type: "authentication_error" },
+    });
     await startServe();
     const settings = (await (await call("/api/settings?fresh=1")).json()) as SettingsResponse;
     expect(settings.check).toMatchObject({

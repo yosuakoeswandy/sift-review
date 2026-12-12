@@ -12,10 +12,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { ToolError } from "@anthropic-ai/sdk/lib/tools/ToolError";
 import { VERSION as SDK_VERSION } from "@anthropic-ai/sdk/version";
-import { checkApiKey, keyFailure, KEY_SENTENCES } from "./api-key.ts";
-import { noBoundary } from "./boundary.ts";
+import { ANTHROPIC_API, checkApiKey, keyFailure, KEY_SENTENCES, type ApiUsage } from "./api-key.ts";
 import { localTime } from "./claude.ts";
-import { ANTHROPIC_API, type ApiUsage } from "./key-proxy.ts";
 import {
   isLongPrompt,
   MODEL_PRICES,
@@ -111,7 +109,6 @@ export function claudeApiProvider(options: ClaudeApiOptions = {}): AgentProvider
     defaultModel: CLAUDE_API_DEFAULT_MODEL,
     toolMode: "functions",
     credential: "api-key",
-    boundary: noBoundary,
 
     async check(): Promise<CheckResult> {
       if (!key) return { ok: false, failure: NO_KEY };

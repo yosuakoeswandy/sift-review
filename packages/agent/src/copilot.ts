@@ -3,7 +3,6 @@
 
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { noBoundary, runGrants, type Boundary } from "./boundary.ts";
 import { capture, minimalEnv, parseLine, spawnLogged, stopFailure } from "./process.ts";
 import type {
   AgentEvent,
@@ -20,21 +19,6 @@ export const COPILOT_DEFAULT_MODEL = "claude-haiku-5.5";
 export interface CopilotOptions {
   command?: string;
   env?: NodeJS.ProcessEnv;
-  /**
-   * A token for each round, in place of the person's own login: on a shared
-   * Sift, an installation token of its GitHub App on an organization, which
-   * that organization's Copilot pays for. GitHub documents this for the
-   * Copilot SDK, not for the CLI; nobody has tried it.
-   */
-  githubToken?: () => Promise<string>;
-  /**
-   * What surrounds each round's process; nothing by default. The tool reaches
-   * GitHub itself, so a boundary keeps it to the run's folders and leaves its
-   * network open.
-   */
-  boundary?: Boundary;
-  /** Folders the tool's commands read besides the run's, such as Sift's own code, inside a boundary. */
-  boundaryReadDirs?: string[];
 }
 
 /** Where the Copilot CLI finds its login and its host. */
@@ -42,7 +26,6 @@ const COPILOT_ENV = ["COPILOT_GITHUB_TOKEN", "COPILOT_HOME", "COPILOT_GH_HOST", 
 
 export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
   const command = options.command ?? "copilot";
-  const boundary = options.boundary ?? noBoundary;
   const env = {
     ...minimalEnv(COPILOT_ENV, options.env ?? process.env),
     COPILOT_AUTO_UPDATE: "false",
@@ -54,8 +37,7 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
     tested: false,
     defaultModel: COPILOT_DEFAULT_MODEL,
     toolMode: "commands",
-    credential: options.githubToken ? "organization" : "login",
-    boundary,
+    credential: "login",
 
     async check(): Promise<CheckResult> {
       const version = await capture(command, ["--version"], env);
@@ -92,40 +74,11 @@ export function copilotProvider(options: CopilotOptions = {}): AgentProvider {
           const logFile = join(session.logDir, `round-${round}.jsonl`);
           round++;
           const events: Record<string, unknown>[] = [];
-          let roundEnv: Record<string, string> = env;
-          if (options.githubToken) {
-            try {
-              // An installation token lives an hour: a fresh one per round.
-              roundEnv = { ...env, COPILOT_GITHUB_TOKEN: await options.githubToken() };
-            } catch (error) {
-              return {
-                sessionId: id,
-                model: null,
-                usage: null,
-                apiUsage: null,
-                denied: [],
-                durationMs: 0,
-                failure: {
-                  kind: "github",
-                  message: `Sift could not get a token for Copilot from its GitHub App: ${error instanceof Error ? error.message : String(error)}`,
-                },
-                text: null,
-              };
-            }
-          }
-          if (session.home) {
-            roundEnv = { ...roundEnv, HOME: session.home.dir, TMPDIR: session.home.tmp };
-          }
-          const grants = runGrants(session);
-          const start = boundary.wrap(command, copilotArgs(session, id, prompt), {
-            ...grants,
-            read: [...grants.read, ...(options.boundaryReadDirs ?? [])],
-            openNetwork: true,
-          });
           const spawned = await spawnLogged({
-            ...start,
+            command,
+            args: copilotArgs(session, id, prompt),
             cwd: session.cwd,
-            env: roundEnv,
+            env,
             stdin: "",
             logFile,
             signal: session.signal,

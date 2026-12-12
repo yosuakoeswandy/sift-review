@@ -46,7 +46,7 @@ const LOCAL: SettingsResponse = {
   },
   triageDisabled: null,
   personal: null,
-  boundary: { name: "none", ok: true, detail: null },
+  agentTool: true,
   spending: null,
 };
 
@@ -62,7 +62,9 @@ const SHARED: SettingsResponse = {
   },
   credential: "api-key",
   personal: { autoTriage: null },
-  boundary: { name: "landlock", ok: true, detail: "Landlock ABI 8 and a seccomp filter" },
+  provider: "claude-api",
+  providerLabel: "Claude API",
+  agentTool: false,
   spending: {
     today: { runs: 3, costUsd: 0.042, runsWithoutCost: 0 },
     month: { runs: 41, costUsd: 12.5, runsWithoutCost: 2 },
@@ -132,10 +134,8 @@ describe("the settings of a shared Sift", () => {
   it("say what surrounds a run, what was spent, the limits, and who caused how many runs", async () => {
     await open(SHARED);
     const deployment = screen.getByRole("region", { name: "Set by this deployment" });
-    expect(deployment.textContent).toContain(
-      "A boundary of the operating system: Landlock ABI 8 and a seccomp filter",
-    );
-    expect(deployment.textContent).toContain("SIFT_RUN_BOUNDARY");
+    expect(deployment.textContent).toContain("No agent tool is started");
+    expect(deployment.textContent).not.toContain("SIFT_RUN_BOUNDARY");
 
     const spending = screen.getByRole("region", { name: "Runs and what they cost" });
     const text = spending.textContent ?? "";
@@ -155,22 +155,6 @@ describe("the settings of a shared Sift", () => {
     ]);
     // A login is text, whatever it holds.
     expect(spending.querySelector("b")).toBeNull();
-  });
-
-  it("say so when the boundary cannot be set up, and when there is none", async () => {
-    await open({
-      ...SHARED,
-      boundary: { name: "landlock", ok: false, detail: "This host cannot set up the boundary." },
-    });
-    const broken = screen.getByRole("region", { name: "Set by this deployment" }).textContent;
-    expect(broken).toContain("The boundary cannot be set up, so runs will not start");
-    expect(broken).toContain("This host cannot set up the boundary.");
-    cleanup();
-
-    await open({ ...SHARED, boundary: { name: "none", ok: true, detail: null } });
-    expect(screen.getByRole("region", { name: "Set by this deployment" }).textContent).toContain(
-      "No boundary of the operating system",
-    );
   });
 });
 

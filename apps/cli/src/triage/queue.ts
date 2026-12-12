@@ -675,18 +675,6 @@ export class TriageQueue {
     return this.#checking;
   }
 
-  /** What surrounds a run, and whether this host can set it up. */
-  async #boundaryState(agent: AgentProvider): Promise<SettingsResponse["boundary"]> {
-    // A provider that starts no tool has no process to put a boundary around.
-    if (agent.toolMode === "functions") return { name: "no-tool", ok: true, detail: null };
-    const check = await agent.boundary.check();
-    return {
-      name: agent.boundary.name,
-      ok: check.ok,
-      detail: check.ok ? check.detail : check.message,
-    };
-  }
-
   /** The triage settings, where they are changed, and whether the tool can run. */
   async settings(fresh = false): Promise<SettingsResponse> {
     const { config } = this.#options;
@@ -709,7 +697,7 @@ export class TriageQueue {
       check: await this.check(fresh),
       triageDisabled: this.disabled,
       personal: null,
-      boundary: await this.#boundaryState(agent),
+      agentTool: agent.toolMode !== "functions",
       spending: this.#options.limits ? spending(this.#db, this.#options.limits, this.#now()) : null,
     };
   }

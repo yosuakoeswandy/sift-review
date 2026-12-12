@@ -154,12 +154,8 @@ function sentence(failure: AgentFailure, label: string): string {
   return `${failure.message} ${label} said: “${failure.toolMessage.trim()}”`;
 }
 
-/**
- * In a run's folder, what holds the repository's code and goes when the run
- * ends: the checkout, and the agent tool's own files, its session transcripts
- * among them, when the tool's home folder is the run's.
- */
-const GONE_AFTER_A_RUN = ["checkout", "home", "tmp"];
+/** In a run's folder, what holds the repository's code and goes when the run ends. */
+const GONE_AFTER_A_RUN = ["checkout"];
 
 /** Delete run folders beyond the newest `keep`, and what runs no longer running left of their code. */
 export async function pruneRuns(
@@ -374,14 +370,6 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
     for (const dir of [dirs.input, dirs.out, dirs.log]) {
       mkdirSync(dir, { recursive: true });
     }
-    // A tool paid for by the deployment has no login to find in a home folder,
-    // so it gets one of the run's, and leaves its transcripts there. A provider
-    // that starts no tool has no files of its own.
-    const home =
-      agent.credential === "login" || agent.toolMode === "functions"
-        ? undefined
-        : { dir: join(runDir, "home"), tmp: join(runDir, "tmp") };
-    if (home) for (const dir of Object.values(home)) mkdirSync(dir, { recursive: true });
 
     let token: string;
     try {
@@ -618,7 +606,6 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       commands,
       model,
       logDir: dirs.log,
-      ...(home ? { home } : {}),
       signal,
       onEvent: (event) => progress({ phase: "event", event }),
     });
@@ -642,7 +629,7 @@ export async function runTriage(deps: TriageDeps, request: TriageRequest): Promi
       state.model ??= result.model;
       // Claude Code reports the session's totals after each round.
       state.usage = result.usage ?? state.usage;
-      // What the API itself reported to Sift's key proxy is added up over the rounds.
+      // What the model's API itself reported is added up over the rounds.
       if (result.apiUsage) apiUsage = addUsage(apiUsage ?? emptyUsage(), result.apiUsage);
       if (apiUsage) state.usage = withApiUsage(state.usage, apiUsage);
       if (result.denied.length > 0) {

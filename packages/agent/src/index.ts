@@ -29,14 +29,6 @@ export {
   copilotProvider,
   type CopilotOptions,
 } from "./copilot.ts";
-export {
-  landlockBoundary,
-  noBoundary,
-  runGrants,
-  type Boundary,
-  type BoundaryCheck,
-  type BoundaryGrants,
-} from "./boundary.ts";
 export { fakeProvider, type FakeProvider, type FakeRound, type FakeScript } from "./fake.ts";
 export {
   fakeAnthropic,
@@ -46,8 +38,7 @@ export {
   type FakeStep,
   type FakeToolCall,
 } from "./fake-anthropic.ts";
-export { checkApiKey, keyFailure } from "./api-key.ts";
-export { addUsage, emptyUsage, startKeyProxy, type ApiUsage, type KeyProxy } from "./key-proxy.ts";
+export { addUsage, checkApiKey, emptyUsage, keyFailure, type ApiUsage } from "./api-key.ts";
 export { compareVersions, minimalEnv } from "./process.ts";
 export type {
   AgentCredential,

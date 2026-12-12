@@ -14,13 +14,13 @@ Sift runs on the reviewer's own machine: one `sift` command serves the app on lo
 |---|---|
 | `docs/` | Architecture; `deploy.md`, `deploy-azure.md` and `deploy-aws.md`, the guides to deploying `sift serve` |
 | `skills/sift-pr-triage/` | The triage skill: `SKILL.md`, the JSON schema in `references/schema.md`, helper scripts |
-| `scripts/` | Developer commands. `dummy-pr/` holds the made-up sandbox app (`base.patch`) and its feature patches; `boundary/` holds the attempts to get out of a run |
+| `scripts/` | Developer commands. `dummy-pr/` holds the made-up sandbox app (`base.patch`) and its feature patches |
 | `fixtures/` | Sample diff and triage output. See `fixtures/README.md` |
 | `packages/schema` | Zod schema, types, enums and length limits of `sift-triage.json` |
 | `packages/diff` | Unified diff parser and `resolveRange`, shared by the validator and the UI |
 | `packages/validator` | `validateTriage`, the `sift-validate` and `sift-annotate` commands; a port of the skill's Python scripts |
 | `packages/github` | GitHub client: token lookup, queries, error kinds. Nothing else talks to GitHub |
-| `packages/agent` | The `AgentProvider` interface; the Claude Code and Copilot CLI providers; the Claude API provider, which starts no tool and calls the Anthropic API with Sift's functions as its only tools (`claude-api.ts`, with its price table in `prices.ts`); the API-key proxy; the `Boundary` around the agent tool's process, with its launcher for Linux in `boundary/` (C, built by the image); a fake provider and a stand-in for the Anthropic API (`fakeAnthropic`) for tests |
+| `packages/agent` | The `AgentProvider` interface; the Claude Code and Copilot CLI providers; the Claude API provider, which starts no tool and calls the Anthropic API with Sift's functions as its only tools (`claude-api.ts`, with its price table in `prices.ts`, and the key's check in `api-key.ts`); a fake provider and a stand-in for the Anthropic API (`fakeAnthropic`) for tests |
 | `packages/api-types` | Types shared by the web app and the server. Types only |
 | `apps/cli` | The `sift` command: settings (from config.json, or the environment for `sift serve`), SQLite (Drizzle) and migrations, the Hono server, the inbox sync, triage runs and a day's limits on them (`src/triage/`), signing in to a shared Sift (`src/auth/`), who a request is from (`src/people.ts`), and backup and restore (`src/backup.ts`) |
 | `apps/web` | The React app: Vite, TanStack Router and Query, Tailwind, shadcn/ui |
@@ -43,9 +43,8 @@ Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything 
 | `pnpm sift --sample` | Run Sift on the made-up sample pull request, without a token and without GitHub. Data goes to a temporary folder |
 | `pnpm sift --no-poll` | Without refreshing from GitHub in the background |
 | `pnpm dev` | Server with reload plus the Vite dev server on http://localhost:5173; data in `local/dev-data` |
-| `pnpm sift serve` | Sift as a server, configured only by environment variables (`sift serve --help` lists them); `--sample` needs none. What the container image runs. Outside Linux it also needs `SIFT_RUN_BOUNDARY=none`, which a loopback `SIFT_PUBLIC_URL` allows |
+| `pnpm sift serve` | Sift as a server, configured only by environment variables (`sift serve --help` lists them); `--sample` needs none. What the container image runs. It offers only the `claude-api` provider, which needs `ANTHROPIC_API_KEY` |
 | `docker build -t sift .` | Build the container image of `sift serve`. `docs/deploy.md` says how to run it |
-| `docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell` | In the image, on Linux 6.12 or newer: try to get out of a run with none of Sift's checks, without and inside the boundary. `agent` in place of `shell` does it through the real agent tool with the checks on; it needs `ANTHROPIC_API_KEY` and spends a few cents |
 | `pnpm sift backup <file>`, `pnpm sift restore <file>` | Copy the database of the data directory to one file while Sift runs, and put one back. `-` is standard output or input; `--data-dir` as for `sift` |
 | `pnpm github-app --url <address>` | Create the GitHub App a shared Sift signs people in with (`--org` for an organization's), and write its settings to `local/sift.env` |
 | `SIFT_E2E_SAMPLE_URL=… SIFT_E2E_WRITES_URL=… pnpm e2e` | The end-to-end tests against Sifts already running in sample mode, such as two containers, instead of starting their own |
@@ -62,7 +61,7 @@ Needs macOS, Node 24 or newer, pnpm, and `python3` for one test. Run everything 
 - **Packages export their source** (`"exports": "./src/index.ts"`). Import them by name, for example `@sift/diff`.
 - **One implementation of line ranges.** Anything that places an anchor, focus range or slice on diff lines calls `resolveRange` or `linesInRange` from `@sift/diff`.
 - **The model of the `claude-api` provider can do only what the functions in `apps/cli/src/triage/function-tools.ts` and `agent-tools.ts` do.** A new function, or a new argument of one, takes no command, address or absolute path, sends every path through `safe-path.ts`, reads the repository from git's objects at a commit and not from the checkout's files, and gets its hostile cases in `apps/cli/test/function-tools.test.ts`. A model the provider may use needs its list prices in `packages/agent/src/prices.ts`.
-- **The agent tool starts in one place per provider,** through the provider's `Boundary`. On macOS that is `noBoundary`; a test of `sift serve` passes a stand-in. The launcher itself only runs on Linux: after changing it or what a run is granted (`runGrants`), build the image and run `scripts/boundary/attempts.ts shell` in it.
+- **The agent tool starts in one place per provider.** Claude Code and the Copilot CLI run only in the local `sift`, on a person's own login; `sift serve` refuses them and its image has neither.
 - **No test uses the person's token or the network.** Server tests pass `fakeAccess()` (`apps/cli/test/fake-github.ts`), or for a shared Sift `FakeApp` (`apps/cli/test/fake-app.ts`), a stand-in for GitHub's sign-in and the App; client tests pass a fake `fetch`. No test starts a real agent tool or calls the real API: use `fakeProvider` from `@sift/agent`, a stand-in executable as `packages/agent/test/claude.test.ts` does, or `fakeAnthropic` as the `fetch` of the Claude API provider.
 - **The Python validator stays the reference** until the skill stops shipping it. A change to `validate_triage.py` must be ported to `packages/validator`; `packages/validator/test/agreement.test.ts` fails until it is.
 

@@ -614,8 +614,8 @@ describe("the routes", () => {
       timeoutMinutes: 20,
       check: { ok: true, version: "1.0.0", message: null },
       triageDisabled: null,
-      // One person's Sift: nothing surrounds the agent, and nothing is counted.
-      boundary: { name: "none", ok: true, detail: null },
+      // One person's Sift: an agent tool on their login, and nothing is counted.
+      agentTool: true,
       spending: null,
     });
   });

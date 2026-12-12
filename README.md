@@ -56,7 +56,7 @@ Put HTTPS in front of it (a reverse proxy or a load balancer) and set `SIFT_PUBL
 
 **`docs/deploy.md` is the whole guide**: what the host must provide, every step, backup and restore, updating, and removing everything. `docs/deploy-azure.md` and `docs/deploy-aws.md` are the same on Azure and on AWS, as commands to paste.
 
-With the default provider, each run's agent is started inside a boundary of the Linux kernel (Landlock and a seccomp filter): it reaches the run's folders and nothing else on the disk, and on the network only the port numbers of Sift's own tools and of the proxy that adds the API key, even if a pull request talks it into trying. That needs Linux 6.12 or newer, and Sift does not start on a host that cannot set it up. `docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell` tries about forty ways out on the host it runs on.
+A shared Sift starts no agent tool. It calls the Anthropic API itself, and all the model can do is call Sift's own functions: read the repository at the pull request's commit, and hand in the triage. Claude Code and the Copilot CLI run only in the local `sift`, on a person's own login; the image has neither, and it runs on any Linux host.
 
 | Variable | Default | |
 |---|---|---|
@@ -67,19 +67,18 @@ With the default provider, each run's agent is started inside a boundary of the 
 | `SIFT_ENCRYPTION_KEY` | required | 32 random bytes (`openssl rand -base64 32`) that encrypt the tokens Sift stores |
 | `SIFT_ALLOWED_USERS` | | GitHub logins that may sign in, separated by commas |
 | `SIFT_ALLOWED_ORGS` | | Organizations whose people may sign in: someone the App's installation on that organization reaches. One of the two lists is required |
-| `ANTHROPIC_API_KEY` | required with `claude` and `claude-api` | Pays for triage runs. The agent tool never sees it (see `docs/architecture.md`) |
+| `ANTHROPIC_API_KEY` | required | Pays for triage runs. It stays in Sift's own process (see `docs/architecture.md`) |
 | `SIFT_PUBLIC_URL` | `http://localhost:<port>` | The address people open: `https://`, or `http://` on a loopback address |
 | `SIFT_DATA_DIR` | `/data` in the image | Database, clones and runs |
 | `SIFT_PORT` | `7438` | |
 | `SIFT_LISTEN_ADDRESS` | `0.0.0.0` in the image, else `127.0.0.1` | |
-| `SIFT_AGENT_PROVIDER` | `claude` | `claude-api`: no agent tool; Sift calls the Anthropic API itself and the model can only call Sift's own functions, so no boundary is set up or needed. `copilot`: the Copilot CLI billed to the repository's organization through the App (untested, see below) |
+| `SIFT_AGENT_PROVIDER` | `claude-api` | The Anthropic API, called by Sift itself. `claude` and `copilot` are refused: they start an agent tool, which only the local `sift` does |
 | `SIFT_AGENT_MODEL` | `claude-haiku-5-5` | |
 | `SIFT_TRIAGE_AUTO` | `false` | Triage the pull requests that request someone's review after their inbox refreshes. Each person can turn it off for themselves on the settings page |
 | `SIFT_TRIAGE_TIMEOUT_MINUTES` | `20` | |
 | `SIFT_LIMIT_RUNS_PER_DAY` | `200` | Runs a day (UTC) for everybody together; `0` for no limit |
 | `SIFT_LIMIT_RUNS_PER_PERSON_PER_DAY` | `50` | Runs a day that one person may cause; `0` for no limit |
-| `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the costs the agent tool reports; `0` for no limit |
-| `SIFT_RUN_BOUNDARY` | `landlock` | Not used with `claude-api`. `none` runs without the boundary; accepted only with a loopback `SIFT_PUBLIC_URL` and a loopback `SIFT_LISTEN_ADDRESS` (or `0.0.0.0` inside the image), for trying Sift on one machine such as a Mac |
+| `SIFT_LIMIT_USD_PER_DAY` | `20` | Dollars a day for runs, by the cost Sift computes for each; `0` for no limit |
 | `SIFT_SYNC_INTERVAL_MINUTES` | `3` | `0` for no background refresh. Only the inboxes of people who used Sift in the last half hour are refreshed |
 
 A missing or wrong variable stops the start with a sentence that names it; `sift serve --help` lists them all. `docker run … sift serve --sample` serves the made-up sample without sign-in, a token or a key; it stays on the loopback address.
@@ -95,10 +94,9 @@ Their GitHub login and avatar address; per sign-in, their GitHub token and the t
 ## Known limitations
 
 - Sift runs on macOS, or on Linux as the container image (`sift serve`). It does not start on Windows.
-- The triage agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. Locally that is not an operating-system sandbox; `sift serve` adds one. With `claude-api` there is no agent tool and nothing to sandbox.
-- `sift serve` with an agent tool needs a Linux host with kernel 6.12 or newer. On a Mac, with Docker Desktop or without a container, the boundary may be missing: `SIFT_RUN_BOUNDARY=none` starts it for trying on one machine. With `SIFT_AGENT_PROVIDER=claude-api` it needs neither.
+- Locally the triage agent has no shell, only file tools and Sift's own tools, kept to the run's folders by Claude Code's permission rules and Sift's checks. That is not an operating-system sandbox. A shared Sift starts no agent tool, so there is nothing to sandbox: the model can only call Sift's functions.
 - The `claude-api` provider works with the models Sift has list prices for (`packages/agent/src/prices.ts`), because it computes each run's cost itself.
-- The Copilot provider has never run against the real tool, locally or billed to an organization.
+- The Copilot CLI provider has never run against the real tool.
 
 ### Help test the Copilot provider
 
@@ -109,14 +107,6 @@ pnpm sift triage <owner/name#number> --provider copilot
 ```
 
 Then open an issue with what it printed and the files in `~/.sift/runs/<run id>/log`. Check them first: the log holds what the agent read from the pull request.
-
-A shared Sift runs the Copilot CLI with an installation token of its GitHub App on the repository's organization, which GitHub documents for the Copilot SDK and not for the CLI. If your organization has Copilot Business or Enterprise, run this twice, once with your own fine-grained token that has the "Copilot Requests" permission, and once with an installation token (`ghs_…`) of an App installed on the organization with the organization permission "Copilot Requests: Read-only":
-
-```
-COPILOT_GITHUB_TOKEN=<token> copilot -p 'Reply with the single word OK.' -s --no-ask-user --output-format=json
-```
-
-Then open an issue with the exit code and the output of each, and whether the second was refused and with what words.
 
 ## Read more
 

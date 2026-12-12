@@ -72,12 +72,11 @@ function setup(steps: FakeStep[], more: Partial<SessionOptions> = {}, tools: Age
 }
 
 describe("the Claude API provider", () => {
-  it("is a provider of functions paid for by a key, with nothing around it", () => {
+  it("is a provider of functions paid for by a key", () => {
     const { provider } = setup([{}]);
     expect(provider.name).toBe("claude-api");
     expect(provider.toolMode).toBe("functions");
     expect(provider.credential).toBe("api-key");
-    expect(provider.boundary.name).toBe("none");
   });
 
   it("runs the loop until the model stops, calling Sift's tools in between", async () => {

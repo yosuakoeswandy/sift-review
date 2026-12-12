@@ -1,9 +1,51 @@
-// The deployment's Anthropic API key: checking it, and the sentences for its
-// failures. `claude auth status` cannot check a key (it reports any value as
-// signed in), so Sift asks the API itself.
+// The Anthropic API key of the `claude-api` provider: checking it, the
+// sentences for its failures, and the token counts the API reports.
 
-import { ANTHROPIC_API, errorType, type UpstreamError } from "./key-proxy.ts";
 import type { AgentFailure } from "./types.ts";
+
+/** The Anthropic API's address. */
+export const ANTHROPIC_API = "https://api.anthropic.com";
+
+/** Token counts as the API itself reported them, added up over the requests. */
+export interface ApiUsage {
+  /** Requests the model answered. */
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+/** An error the API answered with. */
+export interface UpstreamError {
+  status: number;
+  /** The API's own error type, such as `authentication_error`. */
+  type: string | null;
+}
+
+export function emptyUsage(): ApiUsage {
+  return { requests: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+}
+
+export function addUsage(a: ApiUsage, b: ApiUsage): ApiUsage {
+  return {
+    requests: a.requests + b.requests,
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+  };
+}
+
+/** The `error.type` of an API error body. A low balance comes back as an invalid request. */
+export function errorType(body: unknown): string | null {
+  const error = (body as { error?: { type?: unknown; message?: unknown } } | null)?.error;
+  if (!error || typeof error.type !== "string") return null;
+  if (typeof error.message === "string" && /credit balance/i.test(error.message)) {
+    return "billing_error";
+  }
+  return error.type;
+}
 
 export const KEY_SENTENCES = {
   wrong:

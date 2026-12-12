@@ -62,7 +62,7 @@ function Settings({ settings }: { settings: SettingsResponse }) {
       <Section title={settings.personal ? "Set by this deployment" : "Triage"}>
         <dl className="m-0 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-6 gap-y-3">
           <Item
-            name={settings.boundary.name === "no-tool" ? "Agent" : "Agent tool"}
+            name={settings.agentTool ? "Agent tool" : "Agent"}
             setting={settings.names.provider}
           >
             {settings.providerLabel}
@@ -130,15 +130,8 @@ function Settings({ settings }: { settings: SettingsResponse }) {
             {settings.timeoutMinutes} minutes per run
           </Item>
           {!settings.triageDisabled && (
-            <Item
-              name="Around a run"
-              setting={
-                settings.source === "environment" && settings.boundary.name !== "no-tool"
-                  ? "SIFT_RUN_BOUNDARY"
-                  : null
-              }
-            >
-              <Boundary settings={settings} />
+            <Item name="Around a run" setting={null}>
+              <AroundRun settings={settings} />
             </Item>
           )}
         </dl>
@@ -150,7 +143,7 @@ function Settings({ settings }: { settings: SettingsResponse }) {
         </Section>
       )}
 
-      <Section title={settings.boundary.name === "no-tool" ? "Agent check" : "Agent tool check"}>
+      <Section title={settings.agentTool ? "Agent tool check" : "Agent check"}>
         {settings.triageDisabled ? (
           <p className="m-0 text-muted-foreground">{settings.triageDisabled}</p>
         ) : (
@@ -158,7 +151,7 @@ function Settings({ settings }: { settings: SettingsResponse }) {
             <Check
               label={settings.providerLabel}
               check={settings.check}
-              tool={settings.boundary.name !== "no-tool"}
+              tool={settings.agentTool}
             />
           )
         )}
@@ -209,10 +202,9 @@ function Personal({ autoTriage }: { autoTriage: boolean | null }) {
   );
 }
 
-/** What keeps a run's agent to its folders, besides the tool's own rules and Sift's checks. */
-function Boundary({ settings }: { settings: SettingsResponse }) {
-  const { boundary } = settings;
-  if (boundary.name === "no-tool") {
+/** What keeps a run's agent to what it may do. */
+function AroundRun({ settings }: { settings: SettingsResponse }) {
+  if (!settings.agentTool) {
     return (
       <>
         No agent tool is started
@@ -224,42 +216,12 @@ function Boundary({ settings }: { settings: SettingsResponse }) {
       </>
     );
   }
-  if (boundary.name === "none") {
-    return settings.source === "environment" ? (
-      <>
-        <span className="text-warn">No boundary of the operating system</span>
-        <span className="block text-[13px] text-muted-foreground">
-          The agent tool runs with Sift's own rights; only its own rules and Sift's checks keep a
-          run in its folders. For trying Sift on one machine, not for other people.
-        </span>
-      </>
-    ) : (
-      <>
-        The agent tool's own rules and Sift's checks
-        <span className="block text-[13px] text-muted-foreground">
-          The agent has no shell and may read only the run's folders. It runs with your own rights;
-          no boundary of the operating system surrounds it.
-        </span>
-      </>
-    );
-  }
-  if (!boundary.ok) {
-    return (
-      <>
-        <span className="text-bad">The boundary cannot be set up, so runs will not start</span>
-        {boundary.detail && <span className="block text-[13px]">{boundary.detail}</span>}
-      </>
-    );
-  }
   return (
     <>
-      A boundary of the operating system{boundary.detail ? `: ${boundary.detail}` : ""}
+      The agent tool's own rules and Sift's checks
       <span className="block text-[13px] text-muted-foreground">
-        The agent tool reaches the run's folders and nothing else on this machine
-        {settings.credential === "organization"
-          ? ", and the network"
-          : ", and on the network only the port numbers of Sift's tools and the key proxy"}
-        , even if a pull request talks it into trying.
+        The agent has no shell and may read only the run's folders. It runs with your own rights; no
+        boundary of the operating system surrounds it.
       </span>
     </>
   );

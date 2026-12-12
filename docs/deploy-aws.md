@@ -2,7 +2,7 @@
 
 `docs/deploy.md` on AWS, as commands to paste: one EC2 machine running Ubuntu 24.04 and Docker, an EBS volume for Sift's data, and Caddy in front for HTTPS. Read `docs/deploy.md` for what each step is for, every setting, limits, and what to do when Sift does not start.
 
-Why a machine of your own: Sift's database needs a disk that behaves like a local one, and each run's agent needs a kernel with Landlock (Linux 6.12 or newer). An EBS volume and the kernel of Ubuntu 24.04's AWS image give both. App Runner keeps no disk between deployments, and the storage that outlives a task on Fargate is a file share (EFS), which SQLite cannot lock safely, so they do not fit. EKS fits with one replica and an EBS volume, if its nodes' kernel is new enough; this guide does not cover it.
+Why a machine of your own: Sift's database needs a disk that behaves like a local one. An EBS volume gives that. App Runner keeps no disk between deployments, and the storage that outlives a task on Fargate is a file share (EFS), which SQLite cannot lock safely, so they do not fit. EKS fits with one replica and an EBS volume; this guide does not cover it.
 
 You need:
 
@@ -70,19 +70,14 @@ Without a domain, a name of a wildcard DNS service such as `sslip.io` works for 
 ssh -i ~/.ssh/sift-aws.pem ubuntu@$HOST
 ```
 
-On the machine, bring it up to date and restart it, so that it runs its current kernel:
+On the machine, bring it up to date and restart it:
 
 ```
 sudo apt-get update && sudo apt-get -y full-upgrade
 sudo reboot
 ```
 
-Connect again, and check the kernel:
-
-```
-uname -r                       # 6.12 or newer
-cat /sys/kernel/security/lsm   # names landlock
-```
+Then connect again.
 
 Format the data disk and mount it. It is the 32 GB disk with nothing on it, usually `/dev/nvme1n1`; check with `lsblk` that `DISK` names it before you format it.
 
@@ -139,7 +134,7 @@ scp -i ~/.ssh/sift-aws.pem local/sift.env ubuntu@$HOST:sift.env
 ssh -i ~/.ssh/sift-aws.pem ubuntu@$HOST chmod 600 sift.env
 ```
 
-## 5. Start Sift and check the boundary
+## 5. Start Sift
 
 On the machine:
 
@@ -149,13 +144,7 @@ sudo docker run -d --name sift --restart unless-stopped \
 sudo docker logs sift
 ```
 
-The first line is `sift.started` with `"boundary":"landlock"`. Then:
-
-```
-sudo docker run --rm --entrypoint node sift /app/scripts/boundary/attempts.ts shell
-```
-
-It must end with `… attempts refused, 0 wrong`.
+The first line is `sift.started` with `"provider":"claude-api"`.
 
 ## 6. HTTPS
 
@@ -207,7 +196,7 @@ sudo docker run -d --name sift --restart unless-stopped \
   -p 127.0.0.1:7438:7438 -v /mnt/sift/data:/data --env-file sift.env sift
 ```
 
-A run in progress is stopped and marked as interrupted. After a kernel update, run the check of step 5 again.
+A run in progress is stopped and marked as interrupted.
 
 ## Remove everything
 
