@@ -26,6 +26,7 @@ import {
 import type { PrParams } from "@/components/pull-request/files-link";
 import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useLineCommenting, useSelectedLines } from "@/lib/comments";
 import type { FileView } from "@/lib/files-view";
 import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
@@ -78,7 +79,7 @@ export const FileCard = memo(function FileCard({
   commentable,
   base,
 }: FileCardProps) {
-  const { file, folder, name, attention, reason, notes, looseThreads, noLines } = view;
+  const { file, name, notes, looseThreads, noLines } = view;
   const { path } = file;
   const id = fileId(index);
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -132,24 +133,7 @@ export const FileCard = memo(function FileCard({
           <Chevron aria-hidden="true" />
         </Button>
         <div className="min-w-0 flex-[999_1_min(260px,60%)]">
-          <h2
-            id={`${id}-name`}
-            className="m-0 font-mono text-[12.5px] font-normal [overflow-wrap:anywhere]"
-          >
-            {file.oldPath !== null && file.oldPath !== path && (
-              <span className="text-muted-foreground">
-                {file.oldPath} <span aria-hidden="true">→</span>
-                <span className="sr-only">to</span>{" "}
-              </span>
-            )}
-            <span className="text-muted-foreground">{folder}</span>
-            <AttentionName name={name} attention={attention} />
-          </h2>
-          {reason !== null && (
-            <p className="m-0 mt-0.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
-              {reason}
-            </p>
-          )}
+          <FilePath id={`${id}-name`} view={view} />
         </div>
         <StatusTag status={file.status} />
         <CopyButton text={path} label="Copy file path" />
@@ -211,3 +195,41 @@ export const FileCard = memo(function FileCard({
     </section>
   );
 });
+
+/**
+ * The path of a file, as the file's heading. The agent's reason for its
+ * attention level shows while the pointer is on the path; it is in the page
+ * for those who do not point.
+ */
+function FilePath({ id, view }: { id: string; view: FileView }) {
+  const { file, folder, name, attention, reason } = view;
+  const explained = attention !== null && reason !== null;
+  const heading = (
+    <h2
+      id={id}
+      // Focus shows the reason too, for those who use the keyboard.
+      tabIndex={explained ? 0 : undefined}
+      className="m-0 inline rounded-sm font-mono text-[12.5px] font-normal [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      {file.oldPath !== null && file.oldPath !== file.path && (
+        <span className="text-muted-foreground">
+          {file.oldPath} <span aria-hidden="true">→</span>
+          <span className="sr-only">to</span>{" "}
+        </span>
+      )}
+      <span className="text-muted-foreground">{folder}</span>
+      {/* An empty title, so that the browser shows no second tooltip beside the reason. */}
+      <AttentionName name={name} attention={attention} title={explained ? "" : undefined} />
+    </h2>
+  );
+  if (!explained) return heading;
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger asChild>{heading}</TooltipTrigger>
+        <TooltipContent data-reason="">{reason}</TooltipContent>
+      </Tooltip>
+      <p className="sr-only">{reason}</p>
+    </>
+  );
+}

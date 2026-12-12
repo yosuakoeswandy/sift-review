@@ -78,6 +78,8 @@ export interface CommentState {
   moving: number | null;
   /** The form of lines opened last, which a shift-click extends. */
   last: string | null;
+  /** The lines under a drag that has not been let go yet: what its comment would be on. */
+  dragging: LinePlace | null;
 }
 
 const EMPTY: CommentState = {
@@ -87,6 +89,7 @@ const EMPTY: CommentState = {
   busy: new Set(),
   moving: null,
   last: null,
+  dragging: null,
 };
 
 /** Holds the state and tells whoever listens when it changes. */
@@ -144,6 +147,18 @@ function restore(storageKey: string | null): Partial<CommentState> {
   }
 }
 
+/** The lines from one to another of a side, in either order; one line when `from` is null. */
+const linePlace = (
+  path: string,
+  side: LinePlace["side"],
+  line: number,
+  from: number | null,
+): LinePlace => {
+  const first = from === null ? line : Math.min(from, line);
+  const last = from === null ? line : Math.max(from, line);
+  return { path, side, line: last, startLine: first < last ? first : null };
+};
+
 const with_ = <K, V>(map: ReadonlyMap<K, V>, key: K, value: V) => new Map(map).set(key, value);
 
 // ---------------------------------------------------------------------------
@@ -169,6 +184,8 @@ export interface CommentActions {
    */
   openLine: (path: string, side: LinePlace["side"], line: number, from?: number | null) => void;
   extendLine: (path: string, side: LinePlace["side"], line: number) => void;
+  /** Show the lines a drag covers so far; null when it ends. */
+  dragLines: (place: LinePlace | null) => void;
   /** Close a form and forget its text. */
   close: (key: string) => void;
   setText: (key: string, text: string) => void;
@@ -291,14 +308,8 @@ export function useCommentsOf(pr: PrDetail, viewer: string | null): Comments {
       line: number,
       from: number | null,
     ): FormTarget => {
-      const first = from === null ? line : Math.min(from, line);
-      const last = from === null ? line : Math.max(from, line);
       const { moving } = store.state;
-      return {
-        kind: "line",
-        place: { path, side, line: last, startLine: first < last ? first : null },
-        moving,
-      };
+      return { kind: "line", place: linePlace(path, side, line, from), moving };
     };
 
     const textOfMoved = (draftId: number | null) =>
@@ -369,6 +380,15 @@ export function useCommentsOf(pr: PrDetail, viewer: string | null): Comments {
             last: key,
           };
         });
+      },
+      dragLines: (place) => {
+        const { dragging } = store.state;
+        const same =
+          place?.path === dragging?.path &&
+          place?.side === dragging?.side &&
+          place?.line === dragging?.line &&
+          place?.startLine === dragging?.startLine;
+        if (!same) store.update(() => ({ dragging: place }));
       },
       close,
       setText: (key, text) => store.update((s) => ({ texts: with_(s.texts, key, text) })),
@@ -491,6 +511,9 @@ export function useLineCommenting(path: string, commentable: boolean): LineComme
         if (extend) actions.extendLine(path, side, line);
         else actions.openLine(path, side, line, from);
       },
+      onDrag: (side, from, to) => {
+        actions.dragLines(to === null ? null : linePlace(path, side, to, from));
+      },
     };
   }, [actions, commentable, path]);
 }
@@ -506,6 +529,11 @@ export interface LineCommenting {
     line: number,
     how: { from: number | null; extend: boolean },
   ) => void;
+  /**
+   * Called while a drag from `from` is over `to`, a line of the same side, so
+   * that the lines between show as chosen; with null when the drag ends.
+   */
+  onDrag?: (side: LinePlace["side"], from: number, to: number | null) => void;
   /** Why comments cannot be added here; without it a missing `onAdd` says "not yet". */
   unavailable?: string;
 }
@@ -513,7 +541,8 @@ export interface LineCommenting {
 const NO_LINES: ReadonlySet<DiffLine> = new Set();
 
 /**
- * The lines of a file that an open form of lines is about. A file draws
+ * The lines of a file that an open form of lines is about, and those under a
+ * drag that is choosing the lines of one. A file draws
  * again only when its own forms change, not when another file's do.
  */
 export function useSelectedLines(file: DiffFile | null | undefined): ReadonlySet<DiffLine> {
@@ -525,6 +554,10 @@ export function useSelectedLines(file: DiffFile | null | undefined): ReadonlySet
       if (target.kind !== "line" || target.place.path !== path) continue;
       const { side, line, startLine } = target.place;
       out += `${side}:${startLine ?? line}:${line};`;
+    }
+    const { dragging } = state;
+    if (dragging && dragging.path === path) {
+      out += `${dragging.side}:${dragging.startLine ?? dragging.line}:${dragging.line};`;
     }
     return out;
   });

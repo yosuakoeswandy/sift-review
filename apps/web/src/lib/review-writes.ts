@@ -76,9 +76,6 @@ export interface DecisionHandlers {
   onDiscuss?: () => void;
   /** Why Discuss cannot be used; set when `onDiscuss` is missing for a reason. */
   discussUnavailable?: string;
-  onConfirm?: () => void;
-  /** Undo the author's confirmation. */
-  onUndoConfirm?: () => void;
 }
 
 /** Everything a decision card needs to show and change the person's answer. */
@@ -146,7 +143,8 @@ export function useDecisionAnswering(
   const handlersFor = useCallback(
     (decisionId: string): DecisionHandlers => {
       const answer = answers.get(decisionId);
-      if (!prTriage || viewer === null || !answer) return {};
+      // Nothing to answer for the author of the pull request, who does not review it.
+      if (!prTriage || viewer === null || !answer?.reviewer) return {};
       const triageId = prTriage.id;
       const send = (value: DecisionAnswer | null) =>
         run(
@@ -174,12 +172,6 @@ export function useDecisionAnswering(
             void queryClient.invalidateQueries({ queryKey: inboxQuery.queryKey });
           },
         );
-      if (role === "author") {
-        if (answer.author.kind === "unconfirmed")
-          return { onConfirm: () => send("confirmed-intended") };
-        if (answer.author.kind === "confirmed") return { onUndoConfirm: () => send(null) };
-        return {};
-      }
       // Pressing the chosen answer again withdraws it.
       const chosen = answer.reviewer?.response?.answer;
       const decision = prTriage.triage.decisions.find((one) => one.id === decisionId);

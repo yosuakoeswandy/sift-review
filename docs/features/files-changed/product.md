@@ -5,9 +5,9 @@ The **Files changed** tab shows the diff. It has two views, switched at the top:
 ## Finding your way
 
 - **File tree** on the left, folders first, with each file's change (added, modified, deleted, renamed) and its Viewed state. Filter it by name.
-- **Attention bar**: how many files are Must read, Worth a look and Skim/skip. Click a level to jump to its first file.
-- **Attention highlight** on each file name, so the important ones stand out while you scroll. The file's header shows the agent's reason: what to look for, or why it is fine to skim. Hover a file in the tree to see it there too.
-- **Collapse skim/skip** closes every Skim/skip file at once.
+- **Attention bar**: how many files are Must read, Worth a look and Skim/skip. Click a level to hide its files from the list and the tree, and again to show them. Going to a place in a hidden file, such as a decision's lines, shows its level again.
+- **Attention highlight** on each file name, so the important ones stand out while you scroll. Hover a file's path in its header, or move the keyboard's focus to it, to see the agent's reason: what to look for, or why it is fine to skim. Hover a file in the tree to see it there too.
+- **Collapse skim/skip** closes every Skim/skip file at once, leaving its header in the list.
 - **Unified** or **Split** layout.
 
 Files start open, except deleted files, files with more than 400 changed lines, and files you marked as Viewed.
@@ -25,7 +25,7 @@ Tick **Viewed** on a file once you have read it. The file closes; untick it to o
 
 ## Commenting
 
-Hover a line and click the plus to comment on it; shift-click or drag to comment on a range of lines; or comment on a whole file from its header. Send the comment at once, or add it to your review to send later. See [comments and reviews](../comments-and-reviews/product.md).
+Hover a line and click the plus to comment on it; shift-click or drag to comment on a range of lines; or comment on a whole file from its header. While you drag, the lines the comment will be on are highlighted, and they stay highlighted while its form is open. Send the comment at once, or add it to your review to send later. See [comments and reviews](../comments-and-reviews/product.md).
 
 Your pending comments sit on their lines with Edit and Delete. Review threads already on the pull request appear on their lines too.
 

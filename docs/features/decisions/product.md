@@ -10,25 +10,18 @@ For example: "An order of exactly $50.00 does not qualify for free shipping." Th
 - **Detail**: the consequence, the alternative, or the author's stated reasoning.
 - **Kind**: Product, Behavior, Data, Scope, Trade-off, Security or Architecture.
 - **Impact**: High, Medium or Low: how much it matters if this is the wrong call. The list is ordered high to low.
-- **Source**: **Stated in the description** (the author said so) or **Not stated in the description** (found only in the code).
 - **Anchors**: the lines that make the decision. Click one to expand those lines in place.
-- **Author** and **Reviewer** answers.
+- **Reviewer**: your answer, **Agree** or **Discuss**.
 
 ## Answering
 
-Who answers depends on where the decision came from and who you are.
-
-| You are | The decision is | You can |
-|---|---|---|
-| The pull request's author | Found in the code | **Confirm intended**: yes, I meant this. It then shows "Confirmed intended" |
-| The author | Stated in the description | Nothing to do: you already said it |
-| Anyone else | Any | **Agree**, or **Discuss** |
+A reviewer answers each decision with **Agree** or **Discuss**. The pull request's author sees the same cards without the answer: the decisions are theirs, so there is nothing for them to answer.
 
 - **Agree** records that you are fine with the choice.
 - **Discuss** opens a review thread on the decision's lines, with the decision quoted, so the conversation happens on GitHub where everyone sees it. Write the opening comment and **Start the thread**. The card then links to the thread.
 - Press your answer again to withdraw it. Withdrawing Discuss keeps the thread on GitHub.
 
-The merge summary and the inbox count how many decisions are answered.
+The merge summary and the inbox count how many decisions are answered. For the author, a decision that the description states counts as answered.
 
 ## Where you see them
 
@@ -42,4 +35,4 @@ Answers belong to one triage. A new triage, after a push or a re-run, starts wit
 
 ## Who sees your answers
 
-Agree and Confirm intended stay in Sift; they are not written to GitHub. On your own machine only you see them. On a team server everyone sees the same decisions, and each person's answers are their own. Discuss is the way to put a decision in front of everyone, because it writes a thread on GitHub.
+Agree stays in Sift; it is not written to GitHub. On your own machine only you see them. On a team server everyone sees the same decisions, and each person's answers are their own. Discuss is the way to put a decision in front of everyone, because it writes a thread on GitHub.

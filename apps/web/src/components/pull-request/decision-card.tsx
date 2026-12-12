@@ -6,10 +6,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Code,
   MessageSquare,
   Signpost,
-  User,
 } from "lucide-react";
 import type { ReviewThread } from "@sift/api-types";
 import { useId, useState, type ReactNode } from "react";
@@ -129,17 +127,6 @@ function DecisionTags({ view: { decision } }: { view: DecisionView }) {
     <>
       <span className={TAG}>{KINDS[decision.kind]}</span>
       <span className={TAG}>{IMPACTS[decision.impact]}</span>
-      {decision.source === "description" ? (
-        <span className={TAG}>
-          <User aria-hidden="true" />
-          Stated by author
-        </span>
-      ) : (
-        <span className={cn(TAG, "border-info/45 text-info")}>
-          <Code aria-hidden="true" />
-          Found in code
-        </span>
-      )}
     </>
   );
 }
@@ -310,27 +297,16 @@ function MoveButton({
   );
 }
 
-function Response({ who, children }: { who: string; children: ReactNode }) {
+function ReviewerResponse({ children }: { children: ReactNode }) {
   return (
     <div
       role="group"
-      aria-label={`${who} response`}
+      aria-label="Reviewer response"
       className="flex min-w-0 flex-[1_1_240px] flex-wrap content-start items-center gap-x-2.5 gap-y-1.5 rounded-md border bg-background px-2.5 py-2"
     >
-      <span className="w-full text-xs font-medium text-muted-foreground">{who}</span>
+      <span className="w-full text-xs font-medium text-muted-foreground">Reviewer</span>
       {children}
     </div>
-  );
-}
-
-const STATUS = "inline-flex items-center gap-1.5 text-[13px] font-medium [&_svg]:size-3.5";
-
-function Done({ children }: { children: ReactNode }) {
-  return (
-    <span className={cn(STATUS, "text-ok")}>
-      <Check aria-hidden="true" />
-      {children}
-    </span>
   );
 }
 
@@ -429,12 +405,12 @@ function DiscussForm({ view }: { view: DecisionView }) {
 }
 
 /**
- * The author's and the reviewer's line. A control whose handler is missing is
- * disabled and says so.
+ * The reviewer's line: nothing for the author of the pull request, who does
+ * not review. A control whose handler is missing is disabled and says so.
  */
 export function DecisionResponses({
   number,
-  answer: { author, reviewer },
+  answer: { reviewer },
   handlers,
   error = null,
   busy = false,
@@ -451,31 +427,11 @@ export function DecisionResponses({
   /** A link to the thread a "discuss" answer opened. */
   thread?: ReactNode;
 }) {
+  if (!reviewer && error === null) return null;
   return (
     <div className="mt-1 flex flex-wrap gap-2" aria-busy={busy || undefined}>
-      <Response who="Author">
-        {author.kind === "stated" ? (
-          <Done>Stated in the description</Done>
-        ) : author.kind === "not-stated" ? (
-          <span className={cn(STATUS, "text-muted-foreground")}>Not stated in the description</span>
-        ) : author.kind === "confirmed" ? (
-          <>
-            <Done>Confirmed intended</Done>
-            <AnsweredAt sha={author.response.headSha} />
-            {handlers.onUndoConfirm && (
-              <ActionButton onClick={handlers.onUndoConfirm} busy={busy}>
-                Undo
-              </ActionButton>
-            )}
-          </>
-        ) : (
-          <ActionButton onClick={handlers.onConfirm} busy={busy}>
-            Confirm intended
-          </ActionButton>
-        )}
-      </Response>
       {reviewer && (
-        <Response who="Reviewer">
+        <ReviewerResponse>
           <div
             role="group"
             aria-label={`Your response to decision ${number}`}
@@ -518,33 +474,10 @@ export function DecisionResponses({
               {thread}
             </>
           )}
-        </Response>
+        </ReviewerResponse>
       )}
       {error !== null && <WriteError>Your answer was not saved. {error}</WriteError>}
     </div>
-  );
-}
-
-function ActionButton({
-  onClick,
-  busy = false,
-  children,
-}: {
-  onClick?: () => void;
-  /** Waiting for a change: disabled without saying that it is not available. */
-  busy?: boolean;
-  children: ReactNode;
-}) {
-  const { className, ...props } = busy ? { className: "", disabled: true } : actionProps(onClick);
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className={cn("h-[26px] px-2.5 text-[12.5px]", className)}
-      {...props}
-    >
-      {children}
-    </Button>
   );
 }
 

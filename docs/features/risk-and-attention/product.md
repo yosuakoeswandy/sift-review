@@ -29,7 +29,7 @@ A file can name **focus ranges**: the lines in it where your time is best spent,
 
 ## Where you see them
 
-- In **Files changed**, each file's name is highlighted by its level, and an attention bar counts the files at each level; click a level to jump to its first file. **Collapse skim/skip** closes every Skim/skip file at once. See [files changed](../files-changed/product.md).
+- In **Files changed**, each file's name is highlighted by its level, and an attention bar counts the files at each level; click a level to hide or show its files. **Collapse skim/skip** closes every Skim/skip file at once. See [files changed](../files-changed/product.md).
 - In the **walkthrough**, each slice of lines has its own level. See [walkthrough](../walkthrough/product.md).
 
 ## What they are not
