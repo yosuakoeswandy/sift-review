@@ -411,17 +411,18 @@ describe("a run through the Anthropic API", () => {
   });
 
   it("stops at the time limit, in the middle of a request", async () => {
-    config = { ...config, triage: { ...config.triage, timeoutMinutes: 0.02 } };
+    // Three seconds: long enough that a busy machine has prepared the run and sent the
+    // request by then. A limit that ends while the run is still being prepared is another case.
+    config = { ...config, triage: { ...config.triage, timeoutMinutes: 0.05 } };
     const { api, deps } = setup([reads, { hang: true }]);
     const outcome = await runTriage(deps, request);
     expect(outcome.status).toBe("failed");
     if (outcome.status !== "failed") return;
     expect(outcome.failure.kind).toBe("time-limit");
-    expect(outcome.failure.message).toMatch(/time limit of 0\.02 minutes/);
+    expect(outcome.failure.message).toMatch(/time limit of 0\.05 minutes/);
     expect(api.messages()).toHaveLength(2);
     const runDir = join(paths.dataDir, "runs", String(outcome.runId));
     expect(existsSync(join(runDir, "checkout"))).toBe(false);
-    // The limit alone is over a second, and a busy machine takes several more to prepare the run.
   }, 30_000);
 
   it("stops when it is stopped from outside, and cleans up", async () => {
