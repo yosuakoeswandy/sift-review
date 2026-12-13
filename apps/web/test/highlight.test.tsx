@@ -82,6 +82,41 @@ describe("tokenize", () => {
   });
 });
 
+describe("the colours of the dark theme", () => {
+  const coloursOf = async (code: string, language: string) =>
+    Object.fromEntries(
+      (await tokenize(code, language)).flat().map((token) => [token.text.trim(), token.dark]),
+    );
+
+  it("tell keywords, strings, values, functions, types and properties apart", async () => {
+    const dark = await coloursOf(
+      'class Tab extends Base {\n  open(id: number) { return this.find(id).name ?? "none"; } // why\n}',
+      "ts",
+    );
+    expect(dark).toMatchObject({
+      class: "#83d6c5",
+      return: "#83d6c5",
+      this: "#83d6c5",
+      Tab: "#87c3ff",
+      number: "#87c3ff",
+      open: "#efb080",
+      find: "#efb080",
+      name: "#aa9bf5",
+      '"none"': "#e394dc",
+      "// why": "#7d7d7d",
+    });
+    const json = await coloursOf('{ "total": 12, "paid": true }', "json");
+    expect(json).toMatchObject({ total: "#aa9bf5", "12": "#ebc88d", true: "#83d6c5" });
+  });
+
+  it("leave names, signs and brackets in the page's text colour", async () => {
+    const tokens = (await tokenize("const total = sum(a, b) + 1;", "ts")).flat();
+    const plain = tokens.filter((token) => token.dark === undefined).map((token) => token.text);
+    expect(plain.join("")).toContain(" total = ");
+    expect(plain.join("")).toContain("(a, b) + ");
+  });
+});
+
 describe("DiffLines", () => {
   it("colours the lines of a known language without changing their text", async () => {
     const { container } = render(<DiffLines lines={lines} path={file.path} label="Diff" />);

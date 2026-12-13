@@ -8,7 +8,7 @@ The Files view renders a parsed diff with the triage's attention, focus ranges a
 |---|---|
 | Tab, view and layout switches, attention bar | `apps/web/src/components/pull-request/files-tab.tsx` |
 | One file | `file-card.tsx`, `file-parts.tsx` |
-| Syntax colours | `apps/web/src/lib/highlight.ts` (what to highlight, the cache, `useHighlight`), `highlighter.ts` (Shiki, loaded on demand) |
+| Syntax colours | `apps/web/src/lib/highlight.ts` (what to highlight, the cache, `useHighlight`), `highlighter.ts` (Shiki, loaded on demand), `code-theme.ts` (the colours of the dark theme) |
 | Lines, gutter, markers, focus bands, line selection | `diff-lines.tsx`; the lines under a drag and those of open forms come from `useSelectedLines` in `apps/web/src/lib/comments.ts` |
 | Lines the diff leaves out | `apps/web/src/lib/expand.ts` (the gaps, what is shown of each, `useExpansion`), `expand-lines.tsx` (the bar and the lines); `apps/cli/src/file-lines.ts` and `fileText` in `packages/github` |
 | Tree | `file-tree.tsx` |
@@ -74,7 +74,7 @@ A diff has only pieces of a file, so each run of consecutive lines (one hunk, or
 
 Shiki runs in the page with its JavaScript regex engine. Its default engine is WebAssembly, which the content security policy (`script-src 'self'`) does not allow. Shiki and each language are separate chunks, loaded the first time they are needed, so a page without a diff loads none of them. Each piece of code is tokenized in its own task, so the page stays responsive while a large diff is coloured. Lines show as plain text until their colours are ready, and the colours of each run are kept in memory for the rest of the visit. They are kept per run, so lines that a decision card or a walkthrough step shows on their own are coloured again in the whole hunk of the Files view. A language that failed to load is tried again the next time it is needed. Tokens are rendered as React elements, never as HTML, and a line whose tokens do not add up to its text stays plain. A run over 4,000 lines, and any line over 1,000 characters, is not highlighted.
 
-Colours are GitHub's light and dark themes, set on each token as CSS variables (`--code-light`, `--code-dark`) and chosen by the page's theme; a token in the theme's plain text colour keeps the page's text colour.
+In the light theme the colours are GitHub's. In the dark theme they are Sift's own (`apps/web/src/lib/code-theme.ts`): a few saturated colours on a nearly black surface, close to JetBrains Fleet's, with names, signs and brackets left in the text colour so that keywords, strings, values, functions, types and properties are what stands out. They are set on each token as CSS variables (`--code-light`, `--code-dark`) and chosen by the page's theme; a token in the theme's plain text colour keeps the page's text colour.
 
 ## Places in the URL
 

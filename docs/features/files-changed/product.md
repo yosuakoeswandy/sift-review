@@ -13,7 +13,7 @@ The **Files changed** tab shows the diff. It has two views, switched at the top:
 
 Files start open, except deleted files, files with more than 400 changed lines, and files you marked as Viewed.
 
-Code is shown in syntax colours, in the light or dark theme you use. The colours come from the lines in the diff only, not the whole file, so a line inside a long comment or string that opens above the hunk can be coloured as code. Files of a language Sift does not know, and very long lines, stay plain.
+Code is shown in syntax colours, in the light or dark theme you use. The dark theme is nearly black, with few, clear colours: keywords, strings, values, functions, types and properties each have one, and everything else is plain text. The colours come from the lines in the diff only, not the whole file, so a line inside a long comment or string that opens above the hunk can be coloured as code. Files of a language Sift does not know, and very long lines, stay plain.
 
 ## Seeing more of a file
 
