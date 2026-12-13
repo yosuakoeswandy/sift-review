@@ -1,8 +1,14 @@
 // One file of the diff, with what Sift and GitHub add to it.
 
 import type { DiffLine } from "@sift/api-types";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import { memo } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  FoldVertical,
+  LoaderCircle,
+  UnfoldVertical,
+} from "lucide-react";
+import { memo, useCallback } from "react";
 import { ThreadCard, ThreadOnLine } from "@/components/pull-request/comment";
 import {
   FileCommentButton,
@@ -17,19 +23,25 @@ import {
   HunkHeader,
   type DiffLayout,
 } from "@/components/pull-request/diff-lines";
+import { GapRows } from "@/components/pull-request/expand-lines";
 import {
   AttentionName,
+  HEADER_LINE,
   LineCounts,
   StatusTag,
+  STICKY_HEADER,
   ViewedCheckbox,
 } from "@/components/pull-request/file-parts";
 import type { PrParams } from "@/components/pull-request/files-link";
+import { useStayInView } from "@/components/pull-request/jump";
 import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useLineCommenting, useSelectedLines } from "@/lib/comments";
+import { useExpansion, type Expansion } from "@/lib/expand";
 import type { FileView } from "@/lib/files-view";
 import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
+import { cn } from "@/lib/utils";
 
 export const fileId = (index: number) => `file-${index}`;
 export const decisionId = (index: number, id: string) => `file-${index}-decision-${id}`;
@@ -55,6 +67,8 @@ export interface FileCardProps {
   onCard: (position: number) => void;
   params: PrParams;
   diff: DiffChoice;
+  /** The commit the diff is of, where the rest of the file is read. */
+  headSha: string;
   /** Whether comments can be made on this diff at all. */
   commentable: boolean;
   /** The pull request on GitHub. */
@@ -76,6 +90,7 @@ export const FileCard = memo(function FileCard({
   onCard,
   params,
   diff,
+  headSha,
   commentable,
   base,
 }: FileCardProps) {
@@ -86,41 +101,73 @@ export const FileCard = memo(function FileCard({
   const toggleLabel = `${open ? "Collapse" : "Expand"} ${path}`;
   const commenting = useLineCommenting(path, commentable);
   const selected = useSelectedLines(file);
+  const [section, beforeClose] = useStayInView<HTMLElement>();
+  const expansion = useExpansion(file, { owner: params.owner, name: params.repo }, headSha);
+  const gap = (at: number) => {
+    const found = expansion.gaps[at];
+    return (
+      found && (
+        <GapRows
+          gap={found}
+          lines={expansion.lines?.[at] ?? null}
+          shown={expansion.shown.get(at)}
+          loading={expansion.loading}
+          onExpand={(direction) => expansion.expand(at, direction)}
+          path={path}
+          layout={layout}
+          notes={notes}
+        />
+      )
+    );
+  };
 
-  const below = (line: DiffLine) => (
-    <>
-      {notes.cards.get(line)?.map((decision) => {
-        const position = cards.get(cardKey(path, decision.decision.id)) ?? 0;
-        return (
-          <DecisionOnLines
-            key={decision.decision.id}
-            view={decision}
-            id={decisionId(index, decision.decision.id)}
-            elsewhere={decision.anchors.filter((anchor) => anchor.path !== path)}
-            within="files"
-            params={params}
-            diff={diff}
-            onPrevious={position > 0 ? () => onCard(position - 1) : undefined}
-            onNext={position < cards.size - 1 ? () => onCard(position + 1) : undefined}
-          />
-        );
-      })}
-      {notes.threads.get(line)?.map((thread) => (
-        <ThreadOnLine key={thread.id} thread={thread} base={base} />
-      ))}
-      <LineComments path={path} line={line} drafts={notes.drafts.get(line)} base={base} />
-    </>
+  // Kept the same between drawings, so that showing more of a gap does not draw the hunks again.
+  const below = useCallback(
+    (line: DiffLine) => (
+      <>
+        {notes.cards.get(line)?.map((decision) => {
+          const position = cards.get(cardKey(path, decision.decision.id)) ?? 0;
+          return (
+            <DecisionOnLines
+              key={decision.decision.id}
+              view={decision}
+              id={decisionId(index, decision.decision.id)}
+              elsewhere={decision.anchors.filter((anchor) => anchor.path !== path)}
+              within="files"
+              params={params}
+              diff={diff}
+              onPrevious={position > 0 ? () => onCard(position - 1) : undefined}
+              onNext={position < cards.size - 1 ? () => onCard(position + 1) : undefined}
+            />
+          );
+        })}
+        {notes.threads.get(line)?.map((thread) => (
+          <ThreadOnLine key={thread.id} thread={thread} base={base} />
+        ))}
+        <LineComments path={path} line={line} drafts={notes.drafts.get(line)} base={base} />
+      </>
+    ),
+    [notes, cards, path, index, params, diff, onCard, base],
   );
 
   return (
     <section
+      ref={section}
       id={id}
       tabIndex={-1}
       aria-labelledby={`${id}-name`}
       data-file={path}
-      className="min-w-0 scroll-mt-3 overflow-hidden rounded-lg border bg-card outline-none"
+      // Clipped to its corners without becoming what the header sticks to.
+      className="min-w-0 scroll-mt-3 overflow-clip rounded-lg border bg-card outline-none"
     >
-      <div className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1.5 bg-muted/45 py-1.5 pr-3 pl-2">
+      <div
+        data-file-header=""
+        className={cn(
+          STICKY_HEADER,
+          "min-h-11 gap-y-1.5 bg-card-header py-1.5",
+          open && HEADER_LINE,
+        )}
+      >
         <Button
           variant="ghost"
           size="icon"
@@ -128,21 +175,42 @@ export const FileCard = memo(function FileCard({
           aria-expanded={open}
           aria-label={toggleLabel}
           title={open ? "Collapse" : "Expand"}
-          onClick={() => onOpen(path, !open)}
+          onClick={() => {
+            if (open) beforeClose();
+            onOpen(path, !open);
+          }}
         >
           <Chevron aria-hidden="true" />
         </Button>
-        <div className="min-w-0 flex-[999_1_min(260px,60%)]">
-          <FilePath id={`${id}-name`} view={view} />
+        <div className="flex min-w-0 flex-[999_1_min(260px,60%)] items-center gap-x-0.5">
+          <div className="min-w-0 pr-1">
+            <FilePath id={`${id}-name`} view={view} />
+          </div>
+          <CopyButton text={path} label="Copy file path" />
+          {expansion.available && noLines === null && (
+            <ExpandAllButton
+              expansion={expansion}
+              onExpand={() => {
+                expansion.expandAll();
+                if (!open) onOpen(path, true);
+              }}
+            />
+          )}
         </div>
         <StatusTag status={file.status} />
-        <CopyButton text={path} label="Copy file path" />
         <FileCommentButton path={path} unavailable={commenting.unavailable ?? null} />
         <LineCounts additions={file.additions} deletions={file.deletions} />
         <ViewedCheckbox
           viewed={viewed}
           label={`Viewed ${path}`}
-          onChange={onViewed && ((value) => onViewed(path, value))}
+          onChange={
+            onViewed &&
+            ((value) => {
+              // Ticking closes the file.
+              if (value) beforeClose();
+              onViewed(path, value);
+            })
+          }
           unavailable={
             commentable
               ? undefined
@@ -151,6 +219,9 @@ export const FileCard = memo(function FileCard({
         />
         {viewedError !== null && (
           <WriteError>The viewed mark was not changed. {viewedError}</WriteError>
+        )}
+        {expansion.error !== null && (
+          <WriteError>The rest of this file could not be shown. {expansion.error}</WriteError>
         )}
       </div>
       <FileCommentForm path={path} />
@@ -176,7 +247,7 @@ export const FileCard = memo(function FileCard({
             <DiffBox label={`Diff of ${path}`} layout={layout}>
               {file.hunks.map((hunk, hunkIndex) => (
                 <div key={hunkIndex}>
-                  <HunkHeader hunk={hunk} />
+                  {expansion.available ? gap(hunkIndex) : <HunkHeader hunk={hunk} />}
                   <DiffRows
                     lines={hunk.lines}
                     path={path}
@@ -189,6 +260,7 @@ export const FileCard = memo(function FileCard({
                   />
                 </div>
               ))}
+              {expansion.available && gap(file.hunks.length)}
             </DiffBox>
           )}
         </div>
@@ -196,6 +268,28 @@ export const FileCard = memo(function FileCard({
     </section>
   );
 });
+
+/** Shows every line of the file around its changes, or only the diff again. */
+function ExpandAllButton({ expansion, onExpand }: { expansion: Expansion; onExpand: () => void }) {
+  const { complete, loading, error } = expansion;
+  // After a failure it also goes back to the diff alone, which clears the error.
+  const collapsing = complete || error !== null;
+  const label = collapsing ? "Collapse expanded lines" : "Expand all lines";
+  const Icon = loading ? LoaderCircle : collapsing ? FoldVertical : UnfoldVertical;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-7"
+      aria-label={label}
+      title={label}
+      disabled={loading}
+      onClick={collapsing ? expansion.collapse : onExpand}
+    >
+      <Icon aria-hidden="true" className={loading ? "size-3.5 animate-spin" : "size-3.5"} />
+    </Button>
+  );
+}
 
 /**
  * The path of a file, as the file's heading. The agent's reason for its

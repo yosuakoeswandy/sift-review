@@ -438,7 +438,8 @@ describe("Files changed", () => {
       { ...pr, liveDiff: { ...diff, files: changed } },
       "#R9:src/invoices/renderInvoice.ts",
     );
-    const expand = screen.getAllByRole("button", { name: /^Expand (?!group)/ });
+    // The buttons that open a file, not those that show more of its lines.
+    const expand = screen.getAllByRole("button", { name: /^Expand (?!group)/, expanded: false });
     expect(expand.map((button) => button.getAttribute("aria-label"))).toEqual([
       "Expand docs/pricing.md",
       "Expand locales/de.json",
@@ -717,6 +718,32 @@ describe("what the person changes", () => {
     expect(sent).toEqual([
       [`${PULL}/files/viewed`, { path: "src/orders/totals.ts", viewed: true }],
     ]);
+  });
+
+  it("never shows the old mark again between the answer and the page drawn with it", async () => {
+    const pr = prOf({ viewedFiles: [] });
+    await open(pr, "dnovak", "?tab=files", () =>
+      Response.json({ ...pr, viewedFiles: ["src/orders/totals.ts"] }),
+    );
+    const box = await screen.findByRole<HTMLInputElement>("checkbox", {
+      name: "Viewed src/orders/totals.ts",
+    });
+    // Every value the page gives the box from the click on.
+    const given: boolean[] = [];
+    const checked = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked");
+    Object.defineProperty(box, "checked", {
+      configurable: true,
+      get: () => checked?.get?.call(box) as boolean,
+      set: (value: boolean) => {
+        given.push(value);
+        checked?.set?.call(box, value);
+      },
+    });
+    await userEvent.click(box);
+    await screen.findByText("1 of 11 files viewed");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(box.checked).toBe(true);
+    expect(given).not.toContain(false);
   });
 
   it("unticks a file that GitHub would not tick, and says why", async () => {

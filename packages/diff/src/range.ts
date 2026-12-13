@@ -3,7 +3,7 @@
 // The validator and the UI both call these functions, so they cannot disagree
 // about which lines an anchor, a focus range or a walkthrough slice covers.
 
-import type { DiffFile, DiffLine, DiffSide } from "./model.ts";
+import type { DiffFile, DiffHunk, DiffLine, DiffSide } from "./model.ts";
 
 /** How many missing line numbers a failed resolve reports at most. */
 export const MAX_MISSING_REPORTED = 7;
@@ -42,6 +42,22 @@ export function visibleLineNumbers(file: DiffFile, side: DiffSide): ReadonlySet<
 /** True when the file has at least one line in the diff. Binary files and pure renames have none. */
 export function hasLines(file: DiffFile): boolean {
   return file.hunks.some((hunk) => hunk.lines.length > 0);
+}
+
+/**
+ * Where a hunk starts and ends in each file, counted from 1; an end is the line
+ * after its last. A hunk with no lines of a file names, in its header, the line
+ * before the place where it sits.
+ */
+export function hunkBounds(hunk: DiffHunk): {
+  oldFirst: number;
+  newFirst: number;
+  oldEnd: number;
+  newEnd: number;
+} {
+  const oldFirst = hunk.oldLines === 0 ? hunk.oldStart + 1 : hunk.oldStart;
+  const newFirst = hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart;
+  return { oldFirst, newFirst, oldEnd: oldFirst + hunk.oldLines, newEnd: newFirst + hunk.newLines };
 }
 
 function isValidRange(startLine: number, endLine: number): boolean {

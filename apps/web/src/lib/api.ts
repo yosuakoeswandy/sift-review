@@ -5,6 +5,7 @@ import type {
   DraftCommentEdit,
   DraftCommentInput,
   DraftsResponse,
+  FileLinesResponse,
   ReviewInput,
   ThreadInput,
   DecisionResponsesResponse,
@@ -111,6 +112,12 @@ export const api = {
   untrackRepo: (repo: RepoRef) => json<InboxResponse>("DELETE", `${repoPath(repo)}/tracked`),
   pullRequest: (repo: RepoRef, number: number, fresh = false) =>
     json<PrDetail>("GET", `${repoPath(repo)}/pulls/${number}${fresh ? "?fresh=1" : ""}`),
+  /** The lines of a file as it is at a commit, read from GitHub. */
+  fileLines: (repo: RepoRef, sha: string, path: string) =>
+    json<FileLinesResponse>(
+      "GET",
+      `${repoPath(repo)}/commits/${encodeURIComponent(sha)}/file?path=${encodeURIComponent(path)}`,
+    ),
   /** Where triage of a pull request stands, from what Sift stored; GitHub is not asked. */
   triageState: (repo: RepoRef, number: number) =>
     json<TriageState>("GET", `${repoPath(repo)}/pulls/${number}/triage`),

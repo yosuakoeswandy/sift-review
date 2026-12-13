@@ -508,6 +508,27 @@ describe("the diff", () => {
   });
 });
 
+describe("a file's text", () => {
+  it("is read as it is at a commit, in GitHub's raw format", async () => {
+    const { client: github, requests } = client(() => ({ body: "one\ntwo\n" }));
+    expect(await github.fileText("acme", "shop", "h1", "src/a b/x.ts")).toBe("one\ntwo\n");
+    expect(requests[0]?.path).toBe("/repos/acme/shop/contents/src%2Fa%20b%2Fx.ts?ref=h1");
+    expect(requests[0]?.accept).toContain("raw");
+  });
+
+  it("is not found when the commit has no such file, or the path is a folder", async () => {
+    const gone = client(() => ({ status: 404, body: { message: "Not Found" } }));
+    await expect(gone.client.fileText("acme", "shop", "h1", "x.ts")).rejects.toMatchObject({
+      kind: "not-found",
+      message: "GitHub has no file x.ts at that commit.",
+    });
+    const folder = client(() => ({ body: [{ name: "x.ts" }] }));
+    await expect(folder.client.fileText("acme", "shop", "h1", "src")).rejects.toMatchObject({
+      kind: "not-found",
+    });
+  });
+});
+
 describe("a file's viewed mark", () => {
   const marked = data({ result: { pullRequest: { id: "PR_88" } } });
 

@@ -68,6 +68,8 @@ export class FakeGitHub implements GitHubClient {
   diffOver: Partial<PullRequestDiff> = {};
   diffError: GitHubError | null = null;
   baseSha = "base1";
+  /** The text of files, by "sha:path". */
+  files = new Map<string, string>();
   /** Replaces fields of what `pullRequest` returns. */
   fullOver: Partial<PullRequestFull> = {};
   calls: string[] = [];
@@ -215,6 +217,15 @@ export class FakeGitHub implements GitHubClient {
     else paths.delete(path);
   }
 
+  async fileText(_owner: string, _name: string, sha: string, path: string): Promise<string> {
+    this.#call(`fileText ${sha} ${path}`);
+    const text = this.files.get(`${sha}:${path}`);
+    if (text === undefined) {
+      throw new GitHubError("not-found", `GitHub has no file ${path} at that commit.`);
+    }
+    return text;
+  }
+
   async diff(_owner: string, _name: string, number: number): Promise<PullRequestDiff> {
     this.#call("diff");
     if (this.diffError) throw this.diffError;
@@ -273,6 +284,7 @@ export function proxy(github: FakeGitHub): GitHubClient {
     snapshots: (ids) => github.snapshots(ids),
     pullRequest: (owner, name, number) => github.pullRequest(owner, name, number),
     diff: (owner, name, number) => github.diff(owner, name, number),
+    fileText: (owner, name, sha, path) => github.fileText(owner, name, sha, path),
     setFileViewed: (id, path, viewed) => github.setFileViewed(id, path, viewed),
     addThread: (head, place, body) => github.addThread(head, place, body),
     replyToThread: (id, body) => github.replyToThread(id, body),

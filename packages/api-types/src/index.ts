@@ -355,6 +355,15 @@ export interface ViewedFileInput {
   viewed: boolean;
 }
 
+/**
+ * Answer of GET /api/repos/:owner/:name/commits/:sha/file?path=…: a file as it
+ * is at a commit, for the lines that a diff leaves out between its hunks.
+ */
+export interface FileLinesResponse {
+  /** Every line of the file, without its line ending; line 1 is first. */
+  lines: string[];
+}
+
 // ---------------------------------------------------------------------------
 // Pull request detail
 

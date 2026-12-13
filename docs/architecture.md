@@ -95,6 +95,7 @@ fixtures/           the made-up sample pull request
 - **Reads and writes** all go through that token, so they are attributed to the person and limited to what they can access.
 - **Inbox:** a snapshot in SQLite of the open pull requests that involve the person, plus those of repositories they add, refreshed by polling (every 3 minutes by default, and on window focus, at most once a minute). When GitHub fails the last snapshot stays; a rate limit is waited out. `docs/features/inbox/technical.md`.
 - **PR detail:** read live from GitHub with a short cache; the diff of a pull request GitHub refuses to send whole (over 300 files or 20,000 lines) is built from its list of files. `docs/features/pull-request-page/technical.md`.
+- **The rest of a file:** the lines a diff leaves out are read on request, the whole file at the commit of the shown diff, through the contents API with the same token, and are not stored. `docs/features/files-changed/technical.md`.
 - **URLs** mirror GitHub: `http://localhost:<port>/{owner}/{repo}/pull/{number}`. Opening a pull request Sift has not seen syncs it.
 
 ## 7. Triage pipeline

@@ -5,8 +5,8 @@ import type { HighlighterCore, ThemedTokenWithVariants } from "shiki/core";
 import { createHighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import { bundledLanguages } from "shiki/langs";
-import githubDark from "shiki/themes/github-dark.mjs";
 import githubLight from "shiki/themes/github-light.mjs";
+import { SIFT_DARK, siftDark } from "@/lib/code-theme";
 import type { CodeToken } from "@/lib/highlight";
 
 /** File extensions that are not themselves a language's name or alias. */
@@ -55,7 +55,7 @@ const loading = new Map<string, Promise<void>>();
 
 function getHighlighter() {
   highlighter ??= createHighlighterCore({
-    themes: [githubLight, githubDark],
+    themes: [githubLight, siftDark],
     langs: [],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
   }).catch((error: unknown) => {
@@ -88,11 +88,11 @@ export async function tokenize(code: string, language: string): Promise<CodeToke
   await load(core, language);
   const fg = {
     light: core.getTheme("github-light").fg.toLowerCase(),
-    dark: core.getTheme("github-dark").fg.toLowerCase(),
+    dark: core.getTheme(SIFT_DARK).fg.toLowerCase(),
   };
   const lines = core.codeToTokensWithThemes(code, {
     lang: language,
-    themes: { light: "github-light", dark: "github-dark" },
+    themes: { light: "github-light", dark: SIFT_DARK },
     tokenizeMaxLineLength: MAX_LINE_LENGTH,
   });
   const colour = (token: ThemedTokenWithVariants, theme: "light" | "dark") => {

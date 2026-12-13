@@ -289,6 +289,115 @@ test("files changed, by file", async ({ page }) => {
   }
 });
 
+test("the lines a diff leaves out are shown on request, and hidden again", async ({ page }) => {
+  await page.goto(address(88, "?tab=files"));
+  const file = page.locator('[data-file="src/orders/totals.ts"]');
+  const beyond = file.locator("[data-beyond]");
+  // Between the hunks at lines 15–23 and 33–50 are nine lines of the file.
+  const bar = file.locator("[data-gap]", { hasText: "@@ -27,6 +33,18 @@" });
+  await expect(bar).toContainText("function discountFor");
+  await bar.getByRole("button", { name: "Expand all" }).click();
+  await expect(beyond).toHaveCount(9);
+  // Numbered in both files: old 18 to 26, new 24 to 32.
+  await expect(beyond.first()).toContainText("1824");
+  await expect(beyond.last()).toHaveText(/^2632\s+\}$/);
+  await expect(bar).toHaveCount(0);
+  // No comment goes on a line that is not in the diff.
+  await beyond.first().hover();
+  await expect(beyond.getByRole("button")).toHaveCount(0);
+
+  await file.getByRole("button", { name: "Expand all lines" }).click();
+  await expect(file.getByRole("button", { name: "Collapse expanded lines" })).toBeVisible();
+  // Every line of the file is there, in order.
+  const numbers = await file.locator("[data-kind] > span:nth-of-type(3)").allTextContents();
+  expect(numbers.filter(Boolean)).toEqual(Array.from({ length: 68 }, (_, at) => String(at + 1)));
+  await file.getByRole("button", { name: "Collapse expanded lines" }).click();
+  await expect(beyond).toHaveCount(0);
+  await expect(bar).toBeVisible();
+
+  // In split layout the lines are on both sides.
+  await page.getByRole("button", { name: "Split" }).click();
+  await bar.getByRole("button", { name: "Expand all" }).click();
+  await expect(beyond).toHaveCount(18);
+});
+
+/** Scrolls the window so that the top of what the locator finds is this far above the window's. */
+async function scrollInto(page: Page, selector: string, by: number) {
+  await page.evaluate(
+    ([found, past]) => {
+      const box = document.querySelector(found)?.getBoundingClientRect();
+      if (!box) throw new Error(`Nothing matches ${found}`);
+      window.scrollTo(0, box.top + window.scrollY + past);
+    },
+    [selector, by] as const,
+  );
+}
+const topOf = async (page: Page, selector: string) =>
+  page.evaluate((found) => document.querySelector(found)?.getBoundingClientRect().top, selector);
+
+test("a file's header stays at the top while its lines scroll, and closing it there keeps it in view", async ({
+  page,
+}) => {
+  await page.goto(address(88, "?tab=files"));
+  const file = '[data-file="src/orders/totals.ts"]';
+  const header = `${file} [data-file-header]`;
+  await expect(page.locator(header)).toBeVisible();
+  await scrollInto(page, file, 600);
+  expect(await topOf(page, header)).toBe(0);
+  expect(await topOf(page, file)).toBeLessThan(-500);
+  // The lines are under it, not over it.
+  const onTop = await page.evaluate(
+    (found) => document.elementFromPoint(300, 10)?.closest(found) !== null,
+    header,
+  );
+  expect(onTop).toBe(true);
+
+  await page.getByRole("button", { name: "Collapse src/orders/totals.ts" }).click();
+  await expect(page.getByRole("button", { name: "Expand src/orders/totals.ts" })).toBeInViewport();
+  // The file is at the top of the window, not somewhere above it.
+  expect(await topOf(page, file)).toBeGreaterThanOrEqual(0);
+
+  // The header of the next file takes over once this one has scrolled past.
+  await page.getByRole("button", { name: "Expand src/orders/totals.ts" }).click();
+  await scrollInto(page, '[data-file="src/orders/totals.test.ts"]', 300);
+  expect(await topOf(page, '[data-file="src/orders/totals.test.ts"] [data-file-header]')).toBe(0);
+});
+
+test("in the walkthrough the step's header stays at the top, with the slice's under it", async ({
+  page,
+}) => {
+  await page.goto(address(88, "?tab=files&view=walkthrough"));
+  const step = '[data-step="s2"]';
+  const head = `${step} [data-step-head]`;
+  await expect(page.locator(head)).toBeVisible();
+  const height = await page.locator(head).evaluate((row) => row.getBoundingClientRect().height);
+  // Into the lines of its first slice.
+  await scrollInto(page, `${step} [data-slice] [data-kind]`, 100);
+  expect(await topOf(page, head)).toBe(0);
+  expect(await topOf(page, `${step} [data-slice-header]`)).toBe(height);
+  await expect(
+    page.locator(head).getByRole("checkbox", { name: "Viewed step 2" }),
+  ).toBeInViewport();
+  // What to check scrolls away with the lines.
+  await expect(page.getByText("Three states: hidden while the rule is off")).not.toBeInViewport();
+
+  // Closing a slice there brings its header back under the step's.
+  const slice = page.locator(`${step} [data-slice]`).first();
+  await slice.getByRole("button", { name: /^Collapse lines/ }).click();
+  await expect(slice.getByRole("button", { name: /^Expand lines/ })).toBeInViewport();
+  expect(await topOf(page, `${step} [data-slice]`)).toBeGreaterThanOrEqual(height);
+
+  // A link to a slice leaves room for the step's header only where that one is held.
+  const margin = () =>
+    page.evaluate(
+      (found) => getComputedStyle(document.querySelector(found) as Element).scrollMarginTop,
+      `${step} [data-slice]`,
+    );
+  expect(await margin()).toBe(`${height + 12}px`);
+  await page.setViewportSize({ width: 600, height: 900 });
+  expect(await margin()).toBe("12px");
+});
+
 test("split and back, kept over a reload and another tab", async ({ page }) => {
   await page.goto(address(88, "?tab=files&view=files"));
   const row = page.locator("[data-kind='none']");
@@ -316,7 +425,7 @@ test("split and back, kept over a reload and another tab", async ({ page }) => {
 
 test("collapse skim/skip, and open one of them", async ({ page }) => {
   await page.goto(address(88, "?tab=files&view=files"));
-  const closed = page.getByRole("button", { name: /^Expand / });
+  const closed = page.getByRole("button", { name: /^Expand /, expanded: false });
   await expect(page.locator("[data-file]")).toHaveCount(11);
   await page.getByRole("button", { name: "Collapse skim/skip" }).click();
   await expect(closed).toHaveCount(3);
@@ -391,7 +500,7 @@ test("a file's reason shows while the pointer is on its path", async ({ page }) 
 /** Open every closed file or slice: large and deleted files start closed. */
 const expandAll = async (page: Page) => {
   await expect(page.locator("[data-file], [data-step]").first()).toBeVisible();
-  const closed = page.getByRole("button", { name: /^Expand (?!group)/ });
+  const closed = page.getByRole("button", { name: /^Expand (?!group)/, expanded: false });
   while ((await closed.count()) > 0) await closed.first().click();
 };
 

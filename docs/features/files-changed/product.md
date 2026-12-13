@@ -9,10 +9,23 @@ The **Files changed** tab shows the diff. It has two views, switched at the top:
 - **Attention highlight** on each file name, so the important ones stand out while you scroll. Hover a file's path in its header, or move the keyboard's focus to it, to see the agent's reason: what to look for, or why it is fine to skim. Hover a file in the tree to see it there too.
 - **Collapse skim/skip** closes every Skim/skip file at once, leaving its header in the list.
 - **Unified** or **Split** layout.
+- **A file's header stays at the top of the window** while you scroll through its lines, so its path, Viewed and the comment button are always at hand. Closing a file from there, or ticking Viewed, keeps its header where it was instead of leaving you further down the page.
 
 Files start open, except deleted files, files with more than 400 changed lines, and files you marked as Viewed.
 
-Code is shown in syntax colours, in the light or dark theme you use. The colours come from the lines in the diff only, not the whole file, so a line inside a long comment or string that opens above the hunk can be coloured as code. Files of a language Sift does not know, and very long lines, stay plain.
+Code is shown in syntax colours, in the light or dark theme you use. The dark theme is nearly black, with few, clear colours: keywords, strings, values, functions, types and properties each have one, and everything else is plain text. The colours come from the lines in the diff only, not the whole file, so a line inside a long comment or string that opens above the hunk can be coloured as code. Files of a language Sift does not know, and very long lines, stay plain.
+
+## Seeing more of a file
+
+A diff shows only the lines around each change. The bar above a change names where it starts, such as `@@ -24,6 +25,8 @@`, and has arrows that show what lies beyond it:
+
+- **Expand up** and **Expand down** show 20 more lines above the change below the bar, or below the change above it.
+- **Expand all** replaces them when 20 lines or fewer are left between two changes, and shows those.
+- **Expand all lines**, beside the file's path, shows the whole file around its changes. Once it does, or once the file could not be read, the same button is **Collapse expanded lines** and shows only the diff again.
+
+The lines are read from GitHub the first time you ask for some of a file. They are numbered like the rest and coloured like it, but they are not part of the diff: no comment goes on them. A file that was added or deleted is whole in its diff, so it has nothing to expand.
+
+Beside the path is also **Copy file path**.
 
 ## What the triage adds to the diff
 
