@@ -11,6 +11,7 @@ export { allLines, findFile, parseDiff, unquotePath } from "./parse.ts";
 export {
   MAX_MISSING_REPORTED,
   hasLines,
+  hunkBounds,
   linesInRange,
   resolveRange,
   visibleLineNumbers,

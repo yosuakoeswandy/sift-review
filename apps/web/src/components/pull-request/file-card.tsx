@@ -8,7 +8,7 @@ import {
   LoaderCircle,
   UnfoldVertical,
 } from "lucide-react";
-import { memo, useMemo } from "react";
+import { memo, useCallback } from "react";
 import { ThreadCard, ThreadOnLine } from "@/components/pull-request/comment";
 import {
   FileCommentButton,
@@ -26,8 +26,10 @@ import {
 import { GapRows } from "@/components/pull-request/expand-lines";
 import {
   AttentionName,
+  HEADER_LINE,
   LineCounts,
   StatusTag,
+  STICKY_HEADER,
   ViewedCheckbox,
 } from "@/components/pull-request/file-parts";
 import type { PrParams } from "@/components/pull-request/files-link";
@@ -40,14 +42,6 @@ import { useExpansion, type Expansion } from "@/lib/expand";
 import type { FileView } from "@/lib/files-view";
 import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
 import { cn } from "@/lib/utils";
-
-/**
- * The header of a file or of a walkthrough slice: it stays at the top of the
- * window while its lines scroll under it, so it is opaque and above them.
- */
-export const STICKY_HEADER = "sticky top-0 z-10 flex flex-wrap items-center gap-x-2 pr-3 pl-2";
-/** The line under an open header. It lies on the top border of what follows, and shows when that has scrolled away. */
-export const HEADER_LINE = "shadow-[0_1px_0_var(--border)]";
 
 export const fileId = (index: number) => `file-${index}`;
 export const decisionId = (index: number, id: string) => `file-${index}-decision-${id}`;
@@ -108,8 +102,7 @@ export const FileCard = memo(function FileCard({
   const commenting = useLineCommenting(path, commentable);
   const selected = useSelectedLines(file);
   const [section, beforeClose] = useStayInView<HTMLElement>();
-  const repo = useMemo(() => ({ owner: params.owner, name: params.repo }), [params]);
-  const expansion = useExpansion(file, repo, headSha);
+  const expansion = useExpansion(file, { owner: params.owner, name: params.repo }, headSha);
   const gap = (at: number) => {
     const found = expansion.gaps[at];
     return (
@@ -128,29 +121,33 @@ export const FileCard = memo(function FileCard({
     );
   };
 
-  const below = (line: DiffLine) => (
-    <>
-      {notes.cards.get(line)?.map((decision) => {
-        const position = cards.get(cardKey(path, decision.decision.id)) ?? 0;
-        return (
-          <DecisionOnLines
-            key={decision.decision.id}
-            view={decision}
-            id={decisionId(index, decision.decision.id)}
-            elsewhere={decision.anchors.filter((anchor) => anchor.path !== path)}
-            within="files"
-            params={params}
-            diff={diff}
-            onPrevious={position > 0 ? () => onCard(position - 1) : undefined}
-            onNext={position < cards.size - 1 ? () => onCard(position + 1) : undefined}
-          />
-        );
-      })}
-      {notes.threads.get(line)?.map((thread) => (
-        <ThreadOnLine key={thread.id} thread={thread} base={base} />
-      ))}
-      <LineComments path={path} line={line} drafts={notes.drafts.get(line)} base={base} />
-    </>
+  // Kept the same between drawings, so that showing more of a gap does not draw the hunks again.
+  const below = useCallback(
+    (line: DiffLine) => (
+      <>
+        {notes.cards.get(line)?.map((decision) => {
+          const position = cards.get(cardKey(path, decision.decision.id)) ?? 0;
+          return (
+            <DecisionOnLines
+              key={decision.decision.id}
+              view={decision}
+              id={decisionId(index, decision.decision.id)}
+              elsewhere={decision.anchors.filter((anchor) => anchor.path !== path)}
+              within="files"
+              params={params}
+              diff={diff}
+              onPrevious={position > 0 ? () => onCard(position - 1) : undefined}
+              onNext={position < cards.size - 1 ? () => onCard(position + 1) : undefined}
+            />
+          );
+        })}
+        {notes.threads.get(line)?.map((thread) => (
+          <ThreadOnLine key={thread.id} thread={thread} base={base} />
+        ))}
+        <LineComments path={path} line={line} drafts={notes.drafts.get(line)} base={base} />
+      </>
+    ),
+    [notes, cards, path, index, params, diff, onCard, base],
   );
 
   return (

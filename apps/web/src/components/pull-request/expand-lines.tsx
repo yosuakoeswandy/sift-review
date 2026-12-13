@@ -95,7 +95,8 @@ function Buttons({
 }) {
   const count = hidden === null ? "the lines" : `the ${plural(hidden, "hidden line")}`;
   // Few enough to show at once, when they sit between two hunks.
-  if (gap.hunk && gap.hunkAbove && hidden !== null && hidden <= EXPAND_STEP) {
+  const few = hidden !== null && hidden <= EXPAND_STEP;
+  if (gap.hunk && gap.hunkAbove && few) {
     return (
       <ExpandButton
         icon={ChevronsUpDown}
@@ -106,7 +107,7 @@ function Buttons({
       />
     );
   }
-  const some = hidden !== null && hidden <= EXPAND_STEP ? count : `${EXPAND_STEP} more lines`;
+  const some = few ? count : `${EXPAND_STEP} more lines`;
   return (
     <>
       {gap.hunkAbove && (

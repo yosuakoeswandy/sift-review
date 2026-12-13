@@ -5,6 +5,14 @@ import { ATTENTION_LABELS } from "@sift/schema";
 import { NOT_YET } from "@/components/pull-request/not-yet";
 import { cn } from "@/lib/utils";
 
+/**
+ * The header of a file or of a walkthrough slice: it stays at the top of the
+ * window while its lines scroll under it, so it is opaque and above them.
+ */
+export const STICKY_HEADER = "sticky top-0 z-10 flex flex-wrap items-center gap-x-2 pr-3 pl-2";
+/** The line under an open header. It lies on the top border of what follows, and shows when that has scrolled away. */
+export const HEADER_LINE = "shadow-[0_1px_0_var(--border)]";
+
 const TINTS: Record<Attention, string> = {
   "must-read": "bg-bad-bg",
   "worth-a-look": "bg-warn-bg",

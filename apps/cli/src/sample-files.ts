@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DiffFile } from "@sift/diff";
+import { hunkBounds, type DiffFile } from "@sift/diff";
 import { GitHubError } from "@sift/github";
 import { splitLines } from "./file-lines.ts";
 import { SAMPLE_DIR } from "./paths.ts";
@@ -48,10 +48,9 @@ export function applyFileDiff(before: readonly string[], file: DiffFile): string
   // The next line of the old file not yet copied, counted from 0.
   let next = 0;
   for (const hunk of file.hunks) {
-    // A hunk with no lines of the old file names the line before it.
-    const first = hunk.oldLines === 0 ? hunk.oldStart : hunk.oldStart - 1;
-    after.push(...before.slice(next, first));
-    next = first + hunk.oldLines;
+    const { oldFirst, oldEnd } = hunkBounds(hunk);
+    after.push(...before.slice(next, oldFirst - 1));
+    next = oldEnd - 1;
     for (const line of hunk.lines) if (line.newLine !== null) after.push(line.text);
   }
   after.push(...before.slice(next));

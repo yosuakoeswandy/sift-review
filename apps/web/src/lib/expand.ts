@@ -3,6 +3,7 @@
 // for some, and shown as unchanged lines between the hunks.
 
 import type { DiffFile, DiffHunk, DiffLine, RepoRef } from "@sift/api-types";
+import { hasLines, hunkBounds } from "@sift/diff";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 import { api } from "@/lib/api";
@@ -36,19 +37,11 @@ export type Shown = ReadonlyMap<number, GapShown>;
 export type ExpandDirection = "up" | "down" | "all";
 
 const NOTHING: Shown = new Map();
+const NO_GAPS: readonly Gap[] = [];
 
 /** A file whose diff leaves lines out. An added or deleted file is whole in its diff. */
 export function isExpandable(file: DiffFile): boolean {
-  return (
-    !file.binary && file.hunks.length > 0 && file.status !== "added" && file.status !== "deleted"
-  );
-}
-
-/** Where a hunk starts and ends in each file. With no lines of a file, its header names the line before. */
-function bounds(hunk: DiffHunk) {
-  const oldFirst = hunk.oldLines === 0 ? hunk.oldStart + 1 : hunk.oldStart;
-  const newFirst = hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart;
-  return { oldFirst, newFirst, oldEnd: oldFirst + hunk.oldLines, newEnd: newFirst + hunk.newLines };
+  return !file.binary && hasLines(file) && file.status !== "added" && file.status !== "deleted";
 }
 
 /** The gaps of a file: one before each hunk, in order, and one after the last. */
@@ -57,7 +50,7 @@ export function gapsOf(file: DiffFile): Gap[] {
   let oldNext = 1;
   let newNext = 1;
   for (const hunk of file.hunks) {
-    const { newFirst, oldEnd, newEnd } = bounds(hunk);
+    const { newFirst, oldEnd, newEnd } = hunkBounds(hunk);
     gaps.push({
       hunk,
       hunkAbove: gaps.length > 0,
@@ -122,7 +115,7 @@ export function gapParts(size: number, shown: GapShown | undefined) {
 
 /** The header of a hunk with `above` more lines shown before it. */
 export function hunkHeaderText(hunk: DiffHunk, above = 0): string {
-  const { oldFirst, newFirst } = bounds(hunk);
+  const { oldFirst, newFirst } = hunkBounds(hunk);
   if (above === 0) {
     return `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@ ${hunk.section}`;
   }
@@ -169,7 +162,7 @@ export function useExpansion(file: DiffFile, repo: RepoRef, sha: string): Expans
     staleTime: Infinity,
     retry: false,
   });
-  const gaps = useMemo(() => gapsOf(file), [file]);
+  const gaps = useMemo(() => (available ? gapsOf(file) : NO_GAPS), [available, file]);
   const text = query.data?.lines;
   const matches = useMemo(() => text === undefined || matchesDiff(file, text), [file, text]);
   const lines = useMemo(

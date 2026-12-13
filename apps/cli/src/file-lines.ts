@@ -43,7 +43,6 @@ export async function fileLines(
 
 /** Lines as a diff has them: without their endings, and without an empty one after the last ending. */
 export function splitLines(text: string): string[] {
-  if (text === "") return [];
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
   return lines.map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));

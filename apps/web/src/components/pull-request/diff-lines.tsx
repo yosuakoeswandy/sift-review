@@ -2,7 +2,7 @@
 
 import type { DiffHunk, DiffLine, DiffSide } from "@sift/api-types";
 import type { CSSProperties, ReactNode } from "react";
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { actionProps } from "@/components/pull-request/not-yet";
 import type { LineCommenting } from "@/lib/comments";
 import { hunkHeaderText } from "@/lib/expand";
@@ -86,7 +86,8 @@ export function HunkHeader({ hunk }: { hunk: DiffHunk }) {
   );
 }
 
-export function DiffRows({ layout = "unified", ...props }: DiffRowsProps) {
+/** Drawn again only when what it is given changes: a file's other rows stay as they are. */
+export const DiffRows = memo(function DiffRows({ layout = "unified", ...props }: DiffRowsProps) {
   const { lines, notes, path } = props;
   const tokensOf = useHighlight(lines, path);
   // No gutter in a file without anything to put there.
@@ -106,7 +107,7 @@ export function DiffRows({ layout = "unified", ...props }: DiffRowsProps) {
           ))}
     </div>
   );
-}
+});
 
 const keyOf = (line: DiffLine | null) => (line ? `${line.oldLine}:${line.newLine}` : "");
 

@@ -18,11 +18,12 @@ import { DecisionOnLines } from "@/components/pull-request/decision-card";
 import { DiffBox, DiffRows, type DiffLayout } from "@/components/pull-request/diff-lines";
 import {
   AttentionLabel,
+  HEADER_LINE,
   LineCounts,
   StatusTag,
+  STICKY_HEADER,
   ViewedCheckbox,
 } from "@/components/pull-request/file-parts";
-import { HEADER_LINE, STICKY_HEADER } from "@/components/pull-request/file-card";
 import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
 import { useStayInView } from "@/components/pull-request/jump";
 import { StepLink } from "@/components/pull-request/step-link";
