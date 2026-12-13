@@ -5,9 +5,8 @@
 // anchor and repeat has a slice. Nothing in here relies on it: what has no
 // place is counted and listed, so the page can say so.
 
-import type { Attention, DiffLine, ReviewThread, Triage } from "@sift/api-types";
+import type { DiffLine, ReviewThread, Triage } from "@sift/api-types";
 import { hasLines, resolveRange } from "@sift/diff";
-import { ATTENTION_LEVELS } from "@sift/schema";
 import {
   isOnSide,
   isTargetLine,
@@ -49,7 +48,6 @@ export interface SliceView {
   /** "line 37" or "old lines 1–10"; null for a file without lines. */
   linesText: string | null;
   lines: readonly DiffLine[];
-  attention: Attention;
   note: string | null;
   isTest: boolean;
   repeat: boolean;
@@ -73,7 +71,6 @@ export interface SliceView {
 /** A supporting group; the part of a step that the two have in common. */
 export interface GroupView extends StepRef {
   note: string;
-  attention: Attention;
   additions: number;
   deletions: number;
   slices: readonly SliceView[];
@@ -250,7 +247,6 @@ export function walkthroughView(
             ? rangeText(side, startLine, endLine)
             : null,
         lines,
-        attention,
         note: data.note ?? null,
         isTest: tests.has(path),
         repeat,
@@ -288,7 +284,6 @@ export function walkthroughView(
       from: from
         ? { step: refs.get(from.step) ?? null, text: from.text, symbol: from.symbol }
         : null,
-      attention: highest(own.slices),
       decisions: new Set(
         own.slices.flatMap((slice) =>
           [...slice.cards.values()].flat().map((card) => card.view.decision.id),
@@ -309,7 +304,6 @@ export function walkthroughView(
       number: null,
       title,
       note,
-      attention: "skim-or-skip",
     })),
     coverage: coverageOf(files, drafts),
     cards,
@@ -414,13 +408,6 @@ function sum(parts: readonly { additions: number; deletions: number }[]) {
     deletions += part.deletions;
   }
   return { additions, deletions };
-}
-
-/** The highest attention among the slices that are not repeats; among all, when all are. */
-function highest(slices: readonly SliceView[]): Attention {
-  const own = slices.filter((slice) => !slice.repeat);
-  const of = new Set((own.length > 0 ? own : slices).map((slice) => slice.attention));
-  return ATTENTION_LEVELS.find((level) => of.has(level)) ?? "skim-or-skip";
 }
 
 function coverageOf(files: readonly FileView[], drafts: readonly Draft[]): Coverage {

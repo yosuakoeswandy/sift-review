@@ -17,7 +17,6 @@ import { LineComments } from "@/components/pull-request/comment-form";
 import { DecisionOnLines } from "@/components/pull-request/decision-card";
 import { DiffBox, DiffRows, type DiffLayout } from "@/components/pull-request/diff-lines";
 import {
-  AttentionLabel,
   HEADER_LINE,
   LineCounts,
   StatusTag,
@@ -147,9 +146,6 @@ export function StepCard({
             {isStep(step) && step.layer !== null && <span className={TAG}>{step.layer}</span>}
           </div>
           <div className="flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1.5">
-            <span className="text-[13px]">
-              <AttentionLabel attention={step.attention} />
-            </span>
             <LineCounts additions={step.additions} deletions={step.deletions} />
             {isStep(step) && (
               <ViewedCheckbox
@@ -192,7 +188,6 @@ export function StepCard({
             <SliceCard
               key={slice.key}
               slice={slice}
-              inGroup={!isStep(step)}
               open={openSlices.get(slice.key) ?? slice.startsOpen}
               onOpen={onOpenSlice}
               target={targetKey === slice.key ? target : null}
@@ -262,7 +257,6 @@ function Toggle({ open, label, onClick }: { open: boolean; label: string; onClic
 /** Drawn again only when something about this slice changes. */
 const SliceCard = memo(function SliceCard({
   slice,
-  inGroup,
   open,
   onOpen,
   layout,
@@ -275,8 +269,6 @@ const SliceCard = memo(function SliceCard({
   base,
 }: SliceContext & {
   slice: SliceView;
-  /** In a supporting group, which is Skim/skip as a whole. */
-  inGroup: boolean;
   open: boolean;
   onOpen: (key: string, open: boolean) => void;
   target: FilesTarget | null;
@@ -394,11 +386,6 @@ const SliceCard = memo(function SliceCard({
         {part && (
           <span className="text-xs whitespace-nowrap text-muted-foreground">
             Part {part.number} of {part.total}
-          </span>
-        )}
-        {!inGroup && (
-          <span className="text-xs">
-            <AttentionLabel attention={slice.attention} />
           </span>
         )}
         {!slice.repeat && <LineCounts additions={slice.additions} deletions={slice.deletions} />}

@@ -177,7 +177,7 @@ def check_walkthrough(wt, diff, lines, seen, decisions, err, text, keys, line_ra
                 if x.get("attention") not in ATTENTION:
                     err(f"{w}.attention must be one of {sorted(ATTENTION)}")
             elif "attention" in x:
-                err(f"{w}: supporting slices take no attention; the UI shows them all as Skim/skip")
+                err(f"{w}: supporting slices take no attention; they count as Skim/skip")
             repeat = x.get("repeat", False)
             if repeat is not True and "repeat" in x:
                 err(f"{w}.repeat may only be true; leave it out otherwise")

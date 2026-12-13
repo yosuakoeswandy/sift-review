@@ -47,7 +47,7 @@ The header of a file card is `position: sticky` at the top of the window, which 
 
 - The card clips its corners with `overflow: clip`, not `hidden`, which would make the card itself what the header sticks to.
 - The header is opaque (`--card-header`) and above the lines. The line under it is a shadow that lies on the top border of what follows, so it shows once that border has scrolled away.
-- Closing a card while its header is held at the top removes the lines the window was among. `useStayInView` (`jump.ts`) notes that before the change and scrolls the card back to the top after it. A card that is entirely above or below the window is left alone, so **Collapse skim/skip** moves nothing.
+- Closing a card while its header is held at the top removes the lines the window was among. `useStayInView` (`jump.ts`) notes that before the change and scrolls the card back to the top after it. A card that is entirely above or below the window is left alone.
 
 ## Lines the diff leaves out
 

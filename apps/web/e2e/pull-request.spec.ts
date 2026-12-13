@@ -423,20 +423,6 @@ test("split and back, kept over a reload and another tab", async ({ page }) => {
   await expect(row).toHaveCount(0);
 });
 
-test("collapse skim/skip, and open one of them", async ({ page }) => {
-  await page.goto(address(88, "?tab=files&view=files"));
-  const closed = page.getByRole("button", { name: /^Expand /, expanded: false });
-  await expect(page.locator("[data-file]")).toHaveCount(11);
-  await page.getByRole("button", { name: "Collapse skim/skip" }).click();
-  await expect(closed).toHaveCount(3);
-  await page.getByRole("button", { name: "Expand docs/pricing.md" }).click();
-  await expect(closed).toHaveCount(2);
-  await page.getByRole("button", { name: "Collapse skim/skip" }).click();
-  // Back as they started: open, but for the one ticked as viewed.
-  await expect(closed).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Expand locales/de.json" })).toBeVisible();
-});
-
 test("next and previous move through the cards, and open what is closed", async ({ page }) => {
   await page.goto(address(88, "?tab=files&view=files"));
   await page.getByRole("button", { name: "Collapse src/orders/totals.ts" }).click();
@@ -627,7 +613,8 @@ test("the outline and the connectors go to steps, also to one that is closed", a
   await expect(outline.getByRole("link")).toHaveCount(10);
   await expect(outline.getByRole("link").first()).toHaveAccessibleName(/^Step 1.*Viewed$/);
   const fifth = outline.getByRole("link", { name: /^Step 5/ });
-  await expect(fifth).toHaveAccessibleName(/Must read.*2 decisions$/);
+  await expect(fifth).toHaveAccessibleName(/2 decisions$/);
+  await expect(fifth).not.toHaveAccessibleName(/Must read/);
   await page.getByRole("button", { name: "Collapse step 5" }).click();
   await expect(step(page, 5).locator("[data-slice]")).toHaveCount(0);
   for (let i = 0; i < 2; i++) {

@@ -35,7 +35,7 @@ When a triage is accepted, `triages` stores the whole JSON per pull request head
 | Where | Code |
 |---|---|
 | Tier pill and its popover in the inbox and header | `apps/web/src/components/signals.tsx`, `components/pull-request/tier-details.tsx` |
-| Attention highlight, attention bar, Collapse skim/skip | `components/pull-request/files-tab.tsx`, `file-parts.tsx` |
+| Attention highlight, attention bar | `components/pull-request/files-tab.tsx`, `file-parts.tsx` |
 | Focus bands beside line numbers | `components/pull-request/diff-lines.tsx`, from `lib/files-view.ts` |
 
 Stale and provisional styles come from comparing the triage's head with the pull request's head, and from whether a newer run is active (`triageState` in `apps/cli/src/triage-read.ts`).
