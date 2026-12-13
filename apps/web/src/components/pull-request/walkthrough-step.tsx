@@ -320,8 +320,8 @@ const SliceCard = memo(function SliceCard({
       data-slice={path}
       data-repeat={slice.repeat || undefined}
       className={cn(
-        // A link to it leaves room for the step's header above its own.
-        "min-w-0 scroll-mt-[calc(var(--step-head,0px)+12px)] border-t outline-none",
+        // A link to it leaves room for the step's header above its own, where that one is held.
+        "min-w-0 scroll-mt-3 border-t outline-none min-[900px]:scroll-mt-[calc(var(--step-head,0px)+12px)]",
         slice.repeat && "border-l-4 border-l-ring",
       )}
     >

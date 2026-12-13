@@ -274,5 +274,9 @@ describe("expanding a file in Files changed", () => {
     await userEvent.click(file.getByRole("button", { name: "Expand all lines" }));
     expect((await file.findByRole("alert")).textContent).toMatch(/not the one this diff is of/);
     expect(card(PRICING).querySelector("[data-beyond]")).toBeNull();
+    // Back to the diff alone, without the error.
+    await userEvent.click(file.getByRole("button", { name: "Collapse expanded lines" }));
+    expect(file.queryByRole("alert")).toBeNull();
+    expect(file.getByRole("button", { name: "Expand all lines" })).toBeTruthy();
   });
 });

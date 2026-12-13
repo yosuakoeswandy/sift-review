@@ -274,9 +274,11 @@ export const FileCard = memo(function FileCard({
 
 /** Shows every line of the file around its changes, or only the diff again. */
 function ExpandAllButton({ expansion, onExpand }: { expansion: Expansion; onExpand: () => void }) {
-  const { complete, loading } = expansion;
-  const label = complete ? "Collapse expanded lines" : "Expand all lines";
-  const Icon = loading ? LoaderCircle : complete ? FoldVertical : UnfoldVertical;
+  const { complete, loading, error } = expansion;
+  // After a failure it also goes back to the diff alone, which clears the error.
+  const collapsing = complete || error !== null;
+  const label = collapsing ? "Collapse expanded lines" : "Expand all lines";
+  const Icon = loading ? LoaderCircle : collapsing ? FoldVertical : UnfoldVertical;
   return (
     <Button
       variant="ghost"
@@ -285,7 +287,7 @@ function ExpandAllButton({ expansion, onExpand }: { expansion: Expansion; onExpa
       aria-label={label}
       title={label}
       disabled={loading}
-      onClick={complete ? expansion.collapse : onExpand}
+      onClick={collapsing ? expansion.collapse : onExpand}
     >
       <Icon aria-hidden="true" className={loading ? "size-3.5 animate-spin" : "size-3.5"} />
     </Button>

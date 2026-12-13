@@ -21,7 +21,7 @@ A diff shows only the lines around each change. The bar above a change names whe
 
 - **Expand up** and **Expand down** show 20 more lines above the change below the bar, or below the change above it.
 - **Expand all** replaces them when 20 lines or fewer are left between two changes, and shows those.
-- **Expand all lines**, beside the file's path, shows the whole file around its changes. Once it does, the same button is **Collapse expanded lines** and shows only the diff again.
+- **Expand all lines**, beside the file's path, shows the whole file around its changes. Once it does, or once the file could not be read, the same button is **Collapse expanded lines** and shows only the diff again.
 
 The lines are read from GitHub the first time you ask for some of a file. They are numbered like the rest and coloured like it, but they are not part of the diff: no comment goes on them. A file that was added or deleted is whole in its diff, so it has nothing to expand.
 

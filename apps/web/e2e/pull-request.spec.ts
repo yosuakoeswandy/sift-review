@@ -386,6 +386,16 @@ test("in the walkthrough the step's header stays at the top, with the slice's un
   await slice.getByRole("button", { name: /^Collapse lines/ }).click();
   await expect(slice.getByRole("button", { name: /^Expand lines/ })).toBeInViewport();
   expect(await topOf(page, `${step} [data-slice]`)).toBeGreaterThanOrEqual(height);
+
+  // A link to a slice leaves room for the step's header only where that one is held.
+  const margin = () =>
+    page.evaluate(
+      (found) => getComputedStyle(document.querySelector(found) as Element).scrollMarginTop,
+      `${step} [data-slice]`,
+    );
+  expect(await margin()).toBe(`${height + 12}px`);
+  await page.setViewportSize({ width: 600, height: 900 });
+  expect(await margin()).toBe("12px");
 });
 
 test("split and back, kept over a reload and another tab", async ({ page }) => {
