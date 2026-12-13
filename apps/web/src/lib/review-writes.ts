@@ -3,7 +3,7 @@
 // it, the change goes back and the reason is kept next to its control.
 
 import type { DecisionAnswer, DecisionResponse, PrDetail, ReviewThread } from "@sift/api-types";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { notifyManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { Comments } from "@/lib/comments";
@@ -55,7 +55,11 @@ function useWrites<T>(): Writes<T> {
   return { pending, errors, run };
 }
 
-/** Put the server's answer into the page's data, past any read that would bring back the old one. */
+/**
+ * Put the server's answer into the page's data, past any read that would bring
+ * back the old one. Done once the page has been told: until then it still draws
+ * the data of before, and a pending value dropped earlier would show that for a moment.
+ */
 export async function replacePage(
   queryClient: QueryClient,
   pr: Pick<PrDetail, "repo" | "number">,
@@ -64,6 +68,8 @@ export async function replacePage(
   const queryKey = pullRequestKey(pr.repo.owner, pr.repo.name, pr.number);
   await queryClient.cancelQueries({ queryKey, exact: true });
   queryClient.setQueryData<PrDetail>(queryKey, (old) => (old ? update(old) : old));
+  // The page hears of new data in a later task; this one is queued behind it.
+  await new Promise<void>((resolve) => notifyManager.schedule(resolve));
 }
 
 // ---------------------------------------------------------------------------

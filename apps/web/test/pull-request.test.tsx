@@ -720,6 +720,32 @@ describe("what the person changes", () => {
     ]);
   });
 
+  it("never shows the old mark again between the answer and the page drawn with it", async () => {
+    const pr = prOf({ viewedFiles: [] });
+    await open(pr, "dnovak", "?tab=files", () =>
+      Response.json({ ...pr, viewedFiles: ["src/orders/totals.ts"] }),
+    );
+    const box = await screen.findByRole<HTMLInputElement>("checkbox", {
+      name: "Viewed src/orders/totals.ts",
+    });
+    // Every value the page gives the box from the click on.
+    const given: boolean[] = [];
+    const checked = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked");
+    Object.defineProperty(box, "checked", {
+      configurable: true,
+      get: () => checked?.get?.call(box) as boolean,
+      set: (value: boolean) => {
+        given.push(value);
+        checked?.set?.call(box, value);
+      },
+    });
+    await userEvent.click(box);
+    await screen.findByText("1 of 11 files viewed");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(box.checked).toBe(true);
+    expect(given).not.toContain(false);
+  });
+
   it("unticks a file that GitHub would not tick, and says why", async () => {
     await open(prOf({ viewedFiles: [] }), "dnovak", "?tab=files", failing);
     const box = await screen.findByRole<HTMLInputElement>("checkbox", {
