@@ -9,6 +9,7 @@ The **Files changed** tab shows the diff. It has two views, switched at the top:
 - **Attention highlight** on each file name, so the important ones stand out while you scroll. Hover a file's path in its header, or move the keyboard's focus to it, to see the agent's reason: what to look for, or why it is fine to skim. Hover a file in the tree to see it there too.
 - **Collapse skim/skip** closes every Skim/skip file at once, leaving its header in the list.
 - **Unified** or **Split** layout.
+- **A file's header stays at the top of the window** while you scroll through its lines, so its path, Viewed and the comment button are always at hand. Closing a file from there, or ticking Viewed, keeps its header where it was instead of leaving you further down the page.
 
 Files start open, except deleted files, files with more than 400 changed lines, and files you marked as Viewed.
 

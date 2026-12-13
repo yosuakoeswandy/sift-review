@@ -31,6 +31,7 @@ import {
   ViewedCheckbox,
 } from "@/components/pull-request/file-parts";
 import type { PrParams } from "@/components/pull-request/files-link";
+import { useStayInView } from "@/components/pull-request/jump";
 import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -38,6 +39,15 @@ import { useLineCommenting, useSelectedLines } from "@/lib/comments";
 import { useExpansion, type Expansion } from "@/lib/expand";
 import type { FileView } from "@/lib/files-view";
 import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
+import { cn } from "@/lib/utils";
+
+/**
+ * The header of a file or of a walkthrough slice: it stays at the top of the
+ * window while its lines scroll under it, so it is opaque and above them.
+ */
+export const STICKY_HEADER = "sticky top-0 z-10 flex flex-wrap items-center gap-x-2 pr-3 pl-2";
+/** The line under an open header. It lies on the top border of what follows, and shows when that has scrolled away. */
+export const HEADER_LINE = "shadow-[0_1px_0_var(--border)]";
 
 export const fileId = (index: number) => `file-${index}`;
 export const decisionId = (index: number, id: string) => `file-${index}-decision-${id}`;
@@ -97,6 +107,7 @@ export const FileCard = memo(function FileCard({
   const toggleLabel = `${open ? "Collapse" : "Expand"} ${path}`;
   const commenting = useLineCommenting(path, commentable);
   const selected = useSelectedLines(file);
+  const [section, beforeClose] = useStayInView<HTMLElement>();
   const repo = useMemo(() => ({ owner: params.owner, name: params.repo }), [params]);
   const expansion = useExpansion(file, repo, headSha);
   const gap = (at: number) => {
@@ -144,13 +155,22 @@ export const FileCard = memo(function FileCard({
 
   return (
     <section
+      ref={section}
       id={id}
       tabIndex={-1}
       aria-labelledby={`${id}-name`}
       data-file={path}
-      className="min-w-0 scroll-mt-3 overflow-hidden rounded-lg border bg-card outline-none"
+      // Clipped to its corners without becoming what the header sticks to.
+      className="min-w-0 scroll-mt-3 overflow-clip rounded-lg border bg-card outline-none"
     >
-      <div className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1.5 bg-muted/45 py-1.5 pr-3 pl-2">
+      <div
+        data-file-header=""
+        className={cn(
+          STICKY_HEADER,
+          "min-h-11 gap-y-1.5 bg-card-header py-1.5",
+          open && HEADER_LINE,
+        )}
+      >
         <Button
           variant="ghost"
           size="icon"
@@ -158,7 +178,10 @@ export const FileCard = memo(function FileCard({
           aria-expanded={open}
           aria-label={toggleLabel}
           title={open ? "Collapse" : "Expand"}
-          onClick={() => onOpen(path, !open)}
+          onClick={() => {
+            if (open) beforeClose();
+            onOpen(path, !open);
+          }}
         >
           <Chevron aria-hidden="true" />
         </Button>
@@ -183,7 +206,14 @@ export const FileCard = memo(function FileCard({
         <ViewedCheckbox
           viewed={viewed}
           label={`Viewed ${path}`}
-          onChange={onViewed && ((value) => onViewed(path, value))}
+          onChange={
+            onViewed &&
+            ((value) => {
+              // Ticking closes the file.
+              if (value) beforeClose();
+              onViewed(path, value);
+            })
+          }
           unavailable={
             commentable
               ? undefined

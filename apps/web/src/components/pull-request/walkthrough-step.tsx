@@ -11,7 +11,7 @@ import {
   Repeat2,
   Signpost,
 } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ThreadOnLine } from "@/components/pull-request/comment";
 import { LineComments } from "@/components/pull-request/comment-form";
 import { DecisionOnLines } from "@/components/pull-request/decision-card";
@@ -22,7 +22,9 @@ import {
   StatusTag,
   ViewedCheckbox,
 } from "@/components/pull-request/file-parts";
+import { HEADER_LINE, STICKY_HEADER } from "@/components/pull-request/file-card";
 import { FilesLink, type PrParams } from "@/components/pull-request/files-link";
+import { useStayInView } from "@/components/pull-request/jump";
 import { StepLink } from "@/components/pull-request/step-link";
 import { StepNumber } from "@/components/pull-request/walkthrough-outline";
 import { WriteError } from "@/components/problem";
@@ -91,44 +93,57 @@ export function StepCard({
 }) {
   const id = stepId(step.id);
   const name = isStep(step) ? `step ${step.number}` : step.title;
+  const [section, beforeClose] = useStayInView<HTMLElement>();
+  const head = useRef<HTMLDivElement>(null);
+  // The headers of the slices stay under the step's, however many rows that takes.
+  useLayoutEffect(() => {
+    const row = head.current;
+    const box = section.current;
+    if (!row || !box || typeof ResizeObserver === "undefined") return;
+    const measure = () => box.style.setProperty("--step-head", `${row.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [section]);
+  const untested = isStep(step) ? step.untested : null;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {isStep(step) && step.from && (
         <Connector from={step.from} params={shared.params} diff={shared.diff} />
       )}
       <section
+        ref={section}
         id={id}
         tabIndex={-1}
         aria-labelledby={`${id}-name`}
         data-step={step.id}
-        className="min-w-0 scroll-mt-3 overflow-hidden rounded-lg border border-ring bg-card outline-none"
+        // Clipped to its corners without becoming what the headers stick to.
+        className="min-w-0 scroll-mt-3 overflow-clip rounded-lg border border-ring bg-card outline-none"
       >
-        <div className="flex flex-wrap items-start gap-x-2.5 gap-y-1.5 bg-muted py-3 pr-3 pl-2">
+        {/* Stays at the top of the window while the step is read: which step this is, and its Viewed mark. */}
+        <div
+          ref={head}
+          data-step-head=""
+          className="z-20 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 bg-muted py-2.5 pr-3 pl-2 min-[900px]:sticky min-[900px]:top-0"
+        >
           <Toggle
             open={open}
             label={`${open ? "Collapse" : "Expand"} ${name}`}
-            onClick={() => onOpen(step.id, !open)}
+            onClick={() => {
+              if (open) beforeClose();
+              onOpen(step.id, !open);
+            }}
           />
           {isStep(step) && <StepNumber number={step.number} large />}
-          <div className="flex min-w-0 flex-[999_1_min(300px,60%)] flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <h3
-                id={`${id}-name`}
-                className="m-0 text-base leading-[1.35] font-semibold tracking-[-0.01em] [overflow-wrap:anywhere]"
-              >
-                {step.title}
-              </h3>
-              {isStep(step) && step.layer !== null && <span className={TAG}>{step.layer}</span>}
-            </div>
-            <p className="m-0 text-[13px] [overflow-wrap:anywhere]">{step.note}</p>
-            {isStep(step) && step.untested !== null && (
-              <p className="m-0 flex items-start gap-1.5 text-[13px] text-warn">
-                <FlaskConicalOff aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className="font-medium">Not tested:</span> {step.untested}
-                </span>
-              </p>
-            )}
+          <div className="flex min-w-0 flex-[999_1_min(300px,60%)] flex-wrap items-center gap-x-2 gap-y-1">
+            <h3
+              id={`${id}-name`}
+              className="m-0 text-base leading-[1.35] font-semibold tracking-[-0.01em] [overflow-wrap:anywhere]"
+            >
+              {step.title}
+            </h3>
+            {isStep(step) && step.layer !== null && <span className={TAG}>{step.layer}</span>}
           </div>
           <div className="flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <span className="text-[13px]">
@@ -139,12 +154,36 @@ export function StepCard({
               <ViewedCheckbox
                 viewed={viewed}
                 label={`Viewed step ${step.number}`}
-                onChange={onViewed && ((value) => onViewed(step.id, value))}
+                onChange={
+                  onViewed &&
+                  ((value) => {
+                    // Ticking closes the step.
+                    if (value) beforeClose();
+                    onViewed(step.id, value);
+                  })
+                }
               />
             )}
           </div>
           {viewedError !== null && (
             <WriteError>The viewed mark was not changed. {viewedError}</WriteError>
+          )}
+        </div>
+        {/* What to check, under the title and in line with it. It scrolls away with the lines. */}
+        <div
+          className={cn(
+            "flex flex-col gap-1.5 bg-muted pr-3 pb-3",
+            isStep(step) ? "pl-[82px]" : "pl-[46px]",
+          )}
+        >
+          <p className="m-0 text-[13px] [overflow-wrap:anywhere]">{step.note}</p>
+          {untested !== null && (
+            <p className="m-0 flex items-start gap-1.5 text-[13px] text-warn">
+              <FlaskConicalOff aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                <span className="font-medium">Not tested:</span> {untested}
+              </span>
+            </p>
           )}
         </div>
         {open &&
@@ -248,6 +287,7 @@ const SliceCard = memo(function SliceCard({
   const what = linesText === null ? path : `${linesText} of ${path}`;
   const commenting = useLineCommenting(path, commentable);
   const selected = useSelectedLines(file);
+  const [section, beforeClose] = useStayInView<HTMLElement>();
 
   const below = (line: DiffLine) => (
     <>
@@ -273,26 +313,35 @@ const SliceCard = memo(function SliceCard({
 
   return (
     <section
+      ref={section}
       id={id}
       tabIndex={-1}
       aria-labelledby={`${id}-name`}
       data-slice={path}
       data-repeat={slice.repeat || undefined}
       className={cn(
-        "min-w-0 scroll-mt-3 border-t outline-none",
+        // A link to it leaves room for the step's header above its own.
+        "min-w-0 scroll-mt-[calc(var(--step-head,0px)+12px)] border-t outline-none",
         slice.repeat && "border-l-4 border-l-ring",
       )}
     >
+      {/* Under the step's header, where that one is held at the top of the window. */}
       <div
+        data-slice-header=""
         className={cn(
-          "flex min-h-[38px] flex-wrap items-center gap-x-2 gap-y-1 py-1 pr-3 pl-2",
-          slice.repeat && "bg-muted/45",
+          STICKY_HEADER,
+          "min-h-[38px] gap-y-1 py-1 min-[900px]:top-(--step-head,0px)",
+          slice.repeat ? "bg-card-header" : "bg-card",
+          open && HEADER_LINE,
         )}
       >
         <Toggle
           open={open}
           label={`${open ? "Collapse" : "Expand"} ${what}`}
-          onClick={() => onOpen(slice.key, !open)}
+          onClick={() => {
+            if (open) beforeClose();
+            onOpen(slice.key, !open);
+          }}
         />
         <div className="min-w-0 flex-[999_1_min(260px,60%)] py-0.5">
           <h4

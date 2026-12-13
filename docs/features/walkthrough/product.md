@@ -30,6 +30,8 @@ The walkthrough shows every changed line exactly once outside repeats. A line un
 
 ## Reading through it
 
+While you scroll through a step, two headers stay at the top of the window: the step's, with its number, title and **Viewed**, so you can tick it where you finish reading; and under it the header of the slice you are in, with its file and lines. The step's note on what to check scrolls away with the lines. On a narrow window only the slice's header stays.
+
 Tick **Viewed** on a step when you are done: it closes and the next step you have not viewed opens. Viewed steps start closed when you come back. These marks stay in Sift and belong to this triage; a new triage starts fresh.
 
 For a very large walkthrough, slices start closed so the page stays fast; open them as you go.

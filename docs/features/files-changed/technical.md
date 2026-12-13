@@ -41,6 +41,14 @@ Sift keeps no copy of Viewed marks. It writes them to GitHub and shows what GitH
 
 Files are in the order of the diff; the tree lists folders first. Files open by default except deleted files, files over 400 changed lines and viewed files, so a large pull request does not render everything at once. When GitHub refuses a diff (over 300 files or 20,000 lines), the server builds it from the file list and the page names the files that are missing.
 
+## Headers that stay in view
+
+The header of a file card is `position: sticky` at the top of the window, which scrolls the page; the walkthrough's slices use the same header under their step's ([walkthrough](../walkthrough/technical.md)). Three things follow from that:
+
+- The card clips its corners with `overflow: clip`, not `hidden`, which would make the card itself what the header sticks to.
+- The header is opaque (`--card-header`) and above the lines. The line under it is a shadow that lies on the top border of what follows, so it shows once that border has scrolled away.
+- Closing a card while its header is held at the top removes the lines the window was among. `useStayInView` (`jump.ts`) notes that before the change and scrolls the card back to the top after it. A card that is entirely above or below the window is left alone, so **Collapse skim/skip** moves nothing.
+
 ## Lines the diff leaves out
 
 A diff has gaps: the lines before each hunk and after the last one. The page knows how long each gap is from the hunk headers, except the last, which only the file itself says. The first time the person asks for lines of a file, the page reads the whole file once, as it is at the commit the shown diff is of (the head, or the triaged commit in the triaged diff), from `GET /api/repos/{owner}/{name}/commits/{sha}/file?path=…`, and keeps it for the visit. What is shown of each gap is then only state in the page: so many lines from its start, under the hunk above, and so many from its end.

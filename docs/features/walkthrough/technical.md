@@ -41,6 +41,8 @@ Removed lines travel with the new-side line that follows them (`resolveRange` in
 
 `walkthrough-view.ts` does not rely on the validator: whatever has no place (a changed line, a decision, a thread) is counted and listed, so the page states its own coverage. A decision card goes into the narrowest slice of a step that contains its anchor, so a repeat slice can bring a card into the step where the decision belongs. With more than 1,500 lines in slices that would start open, slices start closed.
 
+A step's title row and each slice's header are sticky, the slice's under the step's. The title row can take one row or several, so the step measures it with a `ResizeObserver` and gives its height to the slices as `--step-head`, which is where their headers stick and how much room a link to a slice leaves above it. Below 900px the title row is not sticky, since it would take too much of a small window, and slices stick at the top. The note and "Not tested" are a separate block under the title row so that they scroll away. Closing a step or a slice whose header is held keeps it in view, as for a file ([files changed](../files-changed/technical.md)).
+
 The view is chosen in the URL (`view=walkthrough`); file order is the default, and the walkthrough is offered only when the triage has one. A step's address is `#step:<id>`. Links to a place in the diff open file order, except those of decision anchors, which keep the view.
 
 ## Viewed steps
