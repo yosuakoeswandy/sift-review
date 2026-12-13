@@ -24,7 +24,7 @@ These rules are what let the UI treat the walkthrough as a full second view of t
 |---|---|
 | **Coverage**: every added and removed line is in exactly one non-repeat slice | The reviewer can read only the walkthrough and miss nothing |
 | A `repeat` slice lies inside one non-repeat slice of a different step | Context can be shown twice without counting twice |
-| A file's `attention` equals the highest attention among its non-repeat slices; a file only in `supporting` is `skim-or-skip` | The Files view and the walkthrough agree |
+| A file's `attention` equals the highest attention among its non-repeat slices; a file only in `supporting` is `skim-or-skip` | The Files view's levels and which walkthrough slices start closed come from the same judgement |
 | `from.symbol` is one identifier that appears as a whole word in the slices of both steps | "Comes from" is a checkable claim, not prose |
 | Every decision anchor lies inside a slice of a step | Every decision card has a place |
 | Ids are unique across the whole walkthrough | Steps can be linked and marked viewed |
