@@ -438,7 +438,8 @@ describe("Files changed", () => {
       { ...pr, liveDiff: { ...diff, files: changed } },
       "#R9:src/invoices/renderInvoice.ts",
     );
-    const expand = screen.getAllByRole("button", { name: /^Expand (?!group)/ });
+    // The buttons that open a file, not those that show more of its lines.
+    const expand = screen.getAllByRole("button", { name: /^Expand (?!group)/, expanded: false });
     expect(expand.map((button) => button.getAttribute("aria-label"))).toEqual([
       "Expand docs/pricing.md",
       "Expand locales/de.json",

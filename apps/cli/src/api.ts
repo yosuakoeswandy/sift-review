@@ -7,6 +7,7 @@ import type {
   DraftCommentEdit,
   DraftCommentInput,
   DraftsResponse,
+  FileLinesResponse,
   ResolveInput,
   ReviewInput,
   ThreadInput,
@@ -31,6 +32,7 @@ import type { Installation } from "./auth/github-app.ts";
 import { SignedOutError } from "./auth/sessions.ts";
 import type { Store } from "./db/open.ts";
 import { pullRequests, repos } from "./db/schema.ts";
+import { fileLines } from "./file-lines.ts";
 import { githubApiError, githubStatus } from "./github-access.ts";
 import { notReadable, type Person } from "./people.ts";
 import {
@@ -301,6 +303,14 @@ export function apiRoutes({ store, person, triage, sample = false, shared = null
     const { inbox } = person(c);
     await inbox.untrack(owner, name);
     return c.json(await inbox.read());
+  });
+
+  // The lines of a file at a commit, for what a diff leaves out between its hunks.
+  api.get("/repos/:owner/:name/commits/:sha/file", async (c) => {
+    const { owner, name } = repoParams(c);
+    const sha = c.req.param("sha");
+    const path = c.req.query("path") ?? "";
+    return c.json<FileLinesResponse>(await fileLines(person(c).access, owner, name, sha, path));
   });
 
   const PULL = "/repos/:owner/:name/pulls/:number{[1-9][0-9]{0,9}}";

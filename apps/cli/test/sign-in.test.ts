@@ -566,6 +566,7 @@ describe("two people", () => {
       PULL,
       `${PULL}?fresh=1`,
       `${PULL}/triage`,
+      `/api/repos/acme/shop/commits/${"a".repeat(40)}/file?path=x`,
       "/api/repos/acme/shop/tracked",
     ]) {
       const response = await bob(path);

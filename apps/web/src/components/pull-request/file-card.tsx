@@ -1,8 +1,14 @@
 // One file of the diff, with what Sift and GitHub add to it.
 
 import type { DiffLine } from "@sift/api-types";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import { memo } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  FoldVertical,
+  LoaderCircle,
+  UnfoldVertical,
+} from "lucide-react";
+import { memo, useMemo } from "react";
 import { ThreadCard, ThreadOnLine } from "@/components/pull-request/comment";
 import {
   FileCommentButton,
@@ -17,6 +23,7 @@ import {
   HunkHeader,
   type DiffLayout,
 } from "@/components/pull-request/diff-lines";
+import { GapRows } from "@/components/pull-request/expand-lines";
 import {
   AttentionName,
   LineCounts,
@@ -28,6 +35,7 @@ import { WriteError } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useLineCommenting, useSelectedLines } from "@/lib/comments";
+import { useExpansion, type Expansion } from "@/lib/expand";
 import type { FileView } from "@/lib/files-view";
 import type { DiffChoice, FilesTarget } from "@/lib/pr-view";
 
@@ -55,6 +63,8 @@ export interface FileCardProps {
   onCard: (position: number) => void;
   params: PrParams;
   diff: DiffChoice;
+  /** The commit the diff is of, where the rest of the file is read. */
+  headSha: string;
   /** Whether comments can be made on this diff at all. */
   commentable: boolean;
   /** The pull request on GitHub. */
@@ -76,6 +86,7 @@ export const FileCard = memo(function FileCard({
   onCard,
   params,
   diff,
+  headSha,
   commentable,
   base,
 }: FileCardProps) {
@@ -86,6 +97,25 @@ export const FileCard = memo(function FileCard({
   const toggleLabel = `${open ? "Collapse" : "Expand"} ${path}`;
   const commenting = useLineCommenting(path, commentable);
   const selected = useSelectedLines(file);
+  const repo = useMemo(() => ({ owner: params.owner, name: params.repo }), [params]);
+  const expansion = useExpansion(file, repo, headSha);
+  const gap = (at: number) => {
+    const found = expansion.gaps[at];
+    return (
+      found && (
+        <GapRows
+          gap={found}
+          lines={expansion.lines?.[at] ?? null}
+          shown={expansion.shown.get(at)}
+          loading={expansion.loading}
+          onExpand={(direction) => expansion.expand(at, direction)}
+          path={path}
+          layout={layout}
+          notes={notes}
+        />
+      )
+    );
+  };
 
   const below = (line: DiffLine) => (
     <>
@@ -132,11 +162,22 @@ export const FileCard = memo(function FileCard({
         >
           <Chevron aria-hidden="true" />
         </Button>
-        <div className="min-w-0 flex-[999_1_min(260px,60%)]">
-          <FilePath id={`${id}-name`} view={view} />
+        <div className="flex min-w-0 flex-[999_1_min(260px,60%)] items-center gap-x-0.5">
+          <div className="min-w-0 pr-1">
+            <FilePath id={`${id}-name`} view={view} />
+          </div>
+          <CopyButton text={path} label="Copy file path" />
+          {expansion.available && noLines === null && (
+            <ExpandAllButton
+              expansion={expansion}
+              onExpand={() => {
+                expansion.expandAll();
+                if (!open) onOpen(path, true);
+              }}
+            />
+          )}
         </div>
         <StatusTag status={file.status} />
-        <CopyButton text={path} label="Copy file path" />
         <FileCommentButton path={path} unavailable={commenting.unavailable ?? null} />
         <LineCounts additions={file.additions} deletions={file.deletions} />
         <ViewedCheckbox
@@ -151,6 +192,9 @@ export const FileCard = memo(function FileCard({
         />
         {viewedError !== null && (
           <WriteError>The viewed mark was not changed. {viewedError}</WriteError>
+        )}
+        {expansion.error !== null && (
+          <WriteError>The rest of this file could not be shown. {expansion.error}</WriteError>
         )}
       </div>
       <FileCommentForm path={path} />
@@ -176,7 +220,7 @@ export const FileCard = memo(function FileCard({
             <DiffBox label={`Diff of ${path}`} layout={layout}>
               {file.hunks.map((hunk, hunkIndex) => (
                 <div key={hunkIndex}>
-                  <HunkHeader hunk={hunk} />
+                  {expansion.available ? gap(hunkIndex) : <HunkHeader hunk={hunk} />}
                   <DiffRows
                     lines={hunk.lines}
                     path={path}
@@ -189,6 +233,7 @@ export const FileCard = memo(function FileCard({
                   />
                 </div>
               ))}
+              {expansion.available && gap(file.hunks.length)}
             </DiffBox>
           )}
         </div>
@@ -196,6 +241,26 @@ export const FileCard = memo(function FileCard({
     </section>
   );
 });
+
+/** Shows every line of the file around its changes, or only the diff again. */
+function ExpandAllButton({ expansion, onExpand }: { expansion: Expansion; onExpand: () => void }) {
+  const { complete, loading } = expansion;
+  const label = complete ? "Collapse expanded lines" : "Expand all lines";
+  const Icon = loading ? LoaderCircle : complete ? FoldVertical : UnfoldVertical;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-7"
+      aria-label={label}
+      title={label}
+      disabled={loading}
+      onClick={complete ? expansion.collapse : onExpand}
+    >
+      <Icon aria-hidden="true" className={loading ? "size-3.5 animate-spin" : "size-3.5"} />
+    </Button>
+  );
+}
 
 /**
  * The path of a file, as the file's heading. The agent's reason for its

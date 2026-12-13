@@ -5,6 +5,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useRef } from "react";
 import { actionProps } from "@/components/pull-request/not-yet";
 import type { LineCommenting } from "@/lib/comments";
+import { hunkHeaderText } from "@/lib/expand";
 import { isTargetLine, splitRows, type FocusBand, type LineNotes } from "@/lib/files-view";
 import { useHighlight, type CodeToken } from "@/lib/highlight";
 import type { FilesTarget } from "@/lib/pr-view";
@@ -38,6 +39,8 @@ export interface DiffRowsProps {
   comments?: LineCommenting;
   /** Lines that an open comment form is about. */
   selected?: ReadonlySet<DiffLine>;
+  /** Lines of the file that are not in the diff. A drag never ends a comment on them. */
+  beyond?: boolean;
 }
 
 export type { LineCommenting };
@@ -78,7 +81,7 @@ export function DiffLines({ label, ...rows }: DiffRowsProps & { label: string })
 export function HunkHeader({ hunk }: { hunk: DiffHunk }) {
   return (
     <div data-hunk="" className={cn(LINE, "bg-muted px-3 whitespace-pre text-muted-foreground")}>
-      @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@ {hunk.section}
+      {hunkHeaderText(hunk)}
     </div>
   );
 }
@@ -113,7 +116,7 @@ type RowProps = Omit<DiffRowsProps, "lines" | "layout"> & {
 };
 
 function UnifiedRow({ line, ...row }: RowProps & { line: DiffLine }) {
-  const { notes, target = null, below, comments, gutter, selected, tokensOf } = row;
+  const { notes, target = null, below, comments, gutter, selected, tokensOf, beyond } = row;
   const side = line.kind === "del" ? "LEFT" : "RIGHT";
   const isTarget = isTargetLine(line, target);
   return (
@@ -123,7 +126,8 @@ function UnifiedRow({ line, ...row }: RowProps & { line: DiffLine }) {
         data-kind={line.kind}
         data-target={isTarget || undefined}
         data-selected={selected?.has(line) || undefined}
-        {...lineData(side, line)}
+        data-beyond={beyond || undefined}
+        {...(!beyond && lineData(side, line))}
         id={isTarget ? TARGET_LINE_ID : undefined}
         className={cn(
           "group/line relative flex",
@@ -183,6 +187,7 @@ function Half({
   gutter,
   selected,
   tokensOf,
+  beyond,
 }: RowProps & { side: DiffSide; line: DiffLine | null }) {
   const half = cn(
     "group/line relative flex min-w-0 flex-[1_1_0]",
@@ -200,7 +205,8 @@ function Half({
       data-kind={line.kind}
       data-target={isTarget || undefined}
       data-selected={isSelected || undefined}
-      {...(commentSide && lineData(commentSide, line))}
+      data-beyond={beyond || undefined}
+      {...(commentSide && !beyond && lineData(commentSide, line))}
       id={isTarget ? TARGET_LINE_ID : undefined}
       className={cn(half, SIGNS[line.kind].row, isTarget && TARGET, isSelected && SELECTED)}
     >

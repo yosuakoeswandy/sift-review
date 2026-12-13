@@ -10,6 +10,7 @@ The Files view renders a parsed diff with the triage's attention, focus ranges a
 | One file | `file-card.tsx`, `file-parts.tsx` |
 | Syntax colours | `apps/web/src/lib/highlight.ts` (what to highlight, the cache, `useHighlight`), `highlighter.ts` (Shiki, loaded on demand) |
 | Lines, gutter, markers, focus bands, line selection | `diff-lines.tsx`; the lines under a drag and those of open forms come from `useSelectedLines` in `apps/web/src/lib/comments.ts` |
+| Lines the diff leaves out | `apps/web/src/lib/expand.ts` (the gaps, what is shown of each, `useExpansion`), `expand-lines.tsx` (the bar and the lines); `apps/cli/src/file-lines.ts` and `fileText` in `packages/github` |
 | Tree | `file-tree.tsx` |
 | What goes on which line | `apps/web/src/lib/files-view.ts` |
 | Diff parsing and ranges | `packages/diff` (`parseDiff`, `resolveRange`, `linesInRange`) |
@@ -39,6 +40,23 @@ Sift keeps no copy of Viewed marks. It writes them to GitHub and shows what GitH
 ## Order and large diffs
 
 Files are in the order of the diff; the tree lists folders first. Files open by default except deleted files, files over 400 changed lines and viewed files, so a large pull request does not render everything at once. When GitHub refuses a diff (over 300 files or 20,000 lines), the server builds it from the file list and the page names the files that are missing.
+
+## Lines the diff leaves out
+
+A diff has gaps: the lines before each hunk and after the last one. The page knows how long each gap is from the hunk headers, except the last, which only the file itself says. The first time the person asks for lines of a file, the page reads the whole file once, as it is at the commit the shown diff is of (the head, or the triaged commit in the triaged diff), from `GET /api/repos/{owner}/{name}/commits/{sha}/file?path=…`, and keeps it for the visit. What is shown of each gap is then only state in the page: so many lines from its start, under the hunk above, and so many from its end.
+
+| Rule | Why |
+|---|---|
+| Only one side is read, the new one | An unchanged line is the same in both files; its old number is its new number less what the hunks above added |
+| The file is checked against the diff before any of it is shown: every line of the diff must be where the diff says | Lines of another version of the file would be numbered wrongly. Shown as an error instead |
+| Expanded lines take no comment, and a drag over them ends on the last line of the diff it crossed | Comments go on lines of the diff only (`docs/architecture.md`, section 11) |
+| They are drawn with the file's notes but have none | The gutter keeps the same width as in the hunks |
+| A hunk's header moves up with the lines shown above it, without the enclosing function it named | The function is that of the hunk's own first line |
+| Added, deleted and binary files, and files without hunks, have no gaps | They are whole in the diff, or have no lines |
+
+The server reads the file from GitHub's contents API as the person, in its raw format, so GitHub decides whether they may read it; the route is under the same check as every route of a repository. It takes a full commit id and a path with no step out of a folder, and refuses a file that is not text or is longer than 2,000,000 characters. Nothing is stored. In sample mode the file is the fixture's file before the pull request, read from its git bundle, with the diff of the asked commit applied, because the sample's later commits exist only as diffs.
+
+Each run of expanded lines is highlighted on its own, like a hunk.
 
 ## Syntax colours
 

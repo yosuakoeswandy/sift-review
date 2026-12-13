@@ -532,6 +532,7 @@ function ByFile({
                 onCard={goToCard}
                 params={stableParams}
                 diff={choice}
+                headSha={diff.headSha}
                 commentable={shown.threads}
                 base={pr.url}
               />

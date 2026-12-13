@@ -232,6 +232,41 @@ describe("sample mode", () => {
   });
 });
 
+describe("the files of the sample", () => {
+  it("are the ones each diff is of, at every commit a pull request shows", async () => {
+    const running = await sample();
+    for (const number of [88, 91, 94]) {
+      const { liveDiff, triage } = await pull(running, number);
+      for (const diff of [liveDiff, triage?.diff ?? null]) {
+        if (!diff) continue;
+        for (const file of diff.files) {
+          if (file.hunks.length === 0 || file.status === "deleted") continue;
+          const { lines } = await get<{ lines: string[] }>(
+            running,
+            `/repos/acme/shop/commits/${diff.headSha}/file?path=${encodeURIComponent(file.path)}`,
+          );
+          let last = 0;
+          for (const { newLine, text } of file.hunks.flatMap((hunk) => hunk.lines)) {
+            if (newLine === null) continue;
+            expect(lines[newLine - 1], `${file.path}:${newLine}`).toBe(text);
+            last = newLine;
+          }
+          expect(lines.length).toBeGreaterThanOrEqual(last);
+        }
+      }
+    }
+  });
+
+  it("are not found at a commit the sample does not have, or when deleted", async () => {
+    const running = await sample();
+    const file = (sha: string, path: string) =>
+      fetch(`${running.url}/api/repos/acme/shop/commits/${sha}/file?path=${path}`);
+    expect((await file("a".repeat(40), "docs/pricing.md")).status).toBe(404);
+    expect((await file(UNUSUAL_HEAD, "src/checkout/ShippingNotice.tsx")).status).toBe(404);
+    expect((await file(SAMPLE_HEAD, "docs/none.md")).status).toBe(404);
+  });
+});
+
 describe("the data of sample mode", () => {
   it("goes to a temporary folder that is removed at the end", async () => {
     vi.stubEnv("SIFT_DATA_DIR", tempDir());

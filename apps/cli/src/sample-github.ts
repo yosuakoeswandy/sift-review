@@ -24,6 +24,7 @@ import { parseDiff, type DiffFile } from "@sift/diff";
 import { commentLines } from "./comment-lines.ts";
 import { memoryWrites } from "./memory-writes.ts";
 import { SAMPLE_DIR } from "./paths.ts";
+import { sampleFileText } from "./sample-files.ts";
 import { UNUSUAL_HEAD, unusualDiff } from "./sample-unusual.ts";
 
 /** The person sample mode shows Sift to: the requested reviewer of the sample. */
@@ -425,6 +426,12 @@ export function createSampleClient(): GitHubClient {
       if (!pr) throw new GitHubError("not-found", "The sample has no such pull request.");
       const others = pr.viewedFiles.filter((one) => one !== path);
       pr.viewedFiles = viewed ? [...others, path] : others;
+    },
+    fileText: async (owner, name, sha, path) => {
+      if (!isRepo(owner, name) || !pulls.some((pr) => pr.snapshot.headSha === sha)) {
+        throw new GitHubError("not-found", `The sample has no file ${path} at that commit.`);
+      }
+      return sampleFileText(filesAt(sha), path);
     },
     diff: async (owner, name, number) => {
       const { headSha } = find(owner, name, number).snapshot;

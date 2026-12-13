@@ -289,6 +289,38 @@ test("files changed, by file", async ({ page }) => {
   }
 });
 
+test("the lines a diff leaves out are shown on request, and hidden again", async ({ page }) => {
+  await page.goto(address(88, "?tab=files"));
+  const file = page.locator('[data-file="src/orders/totals.ts"]');
+  const beyond = file.locator("[data-beyond]");
+  // Between the hunks at lines 15–23 and 33–50 are nine lines of the file.
+  const bar = file.locator("[data-gap]", { hasText: "@@ -27,6 +33,18 @@" });
+  await expect(bar).toContainText("function discountFor");
+  await bar.getByRole("button", { name: "Expand all" }).click();
+  await expect(beyond).toHaveCount(9);
+  // Numbered in both files: old 18 to 26, new 24 to 32.
+  await expect(beyond.first()).toContainText("1824");
+  await expect(beyond.last()).toHaveText(/^2632\s+\}$/);
+  await expect(bar).toHaveCount(0);
+  // No comment goes on a line that is not in the diff.
+  await beyond.first().hover();
+  await expect(beyond.getByRole("button")).toHaveCount(0);
+
+  await file.getByRole("button", { name: "Expand all lines" }).click();
+  await expect(file.getByRole("button", { name: "Collapse expanded lines" })).toBeVisible();
+  // Every line of the file is there, in order.
+  const numbers = await file.locator("[data-kind] > span:nth-of-type(3)").allTextContents();
+  expect(numbers.filter(Boolean)).toEqual(Array.from({ length: 68 }, (_, at) => String(at + 1)));
+  await file.getByRole("button", { name: "Collapse expanded lines" }).click();
+  await expect(beyond).toHaveCount(0);
+  await expect(bar).toBeVisible();
+
+  // In split layout the lines are on both sides.
+  await page.getByRole("button", { name: "Split" }).click();
+  await bar.getByRole("button", { name: "Expand all" }).click();
+  await expect(beyond).toHaveCount(18);
+});
+
 test("split and back, kept over a reload and another tab", async ({ page }) => {
   await page.goto(address(88, "?tab=files&view=files"));
   const row = page.locator("[data-kind='none']");
@@ -316,7 +348,7 @@ test("split and back, kept over a reload and another tab", async ({ page }) => {
 
 test("collapse skim/skip, and open one of them", async ({ page }) => {
   await page.goto(address(88, "?tab=files&view=files"));
-  const closed = page.getByRole("button", { name: /^Expand / });
+  const closed = page.getByRole("button", { name: /^Expand /, expanded: false });
   await expect(page.locator("[data-file]")).toHaveCount(11);
   await page.getByRole("button", { name: "Collapse skim/skip" }).click();
   await expect(closed).toHaveCount(3);
@@ -391,7 +423,7 @@ test("a file's reason shows while the pointer is on its path", async ({ page }) 
 /** Open every closed file or slice: large and deleted files start closed. */
 const expandAll = async (page: Page) => {
   await expect(page.locator("[data-file], [data-step]").first()).toBeVisible();
-  const closed = page.getByRole("button", { name: /^Expand (?!group)/ });
+  const closed = page.getByRole("button", { name: /^Expand (?!group)/, expanded: false });
   while ((await closed.count()) > 0) await closed.first().click();
 };
 

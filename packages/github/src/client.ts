@@ -132,6 +132,12 @@ export interface GitHubClient {
   pullRequest(owner: string, name: string, number: number): Promise<PullRequestFull>;
   diff(owner: string, name: string, number: number): Promise<PullRequestDiff>;
   /**
+   * The text of a file as it is at a commit, for the lines of it that a diff leaves out.
+   * @param sha the commit's full id
+   * @throws GitHubError "not-found" when the commit has no such file, or it is not text
+   */
+  fileText(owner: string, name: string, sha: string, path: string): Promise<string>;
+  /**
    * Tick a file of a pull request as viewed for the token's user, or untick
    * it, with GitHub's own mark, so that it also shows on github.com.
    * @param pullRequestId the pull request's node id
@@ -436,6 +442,27 @@ export function createGitHubClient(token: string, options: ClientOptions = {}): 
       // Nothing could be read: that is a problem of GitHub, not of single pull requests.
       if (found.length === 0 && skipped[0]) throw skipped[0];
       return found;
+    },
+
+    async fileText(owner, name, sha, path) {
+      const missing = new GitHubError("not-found", `GitHub has no file ${path} at that commit.`);
+      const response = await octokit
+        .request("GET /repos/{owner}/{repo}/contents/{path}", {
+          owner,
+          repo: name,
+          path,
+          ref: sha,
+          mediaType: { format: "raw" },
+        })
+        .catch((error: unknown) => {
+          throw orNotFound(error, missing);
+        });
+      // With the raw format the body is the file itself, which Octokit's types do not say.
+      const data = response.data as unknown;
+      if (typeof data === "string") return data;
+      if (data instanceof ArrayBuffer) return new TextDecoder().decode(data);
+      // A folder, which GitHub lists instead.
+      throw missing;
     },
 
     async pullRequest(owner, name, number) {

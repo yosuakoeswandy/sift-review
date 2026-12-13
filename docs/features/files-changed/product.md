@@ -14,6 +14,18 @@ Files start open, except deleted files, files with more than 400 changed lines, 
 
 Code is shown in syntax colours, in the light or dark theme you use. The colours come from the lines in the diff only, not the whole file, so a line inside a long comment or string that opens above the hunk can be coloured as code. Files of a language Sift does not know, and very long lines, stay plain.
 
+## Seeing more of a file
+
+A diff shows only the lines around each change. The bar above a change names where it starts, such as `@@ -24,6 +25,8 @@`, and has arrows that show what lies beyond it:
+
+- **Expand up** and **Expand down** show 20 more lines above the change below the bar, or below the change above it.
+- **Expand all** replaces them when 20 lines or fewer are left between two changes, and shows those.
+- **Expand all lines**, beside the file's path, shows the whole file around its changes. Once it does, the same button is **Collapse expanded lines** and shows only the diff again.
+
+The lines are read from GitHub the first time you ask for some of a file. They are numbered like the rest and coloured like it, but they are not part of the diff: no comment goes on them. A file that was added or deleted is whole in its diff, so it has nothing to expand.
+
+Beside the path is also **Copy file path**.
+
 ## What the triage adds to the diff
 
 - **Focus bands** beside the line numbers of the lines where your time is best spent, with a note on what they do.
