@@ -421,7 +421,8 @@ describe("a run through the Anthropic API", () => {
     expect(api.messages()).toHaveLength(2);
     const runDir = join(paths.dataDir, "runs", String(outcome.runId));
     expect(existsSync(join(runDir, "checkout"))).toBe(false);
-  });
+    // The limit alone is over a second, and a busy machine takes several more to prepare the run.
+  }, 30_000);
 
   it("stops when it is stopped from outside, and cleans up", async () => {
     const stop = new AbortController();

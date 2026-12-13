@@ -66,9 +66,12 @@ test("a file ticked as viewed closes, and stays ticked", async ({ page }) => {
   await page.goto(address(89, "?tab=files"));
   await expect(page.getByText("0 of 11 files viewed")).toBeVisible();
   const box = page.getByRole("checkbox", { name: "Viewed src/orders/totals.ts" });
+  // The page shows the tick at once; the reload below must not overtake the write.
+  const written = page.waitForResponse((response) => response.url().endsWith("/files/viewed"));
   await box.check();
   await expect(page.getByText("1 of 11 files viewed")).toBeVisible();
   await expect(page.getByRole("button", { name: "Expand src/orders/totals.ts" })).toBeVisible();
+  expect((await written).ok()).toBe(true);
 
   await page.reload();
   await expect(box).toBeChecked();
