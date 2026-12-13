@@ -12,6 +12,8 @@ The **Files changed** tab shows the diff. It has two views, switched at the top:
 
 Files start open, except deleted files, files with more than 400 changed lines, and files you marked as Viewed.
 
+Code is shown in syntax colours, in the light or dark theme you use. The colours come from the lines in the diff only, not the whole file, so a line inside a long comment or string that opens above the hunk can be coloured as code. Files of a language Sift does not know, and very long lines, stay plain.
+
 ## What the triage adds to the diff
 
 - **Focus bands** beside the line numbers of the lines where your time is best spent, with a note on what they do.

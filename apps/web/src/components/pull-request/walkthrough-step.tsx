@@ -372,6 +372,7 @@ const SliceCard = memo(function SliceCard({
             <DiffBox label={`Diff of ${what}`} layout={layout}>
               <DiffRows
                 lines={lines}
+                path={path}
                 layout={layout}
                 notes={notes}
                 target={target}

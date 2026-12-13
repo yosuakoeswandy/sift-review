@@ -111,7 +111,11 @@ export function DecisionCard({
               <div className="bg-muted/45 px-4 py-1.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {anchor.path}
               </div>
-              <DiffLines lines={anchor.lines} label={`${anchor.name}, ${anchor.linesText}`} />
+              <DiffLines
+                lines={anchor.lines}
+                path={anchor.path}
+                label={`${anchor.name}, ${anchor.linesText}`}
+              />
             </div>
           ),
       )}

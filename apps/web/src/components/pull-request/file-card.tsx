@@ -179,6 +179,7 @@ export const FileCard = memo(function FileCard({
                   <HunkHeader hunk={hunk} />
                   <DiffRows
                     lines={hunk.lines}
+                    path={path}
                     layout={layout}
                     notes={notes}
                     target={target}
