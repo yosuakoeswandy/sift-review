@@ -370,9 +370,6 @@ describe("Files changed", () => {
     expect(all('[data-attention="skim-or-skip"]')).toBe(0);
     expect(all("[data-file]")).toBe(8);
     expect(tree().queryByRole("link", { name: /^pricing\.md/ })).toBeNull();
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Collapse skim/skip" }).disabled,
-    ).toBe(true);
 
     for (const name of [/^Must read: /, /^Worth a look: /]) {
       await userEvent.click(bar.getByRole("button", { name }));
@@ -444,7 +441,7 @@ describe("Files changed", () => {
       "Expand docs/pricing.md",
       "Expand locales/de.json",
     ]);
-    expect(screen.getAllByRole("button", { name: /^Collapse (?!skim)/ })).toHaveLength(9);
+    expect(screen.getAllByRole("button", { name: /^Collapse / })).toHaveLength(9);
     expect(all("[data-target]")).toBe(1);
   });
 

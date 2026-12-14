@@ -119,22 +119,6 @@ describe("the hand-written sample", () => {
     expect(slicesOf(view, "s5")[0]).toMatchObject({ additions: 2, deletions: 1 });
   });
 
-  it("gives a step the highest attention of its own slices", () => {
-    expect(steps(view).map((step) => step.attention)).toEqual([
-      "worth-a-look",
-      "worth-a-look",
-      "worth-a-look",
-      "must-read",
-      "must-read",
-      // Its must-read slice is a repeat.
-      "worth-a-look",
-      "must-read",
-    ]);
-    expect(new Set(view.supporting.map((group) => group.attention))).toEqual(
-      new Set(["skim-or-skip"]),
-    );
-  });
-
   it("derives tests and parts", () => {
     const tests = allSlices(view).filter((slice) => slice.isTest);
     expect(tests.map((slice) => slice.key)).toEqual(["s4-3", "g1-3"]);
@@ -146,8 +130,23 @@ describe("the hand-written sample", () => {
   });
 
   it("starts with Skim/skip closed", () => {
+    const walkthrough = sampleTriage().walkthrough;
+    const skim = new Set([
+      ...(walkthrough?.flows ?? []).flatMap((flow) =>
+        flow.steps.flatMap((step) =>
+          step.slices.flatMap((slice, i) =>
+            slice.attention === "skim-or-skip" ? [`${step.id}-${i}`] : [],
+          ),
+        ),
+      ),
+      // Supporting changes are Skim/skip as a whole.
+      ...(walkthrough?.supporting ?? []).flatMap((group) =>
+        group.slices.map((_, i) => `${group.id}-${i}`),
+      ),
+    ]);
+    expect(skim.size).toBeGreaterThan(0);
     for (const slice of allSlices(view)) {
-      expect(slice.startsOpen).toBe(slice.attention !== "skim-or-skip");
+      expect(slice.startsOpen).toBe(!skim.has(slice.key));
     }
   });
 
@@ -355,8 +354,8 @@ describe("repeats", () => {
       { id: "g1", number: null, title: "Rest" },
     ]);
     expect(view.coverage).toMatchObject({ changed: 6, placed: 6, repeats: 2, unplaced: [] });
-    // Nothing in the step is its own, so its repeats decide.
-    expect(steps(view)[0]).toMatchObject({ attention: "must-read", additions: 0, deletions: 0 });
+    // Nothing in the step is its own, so it adds no lines.
+    expect(steps(view)[0]).toMatchObject({ additions: 0, deletions: 0 });
   });
 
   it("do not count as placed", () => {

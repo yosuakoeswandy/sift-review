@@ -15,7 +15,6 @@ The outline at the top lists the flows and steps and the order principle in one 
 
 ## What each step tells you
 
-- The **attention level** of each slice, judged for those lines alone.
 - **Layer**: a short label such as Screen, API or Database.
 - **Where it comes from**: for example "The submit handler calls `computeTotals`", linking to the earlier step.
 - **Not tested**: behavior in this step that no test in the pull request exercises.
@@ -34,6 +33,6 @@ While you scroll through a step, two headers stay at the top of the window: the 
 
 Tick **Viewed** on a step when you are done: it closes and the next step you have not viewed opens. Viewed steps start closed when you come back. These marks stay in Sift and belong to this triage; a new triage starts fresh.
 
-For a very large walkthrough, slices start closed so the page stays fast; open them as you go.
+Steps and slices show no attention level: the walkthrough is about the flow, and the Files view has the levels. Slices the agent judged Skim/skip, and supporting changes, start closed. For a very large walkthrough, every slice starts closed so the page stays fast; open them as you go.
 
 You can comment on lines in the walkthrough as in the Files view. See [comments and reviews](../comments-and-reviews/product.md).

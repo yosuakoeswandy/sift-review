@@ -24,7 +24,7 @@ These rules are what let the UI treat the walkthrough as a full second view of t
 |---|---|
 | **Coverage**: every added and removed line is in exactly one non-repeat slice | The reviewer can read only the walkthrough and miss nothing |
 | A `repeat` slice lies inside one non-repeat slice of a different step | Context can be shown twice without counting twice |
-| A file's `attention` equals the highest attention among its non-repeat slices; a file only in `supporting` is `skim-or-skip` | The Files view and the walkthrough agree |
+| A file's `attention` equals the highest attention among its non-repeat slices; a file only in `supporting` is `skim-or-skip` | The Files view's levels and which walkthrough slices start closed come from the same judgement |
 | `from.symbol` is one identifier that appears as a whole word in the slices of both steps | "Comes from" is a checkable claim, not prose |
 | Every decision anchor lies inside a slice of a step | Every decision card has a place |
 | Ids are unique across the whole walkthrough | Steps can be linked and marked viewed |
@@ -39,7 +39,7 @@ Removed lines travel with the new-side line that follows them (`resolveRange` in
 | One step and its slices | `walkthrough-step.tsx`, `step-link.tsx` |
 | Placement and coverage | `apps/web/src/lib/walkthrough-view.ts` |
 
-`walkthrough-view.ts` does not rely on the validator: whatever has no place (a changed line, a decision, a thread) is counted and listed, so the page states its own coverage. A decision card goes into the narrowest slice of a step that contains its anchor, so a repeat slice can bring a card into the step where the decision belongs. With more than 1,500 lines in slices that would start open, slices start closed.
+`walkthrough-view.ts` does not rely on the validator: whatever has no place (a changed line, a decision, a thread) is counted and listed, so the page states its own coverage. A decision card goes into the narrowest slice of a step that contains its anchor, so a repeat slice can bring a card into the step where the decision belongs. A slice's `attention` is not shown; it only decides whether the slice starts open (`skim-or-skip` starts closed). With more than 1,500 lines in slices that would start open, slices start closed.
 
 A step's title row and each slice's header are sticky, the slice's under the step's. The title row can take one row or several, so the step measures it with a `ResizeObserver` and gives its height to the slices as `--step-head`, which is where their headers stick and how much room a link to a slice leaves above it. Below 900px the title row is not sticky, since it would take too much of a small window, and slices stick at the top. The note and "Not tested" are a separate block under the title row so that they scroll away. Closing a step or a slice whose header is held keeps it in view, as for a file ([files changed](../files-changed/technical.md)).
 

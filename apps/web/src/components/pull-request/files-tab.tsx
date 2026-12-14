@@ -3,7 +3,7 @@
 import { ATTENTION_LABELS, ATTENTION_LEVELS } from "@sift/schema";
 import type { Attention, PrDetail, PrDiff, ReviewThread, Triage } from "@sift/api-types";
 import { getRouteApi } from "@tanstack/react-router";
-import { ChevronsDownUp, Eye, EyeOff, FileText, PanelLeft, Route, Search } from "lucide-react";
+import { Eye, EyeOff, FileText, PanelLeft, Route, Search } from "lucide-react";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { Notice } from "@/components/problem";
 import { ThreadList } from "@/components/pull-request/comment";
@@ -396,7 +396,6 @@ function ByFile({
     (path: string, open: boolean) => setOpenByHand((current) => new Map(current).set(path, open)),
     [],
   );
-  const [skimCollapsed, setSkimCollapsed] = useState(false);
   // The attention levels whose files the person took out of the list and the tree.
   // Without a triage no file has a level, so none is hidden.
   const [hidden, setHiddenLevels] = useState(NO_LEVELS);
@@ -444,18 +443,6 @@ function ByFile({
         : undefined,
     [setViewed, shown.threads],
   );
-  const collapseSkim = (collapse: boolean) => {
-    const next = new Map(openByHand);
-    for (const { file, attention } of views) {
-      if (attention !== "skim-or-skip") continue;
-      if (collapse) next.set(file.path, false);
-      // As they were at the start: open, unless deleted, large or viewed.
-      else next.delete(file.path);
-    }
-    setOpenByHand(next);
-    setSkimCollapsed(collapse);
-  };
-
   const jumpTo = useJump();
   const hash = useArrival((arrivedAt) => {
     const place = parseFilesHash(arrivedAt);
@@ -492,8 +479,6 @@ function ByFile({
           counts={attentionCounts(triage)}
           hidden={hidden}
           onToggle={(attention) => setLevelHidden(attention, !hidden.has(attention))}
-          skimCollapsed={skimCollapsed}
-          onCollapseSkim={collapseSkim}
         />
       )}
       <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
@@ -554,15 +539,11 @@ function AttentionBar({
   counts,
   hidden,
   onToggle,
-  skimCollapsed,
-  onCollapseSkim,
 }: {
   counts: Record<Attention, number>;
   /** The levels whose files are not shown. */
   hidden: ReadonlySet<Attention>;
   onToggle: (attention: Attention) => void;
-  skimCollapsed: boolean;
-  onCollapseSkim: (collapse: boolean) => void;
 }) {
   return (
     <div
@@ -600,20 +581,6 @@ function AttentionBar({
           </button>
         );
       })}
-      <span className="flex-[999_1_0]" />
-      <button
-        type="button"
-        aria-pressed={skimCollapsed}
-        disabled={counts["skim-or-skip"] === 0 || hidden.has("skim-or-skip")}
-        className={cn(
-          "inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-[12.5px] font-medium hover:bg-muted disabled:cursor-default disabled:opacity-60",
-          skimCollapsed && "border-ring bg-muted",
-        )}
-        onClick={() => onCollapseSkim(!skimCollapsed)}
-      >
-        <ChevronsDownUp aria-hidden="true" className="size-3.5" />
-        Collapse skim/skip
-      </button>
     </div>
   );
 }

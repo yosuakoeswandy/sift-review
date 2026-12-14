@@ -337,7 +337,7 @@ describe("other rules of a single field", () => {
     triage.walkthrough.supporting[0].slices[0].attention = "skim-or-skip";
     triage.walkthrough.supporting[0].slices[1].repeat = true;
     expect(problems(triage)).toEqual([
-      "walkthrough.supporting[0].slices[0]: supporting slices take no attention; the UI shows them all as Skim/skip",
+      "walkthrough.supporting[0].slices[0]: supporting slices take no attention; they count as Skim/skip",
       "walkthrough.supporting[0].slices[1]: a supporting slice cannot be a repeat",
     ]);
   });

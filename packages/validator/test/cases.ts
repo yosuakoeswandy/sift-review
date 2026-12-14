@@ -816,7 +816,7 @@ export const CASES: Case[] = [
     [
       "supporting slice with attention",
       (t) => (t.walkthrough.supporting[0].slices[0].attention = "skim-or-skip"),
-      /supporting\[0\]\.slices\[0\]: supporting slices take no attention; the UI shows them all as Skim\/skip$/,
+      /supporting\[0\]\.slices\[0\]: supporting slices take no attention; they count as Skim\/skip$/,
     ],
     [
       "supporting slice marked repeat",

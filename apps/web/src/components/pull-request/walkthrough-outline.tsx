@@ -2,7 +2,6 @@
 
 import { Check, Signpost } from "lucide-react";
 import { memo } from "react";
-import { AttentionLabel } from "@/components/pull-request/file-parts";
 import type { PrParams } from "@/components/pull-request/files-link";
 import { StepLink } from "@/components/pull-request/step-link";
 import { plural } from "@/lib/format";
@@ -82,24 +81,23 @@ function Row({
           <span className={cn("[overflow-wrap:anywhere]", viewed && "text-muted-foreground")}>
             {step.title}
           </span>
-          <span className="flex flex-wrap items-center gap-x-2.5 text-xs">
-            <span className="-ml-1">
-              <AttentionLabel attention={step.attention} />
+          {(decisions > 0 || viewed) && (
+            <span className="flex flex-wrap items-center gap-x-2.5 text-xs">
+              {decisions > 0 && (
+                <span className="inline-flex items-center gap-1 font-semibold text-info">
+                  <Signpost aria-hidden="true" className="size-3" />
+                  <span aria-hidden="true">{decisions}</span>
+                  <span className="sr-only">{plural(decisions, "decision")}</span>
+                </span>
+              )}
+              {viewed && (
+                <span className="inline-flex items-center gap-1 text-ok">
+                  <Check aria-hidden="true" className="size-3" />
+                  Viewed
+                </span>
+              )}
             </span>
-            {decisions > 0 && (
-              <span className="inline-flex items-center gap-1 font-semibold text-info">
-                <Signpost aria-hidden="true" className="size-3" />
-                <span aria-hidden="true">{decisions}</span>
-                <span className="sr-only">{plural(decisions, "decision")}</span>
-              </span>
-            )}
-            {viewed && (
-              <span className="inline-flex items-center gap-1 text-ok">
-                <Check aria-hidden="true" className="size-3" />
-                Viewed
-              </span>
-            )}
-          </span>
+          )}
         </span>
       </StepLink>
     </li>

@@ -226,7 +226,7 @@ export const supportingSliceSchema = z
       note: text(LIMITS.sliceNote).optional(),
       attention: z
         .never({
-          error: ": supporting slices take no attention; the UI shows them all as Skim/skip",
+          error: ": supporting slices take no attention; they count as Skim/skip",
         })
         .optional(),
       repeat: z
