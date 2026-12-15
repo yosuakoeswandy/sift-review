@@ -20,10 +20,11 @@ A triage run takes a pull request at one head commit and produces an accepted `s
 
 ## Lifecycle
 
-```
-trigger ─▶ queued ─▶ preparing ─▶ analysing ─▶ checking ─┬─▶ storing ─▶ succeeded
-                                                         └─▶ repairing (≤3) ─┘
-                 any step ─▶ failed | superseded | interrupted
+```mermaid
+flowchart LR
+    T[Trigger] --> Q[Queue] --> P[Prepare] --> R[Run the agent] --> C{Check}
+    C -- ok --> S[Store] --> D([succeeded])
+    C -- problems --> F[Repair, at most 3 times] --> R
 ```
 
 A cancelled run ends `failed` with `failure_kind` `cancelled`, and counts as a failure for the automatic triggers.
@@ -36,6 +37,86 @@ A cancelled run ends `failed` with `failure_kind` `cancelled`, and counts as a f
 6. **Ingest.** Store the JSON and the diff in `triages` and `diffs`. Remove the worktree; keep the folders of the last ten runs.
 
 The page polls `GET …/pulls/:n/triage` every 1.5 seconds during a run; it reads only the database, never GitHub.
+
+### Trigger and queue
+
+Opening a page and the inbox refresh start a run only when it is wanted; asking always does. The queue's own code (`TriageQueue`) decides which run goes next.
+
+```mermaid
+flowchart TD
+    O[Page opened] --> W
+    I[Inbox refresh, automatic triage on] --> W
+    W{"Wanted? Open, no triage of the head,<br/>last run did not fail, agent ready"}
+    W -- no --> N([No run])
+    W -- yes --> E
+    A[Asked] --> E
+    E{Enqueue} -- "a run of this head is queued or running" --> U([Reuse it])
+    E -- "the day's limit is reached" --> L([Refused])
+    E -- otherwise --> Q[("New run: queued<br/>older heads' queued runs superseded")]
+    Q --> K["Worker picks the next run:<br/>asked and opened first, then oldest"]
+    K --> M{"Day's money spent<br/>while it waited?"}
+    M -- yes --> X([failed: usage-limit])
+    M -- no --> R([running])
+```
+
+`sift triage` skips the queue and calls the run directly.
+
+### Prepare
+
+The run reads the pull request again and stops if its head has moved; the run for the new head takes over.
+
+```mermaid
+flowchart TD
+    A[Read the pull request from GitHub] --> B{Head moved while queued?}
+    B -- yes --> S([superseded])
+    B -- no --> C[Check the agent is ready]
+    C --> D[Fetch into Sift's own clone, find the merge base]
+    D --> E{Head moved while fetching?}
+    E -- yes --> S
+    E -- no --> F["Write the inputs: pr.diff, pr.json,<br/>guidance at the merge base, the skill"]
+    F --> G[Check out the head in the run's worktree]
+    G --> H[Give the agent its tools]
+```
+
+What the agent gets depends on the provider. See [Providers](#providers).
+
+```mermaid
+flowchart LR
+    H{Provider} -- "claude-api, copilot-sdk" --> F["Sift's nine functions,<br/>reading git objects at the head"]
+    H -- claude --> M["MCP server for the run,<br/>plus a hook on file tools"]
+    H -- copilot --> C[Two commands: validate, annotate]
+```
+
+### Run, check and repair
+
+```mermaid
+flowchart TD
+    A["Agent round<br/>(it validates as it works)"] --> B{"Sift checks the output against its own diff,<br/>this pull request and this head"}
+    B -- ok --> S["Store in one transaction:<br/>diff, triage, run"] --> D([succeeded])
+    B -- "problems, fewer than 3 repairs" --> R[Resume the same session with the problems] --> A
+    B -- "problems after 3 repairs" --> F([failed: invalid-output])
+```
+
+After every run, whatever its end, Sift removes the worktree, keeps the folders of the last ten runs, and starts the next queued run.
+
+### How a run ends
+
+The status of a `triage_runs` row:
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    [*] --> running: sift triage
+    queued --> running: the worker starts it
+    queued --> superseded: a newer head is queued
+    queued --> failed: cancelled, or the day's money is spent
+    running --> succeeded: the triage is stored
+    running --> superseded: the head moved
+    running --> failed: error, time limit, cancelled, Sift stopped, invalid output
+    succeeded --> [*]
+    superseded --> [*]
+    failed --> [*]
+```
 
 ### A run's folder
 
