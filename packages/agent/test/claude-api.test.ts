@@ -5,6 +5,8 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   claudeApiProvider,
@@ -419,6 +421,21 @@ describe("how a round ends without a result", () => {
       expect(result.failure?.kind).toBe(reason);
     }
   });
+
+  it("ends a hanging request when it is stopped after a garbage collection", async () => {
+    setFlagsFromString("--expose-gc");
+    const gc = runInNewContext("gc") as () => void;
+    const controller = new AbortController();
+    const { session } = setup([{ hang: true }], { signal: controller.signal });
+    const sent = session.send("Go.");
+    for (let i = 0; i < 5; i++) {
+      gc();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    controller.abort("time-limit");
+    const result = await sent;
+    expect(result.failure?.kind).toBe("time-limit");
+  }, 5_000);
 
   it("stops between a tool call and the next request", async () => {
     const controller = new AbortController();
