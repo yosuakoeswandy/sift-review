@@ -90,7 +90,11 @@ export function fakeAnthropic(options: FakeAnthropicOptions): FakeAnthropic {
     const answer = typeof step === "function" ? step(seen, index) : step;
     if (answer.hang) {
       return new Promise<Response>((_resolve, reject) => {
-        const signal = request.signal;
+        // The caller's own signal, not the Request's: Node's Request follows the
+        // caller's signal through a weak reference, so once the Request is
+        // garbage-collected its signal never aborts and the request never ends.
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        if (!signal) return;
         const abort = () => reject(new DOMException("This operation was aborted", "AbortError"));
         if (signal.aborted) abort();
         else signal.addEventListener("abort", abort, { once: true });
